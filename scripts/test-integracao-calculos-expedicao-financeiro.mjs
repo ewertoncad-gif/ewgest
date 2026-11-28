@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {areaExpedida,calcularSaldo,expandirCompleta} from '../assets/composicao-expedicao-core.mjs';
+// Executa as funções reais de cálculo do frontend, sem rede nem banco.
+const app=readFileSync(new URL('../app.html',import.meta.url),'utf8');
+const start=app.indexOf('function finPrecoSugerido('),end=app.indexOf('function finRenderFaturaveis(){',start);
+assert.ok(start>=0&&end>start);
+const {finAreaDisponivel,finValorManualCentavos,finPlanoCompensacao,finSugestaoCompensada,finValidaFechamentoCompensado}=new Function(app.slice(start,end)+'\nreturn {finAreaDisponivel,finValorManualCentavos,finPlanoCompensacao,finSugestaoCompensada,finValidaFechamentoCompensado};')();
+const partes=[{id:'marco',nome:'Marco',quantidade:1,peso:5000},{id:'folha',nome:'Folha',quantidade:2,peso:5000}];
+const area=(p,saidas)=>Math.round(areaExpedida(p,2,saidas,1200,1150)*1e6)/1e6;
+const expedidas=[{id:'folha',quantidade:3}];
+assert.equal(area(partes,expandidas()),2.76);
+function expandidas(){return expandirCompleta(partes,2)}
+assert.equal(area(partes,expedidas),1.035);
+assert.equal(finAreaDisponivel(.75,1.38),1.035);
+assert.equal(calcularSaldo(partes,2,expedidas).linhas.find(x=>x.id==='folha').saldo,1);
+assert.throws(()=>area(partes,[{id:'folha',quantidade:5}]));
+const aprovado={area_m2:2.76,fabricacao_centavos:27600,instalacao_centavos:13800};
+const state={precificacao:{fabricacao_distribuida_centavos:27600,instalacao_distribuida_centavos:13800},faturas:[],precoPorEsquadria:new Map([['EA1',aprovado]]),billedAreas:{fabricacao:new Map(),instalacao:new Map()}};
+let plano=finPlanoCompensacao(state,'fabricacao');
+assert.equal(finSugestaoCompensada(plano,'EA1',1.035),10350);
+assert.equal(finValorManualCentavos(1.035,100),10350);
+assert.equal(finValidaFechamentoCompensado(plano,[{esquadria_id:'EA1',area_m2:1.035}],10350),'');
+state.faturas.push({categoria:'fabricacao',status:'emitido',valor_total:103.5});
+state.billedAreas.fabricacao.set('EA1',1.035);
+plano=finPlanoCompensacao(state,'fabricacao');
+assert.equal(plano.saldo,17250);
+assert.equal(finPlanoCompensacao(state,'instalacao').saldo,13800);
+assert.equal(finSugestaoCompensada(plano,'EA1',1.725),17250);
+assert.notEqual(finValidaFechamentoCompensado(plano,[{esquadria_id:'EA1',area_m2:1.725}],17249),'');
+assert.equal(finValidaFechamentoCompensado(plano,[{esquadria_id:'EA1',area_m2:1.725}],17250),'');
+// Simulação explícita de cancelamento do documento e estorno de saída; não invoca RPCs.
+state.faturas[0].status='cancelado';state.billedAreas.fabricacao.delete('EA1');
+assert.equal(finPlanoCompensacao(state,'fabricacao').saldo,27600);
+assert.equal(area(partes,[{...expedidas[0],cancelada:true}]),0);
+assert.equal(calcularSaldo(partes,2,[{...expedidas[0],cancelada:true}]).linhas.find(x=>x.id==='folha').saldo,4);
+const revisada=[{id:'marco',nome:'Marco',quantidade:1,peso:5000},{id:'folha',nome:'Folha',quantidade:1,peso:4000},{id:'vidro',nome:'Vidro',quantidade:1,peso:1000}];
+const novaArea=area(revisada,[{id:'folha',quantidade:1},{id:'vidro',quantidade:1}]);
+assert.equal(novaArea,.69);
+assert.equal(finValorManualCentavos(novaArea,100),6900);
+assert.equal(finSugestaoCompensada(finPlanoCompensacao(state,'fabricacao'),'EA1',novaArea),6900);
+console.log('PASS: composição, m², centavos, saldo contratual, separação de categorias e estorno simulado. Sem RPCs.');
