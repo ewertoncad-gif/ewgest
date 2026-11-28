@@ -89,7 +89,12 @@ DECLARE r jsonb;
 BEGIN
  r:=public.ew_fin_empresa_consultar('00000000-0000-0000-0000-000000000001',current_date-1,current_date);
  IF jsonb_typeof(r) IS DISTINCT FROM 'object' THEN RAISE EXCEPTION 'Consulta RPC inválida';END IF;
- IF has_schema_privilege(current_user,'ew_financeiro_interna','USAGE') OR has_table_privilege(current_user,'ew_financeiro_interna.titulos','SELECT') THEN RAISE EXCEPTION 'Leitura direta de título';END IF;
+ IF has_schema_privilege(current_user,'ew_financeiro_interna','USAGE') THEN RAISE EXCEPTION 'Acesso ao esquema privado';END IF;
+ BEGIN
+  EXECUTE 'SELECT 1 FROM ew_financeiro_interna.titulos LIMIT 1';
+  RAISE EXCEPTION 'Leitura direta de título indevidamente permitida';
+ EXCEPTION WHEN insufficient_privilege THEN NULL;
+ END;
  IF has_function_privilege('anon','public.ew_fin_empresa_consultar(uuid,date,date)','EXECUTE') OR has_function_privilege('service_role','public.ew_fin_empresa_consultar(uuid,date,date)','EXECUTE') THEN RAISE EXCEPTION 'Acesso RPC indevido';END IF;
 END;$acl$;
 RESET ROLE;
