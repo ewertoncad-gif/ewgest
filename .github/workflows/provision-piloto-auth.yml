@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'scripts/provision-piloto-auth.mjs'
+      - 'scripts/smoke-piloto-navegador.mjs'
       - 'scripts/test-provision-piloto-auth.mjs'
       - '.github/workflows/provision-piloto-auth.yml'
 permissions:
@@ -17,4 +18,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node scripts/test-provision-piloto-auth.mjs
+      - run: |
+          node --check scripts/smoke-piloto-navegador.mjs
+          node scripts/test-provision-piloto-auth.mjs

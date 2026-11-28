@@ -1,0 +1,85 @@
+// Smoke test of the full isolated app against hosted Supabase Auth/PostgREST.
+// No secrets in arguments, browser traces, screenshots or logs. Synthetic accounts only.
+import assert from 'node:assert/strict';
+import {readFile,lstat} from 'node:fs/promises';
+import {createServer} from 'node:http';
+import {resolve,dirname,extname,relative,isAbsolute} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {chromium} from 'playwright';
+const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
+const ref='evvoqgkldmpesmyyivzt',api='https://'+ref+'.supabase.co';
+assert.equal(process.env.EWGEST_PILOT_PROJECT_REF,ref,'Somente homologação.');
+const dist=resolve(root,'dist-piloto-isolado');
+const html=await readFile(resolve(dist,'app.html'),'utf8');
+assert.match(html,/const API_BASE = "https:\/\/evvoqgkldmpesmyyivzt\.supabase\.co";/);
+assert.ok(html.includes('HOMOLOGAÇÃO ISOLADA')&&!html.includes('knsmefqcdvxacvdauezu'));
+assert.ok(html.includes('data-endpoint-piloto="1"')&&!html.includes('data-instalacao-piloto="1"'));
+const path=resolve(process.env.EWGEST_PILOT_CREDENTIALS_FILE||root),rel=relative(root,path);
+assert.ok(rel.startsWith('..')||isAbsolute(rel),'Credenciais externas ao Git.');
+const info=await lstat(path);assert.ok(info.isFile()&&!info.isSymbolicLink());
+if(process.platform!=='win32')assert.equal(info.mode&0o077,0,'Permissões do arquivo de credenciais excessivas.');
+const accounts=(await readFile(path,'utf8')).trim().split(/\r?\n/).map(JSON.parse);
+assert.equal(accounts.length,11);
+const company=accounts[0].empresa_id;
+assert.deepEqual(accounts.filter(x=>x.empresa_id===company).map(x=>x.nivel).sort((a,b)=>a-b),[1,2,3,4,5,6,7,8,9,10]);
+assert.equal(new Set(accounts.map(x=>x.empresa_id)).size,2);
+const mimes={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp'};
+const server=createServer(async(req,res)=>{
+ try{
+  const pathname=new URL(req.url,'http://127.0.0.1').pathname;
+  let relPath=pathname==='/'||pathname==='/app'||pathname==='/app/'?'app.html':pathname.slice(1);
+  if(!/^(app\.html|assets\/[A-Za-z0-9_.\/-]+|icons\/[A-Za-z0-9_.\/-]+)$/.test(relPath)||relPath.includes('..')){res.writeHead(404);return res.end();}
+  const full=resolve(dist,relPath);if(!(await lstat(full)).isFile())throw Error('not a file');
+  const data=await readFile(full);
+  res.writeHead(200,{'Content-Type':mimes[extname(full)]||'application/octet-stream','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(data);
+ }catch{res.writeHead(404);res.end();}
+});
+let browser;
+try{
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ const origin='http://127.0.0.1:'+server.address().port;
+ browser=await chromium.launch({headless:true});
+ for(const x of accounts.filter(x=>x.empresa_id===company)){
+  const context=await browser.newContext({viewport:{width:1280,height:900},serviceWorkers:'block'});
+  try{
+   const page=await context.newPage();
+   await page.route('**/*',route=>{const u=new URL(route.request().url());return u.origin===origin||u.origin===api?route.continue():route.abort();});
+   await page.goto(origin+'/app',{waitUntil:'domcontentloaded'});
+   await page.locator('#email').fill(x.email);
+   await page.locator('#password').fill(x.password);
+   await page.locator('#loginButton').click();
+   await page.waitForFunction(()=>document.getElementById('logout')&&!document.getElementById('logout').classList.contains('hidden'),{},{timeout:45000});
+   await page.waitForFunction(()=>document.getElementById('heading')?.textContent.includes('EWGEST PILOTO SINTETICO A'));
+   assert.match(await page.locator('#topTag').textContent(),new RegExp('Nível '+String(({8:6,6:7,7:8})[x.nivel]??x.nivel).padStart(2,'0')));
+   if(x.nivel===1){
+    await page.locator('#navAccessLevels').click();
+    await page.waitForFunction(()=>document.querySelectorAll('#userLevelsTabs [data-level]').length===10);
+    for(const n of [9,10]){
+     await page.locator('#userLevelsTabs [data-level="'+n+'"]').click();
+     assert.equal(await page.locator('#userLevelsGroups [data-flag]:checked').count(),0);
+    }
+   }
+   if([1,2,8].includes(x.nivel)){
+    assert.ok(await page.locator('#navRH').isEnabled());
+    await page.locator('#navRH').click();
+    await page.waitForFunction(()=>document.querySelector('#rhConteudo #rhFunc'));
+    assert.equal(await page.locator('#rhFuncao').evaluate(el=>el.tagName),'SELECT');
+   }
+   if([1,2,4].includes(x.nivel)){
+    assert.ok(await page.locator('#navFerramentas').isEnabled());
+    await page.locator('#navFerramentas').click();
+    await page.waitForFunction(()=>document.querySelector('#toolCadastroLista'));
+    await page.locator('#toolModo').click();
+    await page.waitForFunction(()=>document.querySelector('#toolTitulo')?.textContent==='Cadastro de máquinas e ferramentas');
+   }
+   if(x.nivel>=9){
+    for(const id of ['navRH','navFerramentas','navFinanceiroEmpresa','navAccessLevels'])assert.ok(await page.locator('#'+id).isDisabled());
+   }
+   await page.locator('#logout').click();
+   await page.waitForFunction(()=>!document.getElementById('login').classList.contains('hidden'));
+   console.log('PASS navegador: nível interno '+x.nivel);
+  }finally{await context.close();}
+ }
+ console.log('PASS: navegador real + Auth/PostgREST do projeto de homologação; sem expedição ou emissão fiscal.');
+}catch{console.error('Smoke test interrompido. Consulte o navegador em ambiente autorizado; não foram gravados tokens, senhas ou screenshots.');process.exitCode=1;}
+finally{await browser?.close();await new Promise(r=>server.close(r));}
