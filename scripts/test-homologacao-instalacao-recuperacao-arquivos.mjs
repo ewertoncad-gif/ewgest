@@ -2,7 +2,8 @@
 // Never connects to Supabase; does not export users, secrets or storage objects.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, writeFile, readFile, readdir, lstat, rm, cp } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, lstat, rm, cp, symlink } from 'node:fs/promises';
 import { join, resolve, relative, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 const sha=b=>createHash('sha256').update(b).digest('hex');
@@ -21,7 +22,9 @@ async function walk(root,dir=root){
 async function manifest(dir){
  const root=resolve(dir);
  assert.ok((await lstat(root)).isDirectory(),'Raiz inválida');
- const meta=JSON.parse(await readFile(join(root,'metadata.json'),'utf8'));
+ const metaPath=join(root,'metadata.json');
+ assert.ok((await lstat(metaPath)).isFile(),'Metadados devem ser arquivo regular');
+ const meta=JSON.parse(await readFile(metaPath,'utf8'));
  assert.deepEqual(Object.keys(meta).sort(),['buckets','identities','memberships','objects','users','version']);
  assert.equal(meta.version,1);
  const unique=(rows,id)=>{const m=new Map();for(const x of rows){const k=id(x);assert.ok(!m.has(k),'Identificador duplicado');m.set(k,x);}return m;};
@@ -36,7 +39,15 @@ async function manifest(dir){
  for(const x of objects.values()){assert.deepEqual(Object.keys(x).sort(),['bucket','path','sha256','size']);assert.ok(buckets.has(x.bucket)&&key(x.path)&&Number.isSafeInteger(x.size)&&x.size>=0&&/^[a-f0-9]{64}$/.test(x.sha256));}
  const bytesRoot=join(root,'objects');assert.ok((await lstat(bytesRoot)).isDirectory());
  assert.deepEqual(await walk(bytesRoot),[...objects.keys()].sort(),'Objetos ausentes ou excedentes');
- for(const [k,x] of objects){const data=await readFile(join(bytesRoot,k));assert.equal(data.length,x.size,'Tamanho divergente');assert.equal(sha(data),x.sha256,'Hash divergente');}
+ for(const [k,x] of objects){
+  const file=join(bytesRoot,k),stat=await lstat(file);
+  assert.ok(stat.isFile(),'Objeto não regular');
+  assert.equal(stat.size,x.size,'Tamanho divergente');
+  const hash=createHash('sha256');let length=0;
+  for await(const chunk of createReadStream(file)){length+=chunk.length;hash.update(chunk);}
+  assert.equal(length,x.size,'Tamanho divergente');
+  assert.equal(hash.digest('hex'),x.sha256,'Hash divergente');
+ }
  const stable=rows=>rows.map(x=>JSON.stringify(Object.fromEntries(Object.entries(x).sort(([a],[b])=>a.localeCompare(b))))).sort();
  return Object.fromEntries(Object.entries(meta).map(([k,v])=>[k,Array.isArray(v)?stable(v):v]));
 }
@@ -56,7 +67,10 @@ async function selfTest(){
  await writeFile(join(b,'metadata.json'),JSON.stringify({...meta,memberships:[{...meta.memberships[0],nivel:1}]}));await assert.rejects(()=>verify(a,b),/Metadados restaurados divergem/);
  await writeFile(join(b,'metadata.json'),JSON.stringify({...meta,objects:[{...meta.objects[0],path:'../arquivo.txt'}]}));await assert.rejects(()=>verify(a,b));
  await writeFile(join(b,'metadata.json'),JSON.stringify(meta));await rm(join(b,'objects/privado/obras/arquivo.txt'));await assert.rejects(()=>verify(a,b),/Objetos ausentes/);
- console.log('PASS: contrato offline sintético, hash, ausência de arquivo, alteração de nível e caminhos inválidos');
+ await symlink(join(a,'objects/privado/obras/arquivo.txt'),join(b,'objects/privado/obras/arquivo.txt'));await assert.rejects(()=>verify(a,b),/Symlink/);
+ await rm(join(b,'objects/privado/obras/arquivo.txt'));await writeFile(join(b,'objects/privado/obras/arquivo.txt'),bytes);
+ await rm(join(b,'metadata.json'));await symlink(join(a,'metadata.json'),join(b,'metadata.json'));await assert.rejects(()=>verify(a,b),/arquivo regular/);
+ console.log('PASS: contrato offline sintético, hash, ausência de arquivo, alteração de nível, caminhos inválidos e symlinks');
  }finally{await rm(root,{recursive:true,force:true});}
 }
 const args=process.argv.slice(2);
