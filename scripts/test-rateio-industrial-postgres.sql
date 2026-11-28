@@ -356,3 +356,28 @@ BEGIN
  IF NOT negado THEN RAISE EXCEPTION 'consulta sem permissão';END IF;
 END $$;
 SELECT 'OK: manutenção, extravio, custódia, custos e permissões' AS resultado;
+
+\ir ../database/proposals/20261128_ferramentas_estornos_v462958.sql
+SET test.tools='yes';
+DO $$
+DECLARE e uuid:='00000000-0000-0000-0000-000000000001';g uuid;emp uuid;f uuid:=gen_random_uuid();en uuid:=gen_random_uuid();dv uuid:=gen_random_uuid();en2 uuid:=gen_random_uuid();op uuid:=gen_random_uuid();r jsonb;negado boolean;
+BEGIN
+ SELECT id INTO g FROM public.ew_locais_fisicos WHERE empresa_id=e LIMIT 1;
+ SELECT id INTO emp FROM ew_financeiro_interna.funcionarios_industriais WHERE empresa_id=e AND matricula='F002';
+ PERFORM public.ew_ferramenta_cadastrar(e,f,'ESTORNO-1','Ferramenta teste','FERRAMENTA',g);
+ PERFORM public.ew_ferramenta_entregar(e,en,emp,ARRAY[f],'Entrega teste estorno');
+ PERFORM public.ew_ferramenta_devolver(e,dv,en,jsonb_build_array(jsonb_build_object('id',f,'condicao','Em bom estado')));
+ negado:=false;BEGIN PERFORM public.ew_ferramenta_estornar(e,gen_random_uuid(),'ENTREGA',en,'Teste inválido');EXCEPTION WHEN OTHERS THEN negado:=SQLERRM LIKE 'Estorne primeiro%';END;
+ IF NOT negado THEN RAISE EXCEPTION 'estornou entrega com devolução';END IF;
+ PERFORM public.ew_ferramenta_estornar(e,op,'DEVOLUCAO',dv,'Devolução incorreta');
+ r:=public.ew_ferramenta_estornar(e,op,'DEVOLUCAO',dv,'Devolução incorreta');
+ IF NOT (r->>'repetido')::boolean THEN RAISE EXCEPTION 'estorno não idempotente';END IF;
+ r:=public.ew_ferramentas_consultar(e);
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'entregas') x WHERE x->>'id'=en::text AND x->'pendentes'=jsonb_build_array(f)) THEN RAISE EXCEPTION 'custódia não restaurada';END IF;
+ PERFORM public.ew_ferramenta_estornar(e,gen_random_uuid(),'ENTREGA',en,'Entrega incorreta');
+ PERFORM public.ew_ferramenta_entregar(e,en2,emp,ARRAY[f],'Nova entrega válida');
+ r:=public.ew_ferramentas_consultar(e);
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'entregas') x WHERE x->>'id'=en::text AND x->>'estorno_id' IS NOT NULL AND x->'pendentes'='[]'::jsonb) OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'itens') x WHERE x->>'id'=f::text AND x->>'entrega_id'=en2::text) THEN RAISE EXCEPTION 'histórico ou custódia incorreta';END IF;
+ IF has_function_privilege('anon','public.ew_ferramenta_estornar(uuid,uuid,text,uuid,text)','EXECUTE') THEN RAISE EXCEPTION 'acesso indevido';END IF;
+END $$;
+SELECT 'OK: estornos auditáveis, custódia restaurada e histórico preservado' AS resultado;
