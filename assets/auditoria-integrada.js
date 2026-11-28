@@ -78,6 +78,37 @@ function painelComparacao(out,historico){
  }
  anterior.addEventListener('change',renderComparacao);atual.addEventListener('change',renderComparacao);box.append(titulo,form,resultado);out.append(box);renderComparacao();
 }
+async function painelPendencias(out,c){
+ const box=document.createElement('details'),s=document.createElement('summary'),content=document.createElement('div');s.textContent='Painel de pendências por setor';box.append(s,content);out.prepend(box);
+ let carregando=false;
+ box.addEventListener('toggle',async()=>{if(!box.open||carregando||!valido(c)||!box.isConnected)return;carregando=true;content.replaceChildren(p('Consultando pendências…'));
+ try{await ensureSession();if(!valido(c)||!box.isConnected)return;const r=await request('/rest/v1/rpc/ew_auditoria_pendencias',{method:'POST',token:session.access_token,timeoutMs:45000,body:{p_empresa_id:c.empresa}});if(!valido(c)||!box.isConnected||!box.open)return;
+ if(r?.empresa_id!==c.empresa||!Array.isArray(r.pendencias)||r.pendencias.length>100||typeof r.limitado!=='boolean')throw Error('Painel inválido.');
+ const labels={SEM_TRATAMENTO:'Sem tratamento',EM_ANALISE:'Em análise',ENCAMINHADA:'Encaminhada',CORRECAO_INFORMADA:'Correção informada — verificar'};
+ if(!r.pendencias.every(x=>Object.hasOwn(grupos,x.setor)&&Object.hasOwn(labels,x.situacao)&&typeof x.descricao==='string'&&Number.isSafeInteger(x.divergencias)&&x.divergencias>0))throw Error('Pendência inválida.');
+ content.replaceChildren(p('Pendências por auditoria e regra: ocorrências de auditorias diferentes podem se repetir. Correção informada não encerra automaticamente uma pendência.'));
+ if(r.limitado)content.append(p('Exibindo até 100 registros, priorizando prazos vencidos. Os totais abaixo se referem aos registros exibidos.'));
+ const sel=document.createElement('select'),area=document.createElement('div');sel.setAttribute('aria-label','Filtrar setor de pendências');for(const [k,v] of [['','Todos os setores'],...Object.entries(grupos)]){const o=document.createElement('option');o.value=k;o.textContent=v;sel.append(o);}content.append(sel,area);
+ function render(){area.replaceChildren();const rows=r.pendencias.filter(x=>!sel.value||x.setor===sel.value);area.append(p('Registros: '+rows.length+' · Sem responsável: '+rows.filter(x=>!x.responsavel_id).length+' · Prazo vencido: '+rows.filter(x=>x.atrasada===true).length));
+ for(const x of rows){const d=document.createElement('div');d.className='section panel';d.append(p(grupos[x.setor]+' · '+x.descricao),p('Auditoria: '+new Date(x.consultado_em).toLocaleString('pt-BR',{timeZone:'America/Recife'})+' · '+x.divergencias+' divergência(s)'),p(labels[x.situacao]+' · '+(x.responsavel_id?(x.responsavel_nome||x.responsavel_id):'Sem responsável')+(x.responsavel_elegivel===false?' (acesso alterado)':'')+' · '+(x.prazo?'Prazo: '+x.prazo:'Sem prazo')+(x.atrasada===true?' · Vencido':'')));area.append(d);}if(!rows.length)area.append(p('Nenhuma pendência visível neste filtro.'));}
+ sel.addEventListener('change',render);render();
+ }catch(e){if(valido(c)&&box.isConnected)content.replaceChildren(p('Painel indisponível. '+(e?.message||'')));}finally{carregando=false;}
+ });
+}
+async function painelDesignacao(out,base,c,active){
+ const btn=document.createElement('button'),area=document.createElement('div');btn.type='button';btn.className='btn secondary';btn.textContent='Definir responsável e prazo';out.append(btn,area);let pend=null;
+ btn.onclick=async()=>{if(!active()||btn.disabled)return;btn.disabled=true;area.replaceChildren(p('Consultando responsáveis elegíveis…'));
+ try{await ensureSession();if(!active())return;const r=await request('/rest/v1/rpc/ew_auditoria_opcoes_designacao',{method:'POST',token:session.access_token,timeoutMs:45000,body:base});if(!active())return;
+ if(r?.empresa_id!==c.empresa||r.auditoria_id!==base.p_auditoria_id||r.chave!==base.p_chave||!Array.isArray(r.usuarios)||!r.usuarios.every(u=>typeof u.id==='string'&&typeof u.nome==='string'))throw Error('Responsáveis inválidos.');
+ area.replaceChildren();if(!r.usuarios.length){area.append(p('Nenhum usuário possui as permissões necessárias.'));return;}
+ const sel=document.createElement('select'),data=document.createElement('input'),save=document.createElement('button'),status=p('');sel.setAttribute('aria-label','Responsável');data.type='date';data.setAttribute('aria-label','Prazo');save.type='button';save.className='btn primary';save.textContent='Salvar designação';const blank=document.createElement('option');blank.value='';blank.textContent='Selecione o responsável';sel.append(blank);
+ for(const u of r.usuarios){const o=document.createElement('option');o.value=u.id;o.textContent=u.nome;sel.append(o);}if(pend){sel.value=pend.responsavel;data.value=pend.prazo;}
+ save.onclick=async()=>{if(!active()||save.disabled)return;const responsavel=sel.value,prazo=data.value;if(!r.usuarios.some(u=>u.id===responsavel)||!prazo){status.textContent='Selecione responsável e prazo.';return;}if(!pend||pend.responsavel!==responsavel||pend.prazo!==prazo)pend={id:crypto.randomUUID(),responsavel,prazo};const op=pend.id;save.disabled=true;
+ try{await ensureSession();if(!active())return;const v=await request('/rest/v1/rpc/ew_auditoria_designar',{method:'POST',token:session.access_token,timeoutMs:45000,body:{...base,p_operacao_id:op,p_responsavel_id:responsavel,p_prazo:prazo}});if(!active())return;if(v?.empresa_id!==c.empresa||v.auditoria_id!==base.p_auditoria_id||v.chave!==base.p_chave||v.operacao_id!==op)throw Error('Designação não confirmada.');pend=null;status.textContent='Designação registrada. Reabra o painel de pendências para atualizar.';}
+ catch(e){if(active())status.textContent='Não confirmado. '+(e?.message||'');}finally{if(active())save.disabled=false;}};
+ area.append(sel,data,save,status);
+ }catch(e){if(active())area.replaceChildren(p('Responsáveis indisponíveis. '+(e?.message||'')));}finally{if(active())btn.disabled=false;}};
+}
 function painelTratamento(d,h,x,c){
  const details=document.createElement('details'),s=document.createElement('summary'),out=document.createElement('div');s.textContent='Acompanhar tratamento · '+x.descricao;details.append(s,out);d.append(details);
  const labels={EM_ANALISE:'Em análise',ENCAMINHADA:'Encaminhada ao setor',CORRECAO_INFORMADA:'Correção informada — requer nova auditoria'};
@@ -92,6 +123,7 @@ function painelTratamento(d,h,x,c){
    if(!r.eventos.length)out.append(p('Nenhum tratamento registrado.'));
    for(const e of r.eventos){if(!Object.hasOwn(labels,e.situacao)||typeof e.observacao!=='string'||typeof e.usuario_id!=='string')throw Error('Evento inválido.');out.append(p(new Date(e.criado_em).toLocaleString('pt-BR',{timeZone:'America/Recife'})+' · '+labels[e.situacao]+' · '+(e.usuario_id===c.uid?'Você':e.usuario_id)),p(e.observacao));}
    if(r.pode_registrar){
+    void painelDesignacao(out,base,c,active);
     const select=document.createElement('select'),nota=document.createElement('textarea'),btn=document.createElement('button'),status=p('');
     for(const [k,v] of Object.entries(labels)){const o=document.createElement('option');o.value=k;o.textContent=v;select.append(o);}
     nota.maxLength=1000;nota.placeholder='Descreva a providência (não inclua dados pessoais desnecessários)';nota.setAttribute('aria-label','Observação do tratamento');select.setAttribute('aria-label','Situação do tratamento');btn.type='button';btn.className='btn secondary';btn.textContent='Registrar providência';
@@ -116,6 +148,7 @@ async function historico(){
   const d=document.createElement('details'),s=document.createElement('summary');s.textContent=new Date(h.consultado_em).toLocaleString('pt-BR',{timeZone:'America/Recife'})+' · '+h.verificacoes.filter(x=>x.divergencias>0).length+' verificações com divergências · '+h.verificacoes.length+' visíveis';d.append(s,p('Operação: '+h.operacao_id),p('Responsável: '+(h.usuario_id===c.uid?'Você':h.usuario_id)));
   for(const x of h.verificacoes){d.append(p(x.descricao+' · '+x.registros+' registros/grupos · '+x.divergencias+' divergências'+(x.registros===0?' · Sem registros':'')));if(x.divergencias>0)painelTratamento(d,h,x,c);}out.append(d);}
  painelComparacao(out,r.historico);
+ void painelPendencias(out,c);
  status.textContent='';
  }catch(e){if(valido(c)){out.replaceChildren();status.textContent='Histórico indisponível. '+(e?.message||'Tente novamente.');}}finally{if(valido(c))btn.disabled=false;}
 }
