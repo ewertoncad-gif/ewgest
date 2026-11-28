@@ -595,11 +595,53 @@ function bindConferenciaMes(){
  }catch(e){if(out.isConnected)out.textContent=e.message;}finally{if(btn.isConnected)btn.disabled=false;}
  };el('indConfMes').onchange=()=>el('indConfResultado').replaceChildren();
 }
+function necessidadeCaixa(meses,saldo,reserva,atrasadoPagar,atrasadoReceber){
+ if(!Number.isSafeInteger(saldo)||![reserva,atrasadoPagar,atrasadoReceber].every(v=>Number.isSafeInteger(v)&&v>=0))throw Error('Valores inválidos.');
+ let acum=saldo-atrasadoPagar+atrasadoReceber,min=acum,mes=null;
+ for(const m of meses){acum+=cents(m.entradas_previstas)-cents(m.saidas_previstas);if(!Number.isSafeInteger(acum))throw Error('Limite de valores excedido.');if(acum<min){min=acum;mes=m.mes;}}
+ return {min,mes,aporte:Math.max(0,reserva-min),final:acum};
+}
+function renderCapitalGiro(){
+ return '<details class="panel section"><summary>Necessidade de caixa e capital de giro</summary><p class="hint">Simulação do caixa futuro com saldo disponível hoje, títulos programados a vencer, pagamento imediato dos atrasados e reserva mínima. Não é cálculo contábil de capital circulante líquido. Não considera compras sem título nem receitas sem programação. A agregação mensal não identifica déficits dentro do mês.</p><form id="giroForm"><div class="finFormRows"><label>Caixa disponível hoje (R$)<input id="giroSaldo" type="number" step="0.01" required></label><label>Reserva mínima (R$)<input id="giroReserva" type="number" min="0" step="0.01" value="0" required></label><label><input id="giroAtrasados" type="checkbox"> Simular recebimento imediato dos atrasados</label></div><button class="btn secondary" type="submit">Simular próximos 12 meses</button></form><div id="giroResultado" role="status"></div></details>';
+}
+function bindCapitalGiro(){
+ const form=el('giroForm');if(!form)return;let epoch=0;
+ form.oninput=()=>{epoch++;el('giroResultado').replaceChildren();};
+ form.onsubmit=async ev=>{ev.preventDefault();if(!scope||!drePermitido())return;const ctx=scope,e=++epoch,out=el('giroResultado'),btn=form.querySelector('button[type=submit]'),hoje=todayLocal(),ano=Number(hoje.slice(0,4));btn.disabled=true;out.textContent='Consultando…';
+ const vigente=()=>e===epoch&&valid(ctx.n,ctx.id,ctx.uid)&&out.isConnected;
+ try{const parse=id=>{const raw=el(id).value;if(!/^-?\d{1,12}(?:\.\d{1,2})?$/.test(raw))throw Error('Valor inválido.');return Math.round(Number(raw)*100);},saldo=parse('giroSaldo'),reserva=parse('giroReserva'),incluir=el('giroAtrasados').checked;await ensureSession();if(!vigente())return;
+ const args=a=>({method:'POST',token:session.access_token,timeoutMs:45000,body:{p_empresa_id:ctx.id,p_ano:a}});
+ const [r,r2]=await Promise.all([request('/rest/v1/rpc/ew_fluxo_projetado',args(ano)),request('/rest/v1/rpc/ew_fluxo_projetado',args(ano+1))]);if(!vigente())return;if(r.data_base!==r2.data_base||!Array.isArray(r.meses)||!Array.isArray(r2.meses))throw Error('Projeção não conciliada.');
+ const meses=[...r.meses,...r2.meses].filter(m=>m.mes.slice(0,7)>=r.data_base.slice(0,7)).slice(0,12),d=necessidadeCaixa(meses,saldo,reserva,cents(r.atrasado_pagar),incluir?cents(r.atrasado_receber):0);
+ out.innerHTML='<div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))">'+kpi('Aporte necessário na simulação',money(d.aporte))+kpi('Menor saldo projetado',signed(d.min))+kpi('Saldo final projetado',signed(d.final))+'</div><p>Momento de menor saldo: '+esc(d.mes?.slice(0,7)||'Imediato')+' · Origens pendentes: '+esc(String(r.origens_pendentes))+' · Documentos sem programação: '+esc(String(r.documentos_sem_programacao))+'</p>';
+ }catch(err){if(vigente())out.textContent=err.message;}finally{if(btn.isConnected)btn.disabled=false;}
+ };
+}
+function produtividadeConferida(p,h,ind,dias){
+ const pend=cents(p.pendencias_liberacao)+cents(p.pendencias_expedicao),area=Number(p.area_expedida),horas=h?cents(h.minutos)/60:null,d=h?cents(h.dias_informados):0;
+ const valida=pend===0&&Number.isFinite(area)&&area>=0,completa=valida&&h&&d===dias&&horas>0;
+ const peso=ind&&cents(ind.peso_pendente)===0?Number(ind.kg_registrado)+Number(ind.kg_estimado)+Number(ind.kg_historico):null;
+ return {pend,area,horas,d,porHora:completa?area/horas:null,kgM2:valida&&area>0&&peso!==null&&Number.isFinite(peso)&&peso>0?peso/area:null};
+}
+function renderProdutividadeConferida(r){
+ const p=r.produtividade,h=r.horas,i=r.indicadores;if(!p||!Array.isArray(p.fabrica)||!h||!Array.isArray(h.totais)||!i||!Array.isArray(i.fabrica))return '<p class="hint">Indicadores cruzados de produtividade indisponíveis.</p>';
+ try{const fmt=n=>n==null?'—':Number(n).toLocaleString('pt-BR',{maximumFractionDigits:3});return '<div class="section panel"><h2>Produtividade conferida por fábrica</h2><p class="hint">Área expedida por hora-homem exige cobertura de todos os dias e áreas válidas. Kg consumidos por m² expedido é relação de volumes do período, não consumo exato da mesma esquadria; inclui pesos estimados quando disponíveis. Não substitui medição de produção concluída.</p>'+table(['Fábrica','m² expedidos','Horas-homem','Dias informados','m²/hora-homem','kg consumidos/m² expedido','Pendências de área'],p.fabrica.map(x=>{const hs=h.totais.filter(y=>y.nome===x.fabrica),is=i.fabrica.filter(y=>y.fabrica===x.fabrica),d=produtividadeConferida(x,hs.length===1?hs[0]:null,is.length===1?is[0]:null,cents(p.dias));return cells([x.fabrica||'A atribuir',fmt(d.area),fmt(d.horas),String(d.d)+'/'+p.dias,fmt(d.porHora),fmt(d.kgM2),String(d.pend)]);}))+'</div>';}catch(err){return '<p class="hint">Indicadores de produtividade não conciliados.</p>';}
+}
+function abasFinanceiras(compras,dre){
+ return [['contas','Contas a pagar e receber'],['caixa','Caixa e planejamento'],...(compras?[['compras','Compras e fretes']]:[]),...(dre?[['dre','DRE e equilíbrio'],['industrial','Custos e produtividade'],['obras','Rentabilidade e obras'],['diretoria','Diretoria']]:[])];
+}
+function bindAbasFinanceiras(){
+ const root=el('corpConteudo'),tabs=[...root.querySelectorAll('[data-corp-aba]')],panes=[...root.querySelectorAll('[data-corp-painel]')];
+ const abrir=key=>{if(!tabs.some(t=>t.dataset.corpAba===key))key='contas';for(const t of tabs){const ativo=t.dataset.corpAba===key;t.setAttribute('aria-pressed',String(ativo));t.classList.toggle('primary',ativo);t.classList.toggle('secondary',!ativo);}for(const p of panes)p.style.display=p.dataset.corpPainel===key?'':'none';if(scope)abaFinanceira={id:scope.id,uid:scope.uid,key};};
+ for(const t of tabs)t.onclick=()=>abrir(t.dataset.corpAba);abrir(abaFinanceira&&scope&&abaFinanceira.id===scope.id&&abaFinanceira.uid===scope.uid?abaFinanceira.key:'contas');
+}
+let abaFinanceira=null;
 function render(){
  const r=state,entradas=cents(r.entradas_centavos),saidas=cents(r.saidas_centavos);
  const tipos=['PAGAR','RECEBER'].filter(t=>can(t));
  const fonte=r.documentos.filter(d=>can(d.tipo)&&canOrigin(d.origem_tipo));
- el('corpConteudo').innerHTML=
+ const abas=abasFinanceiras(comprasFinanceiro(),drePermitido()),painel=(id,html)=>'<div data-corp-painel="'+id+'">'+html+'</div>';
+ el('corpConteudo').innerHTML='<nav aria-label="Seções financeiras" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px">'+abas.map(([id,n])=>'<button type="button" class="btn secondary" data-corp-aba="'+id+'" aria-pressed="false">'+n+'</button>').join('')+'</nav>'+painel('contas',
  '<div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))">'+
  kpi('Contas a pagar · saldo atual',money(r.a_pagar_centavos))+kpi('Contas a receber · saldo atual',money(r.a_receber_centavos))+
  kpi('A pagar vencido',money(r.vencido_pagar_centavos))+kpi('A receber vencido',money(r.vencido_receber_centavos))+
@@ -621,18 +663,19 @@ function render(){
  '<button id="corpCriar" type="submit" class="btn primary">Programar conta</button></form></div>':'')+
  '<div class="section panel"><h2>Contas programadas</h2><div class="finFormRows"><label>Tipo<select id="corpFiltroTipo">'+option('','Todas')+option('PAGAR','A pagar')+option('RECEBER','A receber')+'</select></label><label>Situação<select id="corpFiltroSituacao">'+option('ativas','Abertas, parciais e pendentes')+option('','Todas')+option('LIQUIDADO','Liquidadas')+option('CANCELADO','Canceladas')+'</select></label></div>'+
  (r.titulos_total>r.titulos.length?'<p class="hint">Lista limitada aos primeiros 500 registros; indicadores consideram todos os registros autorizados.</p>':'')+
- '<div id="corpTabela"></div><div id="corpBaixaForm"></div></div>'+
- renderPrevisaoTitulos(r)+
+ '<div id="corpTabela"></div><div id="corpBaixaForm"></div></div>')+
+ painel('caixa',renderPrevisaoTitulos(r)+
  '<div class="section panel"><h2>Movimentos de caixa por centro de custo</h2>'+table(['Centro','Recebimentos','Pagamentos'],r.caixa_centros.map(c=>cells([c.centro_custo,money(c.entradas_centavos),money(c.saidas_centavos)])))+
  '<p class="hint">Movimentos pagos/recebidos, não rentabilidade nem custo industrial. Documentos de obra são inicialmente classificados no centro Geral.</p></div>'+
- (comprasFinanceiro()?renderComprasFinanceiro(r.comprasFinanceiro)+renderFretesHistorico(r.fretesHistorico):'')+
- (drePermitido()?'<div id="corpDre">'+renderDre(r.dre)+'</div><div id="corpRateio">'+renderRateio(r.rateio)+'</div>'+renderIndicadores(r.indicadores)+renderCoberturaIndustrial(r)+renderProdutividade(r.produtividade)+renderHoras(r.horas,r.produtividade,r.centros)+renderSimCusto()+renderCadIndustrial(r.cadIndustrial,r.centros)+renderMovIndustrial(r.cadIndustrial,r.movIndustrial,r.centros)+renderConferenciaMes()+renderManutencao()+renderPlanejamentoObras()+renderDreMensal()+renderRentabilidadeObra()+renderHistoricoM2Obra()+renderFluxoProjetado()+renderFechamentoDre()+renderEquilibrioReal()+renderPainelDiretoria()+renderConclusaoObras():'');
+ (drePermitido()?renderFluxoProjetado()+renderCapitalGiro():''))+
+ (comprasFinanceiro()?painel('compras',renderComprasFinanceiro(r.comprasFinanceiro)+renderFretesHistorico(r.fretesHistorico)):'')+
+ (drePermitido()?painel('dre','<div id="corpDre">'+renderDre(r.dre)+'</div>'+renderDreMensal()+renderFechamentoDre()+renderEquilibrioReal())+painel('industrial','<div id="corpRateio">'+renderRateio(r.rateio)+'</div>'+renderIndicadores(r.indicadores)+renderCoberturaIndustrial(r)+renderProdutividade(r.produtividade)+renderProdutividadeConferida(r)+renderHoras(r.horas,r.produtividade,r.centros)+renderSimCusto()+renderCadIndustrial(r.cadIndustrial,r.centros)+renderMovIndustrial(r.cadIndustrial,r.movIndustrial,r.centros)+renderConferenciaMes()+renderManutencao())+painel('obras',renderPlanejamentoObras()+renderRentabilidadeObra()+renderHistoricoM2Obra()+renderConclusaoObras())+painel('diretoria',renderPainelDiretoria()):'');
  if(el('corpForm')){
   el('corpOrigem').addEventListener('change',mudarOrigem);
   el('corpForm').addEventListener('submit',criar);
  }
  for(const id of ['corpFiltroTipo','corpFiltroSituacao'])el(id).addEventListener('change',renderTitulos);
- renderTitulos();if(comprasFinanceiro())bindFrete();if(drePermitido()){bindDre();bindRateio();bindHoras();bindSimCusto();bindCadIndustrial();bindMovIndustrial();bindConferenciaMes();bindManutencao();bindPlanejamentoObras();bindDreMensal();bindRentabilidadeObra();bindHistoricoM2Obra();bindFluxoProjetado();bindFechamentoDre();bindEquilibrioReal();bindPainelDiretoria();bindConclusaoObras();}bindEstornos();
+ renderTitulos();if(comprasFinanceiro())bindFrete();if(drePermitido()){bindDre();bindRateio();bindHoras();bindSimCusto();bindCadIndustrial();bindMovIndustrial();bindConferenciaMes();bindManutencao();bindPlanejamentoObras();bindDreMensal();bindRentabilidadeObra();bindHistoricoM2Obra();bindFluxoProjetado();bindFechamentoDre();bindEquilibrioReal();bindPainelDiretoria();bindConclusaoObras();bindCapitalGiro();}bindEstornos();bindAbasFinanceiras();
 }
 function mudarOrigem(){
  const f=el('corpOrigem').value,manual=f==='MANUAL',d=state.documentos.find(x=>x.origem_tipo+'|'+x.origem_id===f);
