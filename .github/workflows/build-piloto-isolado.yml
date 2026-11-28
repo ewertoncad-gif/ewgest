@@ -25,6 +25,68 @@ jobs:
           EWGEST_PILOT_PROJECT_REF: evvoqgkldmpesmyyivzt
           EWGEST_PILOT_PUBLIC_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV2dm9xZ2tsZG1wZXNteXlpdnp0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQwOTk3OTQsImV4cCI6MjEwOTY3NTc5NH0.XRasxDMXV4avJoEok7qIH2lWgrZQi6YnMYwV5uV2rvs'
         run: node scripts/build-piloto-isolado.mjs
+      - run: npm install --no-save --ignore-scripts playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Validar login isolado em Chromium (sem credenciais reais)
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {createServer} from 'node:http';
+          import {readFile} from 'node:fs/promises';
+          import {resolve,extname} from 'node:path';
+          import {chromium} from 'playwright';
+          const root=resolve('dist-piloto-isolado');
+          const pilot='https://evvoqgkldmpesmyyivzt.supabase.co';
+          const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.png':'image/png'};
+          const server=createServer(async(req,res)=>{
+            try{
+              const path=new URL(req.url,'http://127.0.0.1').pathname;
+              const file=resolve(root,path==='/app'?'app.html':'.'+path);
+              assert.ok(file.startsWith(root+'/'));
+              const bytes=await readFile(file);
+              res.writeHead(200,{'Content-Type':types[extname(file)]||'application/octet-stream','Cache-Control':'no-store'});res.end(bytes);
+            }catch{res.writeHead(404);res.end();}
+          });
+          await new Promise(r=>server.listen(0,'127.0.0.1',r));
+          const local='http://127.0.0.1:'+server.address().port;
+          let browser;
+          try{
+            browser=await chromium.launch({headless:true});
+            for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
+              const ctx=await browser.newContext({viewport,serviceWorkers:'block'});
+              try{
+                await ctx.addInitScript(()=>sessionStorage.setItem('ewgest_session_v3',JSON.stringify({access_token:'fixture-production',refresh_token:'fixture-production'})));
+                let attempts=0;const unexpected=[];
+                const page=await ctx.newPage();
+                await page.route('**/*',async route=>{
+                  const u=new URL(route.request().url());
+                  if(u.origin===local)return route.continue();
+                  if(u.origin===pilot&&u.pathname==='/auth/v1/token'&&u.searchParams.get('grant_type')==='password'){
+                    attempts++;
+                    assert.equal(route.request().method(),'POST');
+                    assert.equal(route.request().postDataJSON().email,'pilot-fixture@example.com');
+                    return route.fulfill({status:400,contentType:'application/json',body:JSON.stringify({message:'Invalid login credentials'})});
+                  }
+                  unexpected.push(u.origin+u.pathname);
+                  return route.abort();
+                });
+                await page.goto(local+'/app');
+                await page.locator('#loginButton').waitFor({state:'visible'});
+                assert.ok((await page.locator('body').innerText()).includes('HOMOLOGAÇÃO ISOLADA'));
+                assert.equal(attempts,0,'Sessão da produção não deve ser restaurada');
+                await page.locator('#email').fill('pilot-fixture@example.com');
+                await page.locator('#password').fill('fixture-not-real');
+                await page.locator('#loginButton').click();
+                await page.waitForFunction(()=>document.querySelector('#error').textContent.includes('Detalhe:'));
+                assert.equal(attempts,1);
+                assert.equal(await page.locator('#logout').isVisible(),false);
+                assert.equal(await page.evaluate(()=>sessionStorage.getItem('ewgest_piloto_session_v1')),null);
+                assert.deepEqual(unexpected,[]);
+              }finally{await ctx.close();}
+            }
+            console.log('PASS: pacote real, desktop e celular, isolamento de sessão e destino Auth, erro de login tratado. Resposta Auth simulada; nenhuma conta criada.');
+          }finally{await browser?.close();await new Promise(r=>server.close(r));}
+          NODE
       - name: Disponibilizar pacote isolado para teste, sem deploy automático
         uses: actions/upload-artifact@v4
         with:
