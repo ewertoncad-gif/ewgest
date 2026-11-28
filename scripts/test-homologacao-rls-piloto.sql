@@ -1,0 +1,123 @@
+-- Fixture exclusiva de PostgreSQL descartável. Não aplicar ao Supabase.
+\set ON_ERROR_STOP on
+BEGIN;
+CREATE ROLE authenticated NOLOGIN;
+CREATE SCHEMA auth;
+CREATE TABLE public.usuarios_empresas(empresa_id uuid,usuario_id uuid,perfil text,nivel integer,PRIMARY KEY(empresa_id,usuario_id));
+CREATE TABLE public.test_flags(nivel integer,chave text,PRIMARY KEY(nivel,chave));
+CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$SELECT nullif(current_setting('test.uid',true),'')::uuid$$;
+CREATE FUNCTION public.ew_pode(p_empresa_id uuid,p_chave text) RETURNS boolean LANGUAGE sql STABLE AS $$SELECT current_setting('test.session',true)='yes' AND EXISTS(SELECT 1 FROM public.usuarios_empresas u JOIN public.test_flags f ON f.nivel=u.nivel WHERE u.empresa_id=p_empresa_id AND u.usuario_id=auth.uid() AND f.chave=p_chave)$$;
+GRANT USAGE ON SCHEMA auth TO authenticated;
+GRANT SELECT ON public.usuarios_empresas,public.test_flags TO authenticated;
+INSERT INTO public.test_flags SELECT n,k FROM (VALUES
+ ('obras.consultar',ARRAY[1,2,3,4,5,6,7]),('obras.importar',ARRAY[1,2,3]),('obras.estornar',ARRAY[1,2]),
+ ('estoque.consultar',ARRAY[1,2,3,4,6,7]),('estoque.baixar',ARRAY[1,2,4]),('estoque.receber',ARRAY[1,2,4]),
+ ('estoque.transferir_obras',ARRAY[1,2,4]),('estoque.transferir_galpoes',ARRAY[1,2,4]),('estoque.estornar',ARRAY[1,2]),
+ ('relatorios.operacionais',ARRAY[1,2,3,4,5,6,7]),('financeiro.consultar',ARRAY[1,2,5,6]),
+ ('relatorios.financeiros',ARRAY[1,2,5,6]),('financeiro.despesas',ARRAY[1,2,5]),('financeiro.faturar',ARRAY[1,2,5])
+) f(k,ns) CROSS JOIN LATERAL unnest(ns) n;
+INSERT INTO public.usuarios_empresas SELECT '00000000-0000-0000-0000-000000000001'::uuid,('00000000-0000-0000-0000-00000000000'||n)::uuid,CASE n WHEN 1 THEN 'administrador' WHEN 2 THEN 'gerenciador' WHEN 3 THEN 'supervisor' ELSE 'consulta' END,n FROM generate_series(1,8) n;
+CREATE TABLE public.esquadrias(id uuid PRIMARY KEY,empresa_id uuid NOT NULL,usuario_id uuid,valor integer NOT NULL DEFAULT 1);
+ALTER TABLE public.esquadrias ENABLE ROW LEVEL SECURITY;
+INSERT INTO public.esquadrias(id,empresa_id) VALUES('00000000-0000-0000-0000-000000000101','00000000-0000-0000-0000-000000000001'),('00000000-0000-0000-0000-000000000102','00000000-0000-0000-0000-000000000002');
+CREATE TABLE public.ew_estoque_obras_movimentos(id uuid PRIMARY KEY,empresa_id uuid NOT NULL,usuario_id uuid,valor integer NOT NULL DEFAULT 1);
+ALTER TABLE public.ew_estoque_obras_movimentos ENABLE ROW LEVEL SECURITY;
+INSERT INTO public.ew_estoque_obras_movimentos(id,empresa_id) VALUES('00000000-0000-0000-0000-000000000101','00000000-0000-0000-0000-000000000001'),('00000000-0000-0000-0000-000000000102','00000000-0000-0000-0000-000000000002');
+CREATE TABLE public.ew_obra_despesas(id uuid PRIMARY KEY,empresa_id uuid NOT NULL,usuario_id uuid,valor integer NOT NULL DEFAULT 1);
+ALTER TABLE public.ew_obra_despesas ENABLE ROW LEVEL SECURITY;
+INSERT INTO public.ew_obra_despesas(id,empresa_id) VALUES('00000000-0000-0000-0000-000000000101','00000000-0000-0000-0000-000000000001'),('00000000-0000-0000-0000-000000000102','00000000-0000-0000-0000-000000000002');
+CREATE TABLE public.ew_obra_faturamentos(id uuid PRIMARY KEY,empresa_id uuid NOT NULL,usuario_id uuid,valor integer NOT NULL DEFAULT 1);
+ALTER TABLE public.ew_obra_faturamentos ENABLE ROW LEVEL SECURITY;
+INSERT INTO public.ew_obra_faturamentos(id,empresa_id) VALUES('00000000-0000-0000-0000-000000000101','00000000-0000-0000-0000-000000000001'),('00000000-0000-0000-0000-000000000102','00000000-0000-0000-0000-000000000002');
+CREATE TABLE public.ew_obra_faturamentos_itens(id uuid PRIMARY KEY,empresa_id uuid NOT NULL,usuario_id uuid,valor integer NOT NULL DEFAULT 1);
+ALTER TABLE public.ew_obra_faturamentos_itens ENABLE ROW LEVEL SECURITY;
+INSERT INTO public.ew_obra_faturamentos_itens(id,empresa_id) VALUES('00000000-0000-0000-0000-000000000101','00000000-0000-0000-0000-000000000001'),('00000000-0000-0000-0000-000000000102','00000000-0000-0000-0000-000000000002');
+CREATE TABLE public.obras(id uuid PRIMARY KEY,empresa_id uuid NOT NULL,usuario_id uuid,valor integer NOT NULL DEFAULT 1);
+ALTER TABLE public.obras ENABLE ROW LEVEL SECURITY;
+INSERT INTO public.obras(id,empresa_id) VALUES('00000000-0000-0000-0000-000000000101','00000000-0000-0000-0000-000000000001'),('00000000-0000-0000-0000-000000000102','00000000-0000-0000-0000-000000000002');
+-- Políticas vigentes extraídas do catálogo; grants abaixo são deliberadamente mínimos
+-- e NÃO representam uma migração ou a matriz ACL real.
+CREATE POLICY "Cadastrar esquadrias" ON public."esquadrias" AS PERMISSIVE FOR INSERT TO authenticated WITH CHECK ((EXISTS ( SELECT 1
+   FROM usuarios_empresas ue
+  WHERE ((ue.empresa_id = esquadrias.empresa_id) AND (ue.usuario_id = ( SELECT auth.uid() AS uid)) AND (ue.perfil = ANY (ARRAY['administrador'::text, 'gerenciador'::text, 'supervisor'::text]))))));
+CREATE POLICY "Consultar esquadrias da empresa" ON public."esquadrias" AS PERMISSIVE FOR SELECT TO authenticated USING ((EXISTS ( SELECT 1
+   FROM usuarios_empresas ue
+  WHERE ((ue.empresa_id = esquadrias.empresa_id) AND (ue.usuario_id = ( SELECT auth.uid() AS uid))))));
+CREATE POLICY "Editar esquadrias" ON public."esquadrias" AS PERMISSIVE FOR UPDATE TO authenticated USING ((EXISTS ( SELECT 1
+   FROM usuarios_empresas ue
+  WHERE ((ue.empresa_id = esquadrias.empresa_id) AND (ue.usuario_id = ( SELECT auth.uid() AS uid)) AND (ue.perfil = ANY (ARRAY['administrador'::text, 'gerenciador'::text, 'supervisor'::text])))))) WITH CHECK ((EXISTS ( SELECT 1
+   FROM usuarios_empresas ue
+  WHERE ((ue.empresa_id = esquadrias.empresa_id) AND (ue.usuario_id = ( SELECT auth.uid() AS uid)) AND (ue.perfil = ANY (ARRAY['administrador'::text, 'gerenciador'::text, 'supervisor'::text]))))));
+CREATE POLICY "ew_nivel_insert_restrito" ON public."esquadrias" AS RESTRICTIVE FOR INSERT TO authenticated WITH CHECK (ew_pode(empresa_id, 'obras.importar'::text));
+CREATE POLICY "ew_nivel_select_restrito" ON public."esquadrias" AS RESTRICTIVE FOR SELECT TO authenticated USING (ew_pode(empresa_id, 'obras.consultar'::text));
+CREATE POLICY "ew_nivel_update_restrito" ON public."esquadrias" AS RESTRICTIVE FOR UPDATE TO authenticated USING (ew_pode(empresa_id, 'obras.importar'::text)) WITH CHECK (ew_pode(empresa_id, 'obras.importar'::text));
+CREATE POLICY "Registrar movimentos de estoque por ADM ou supervisor" ON public."ew_estoque_obras_movimentos" AS PERMISSIVE FOR INSERT TO authenticated WITH CHECK (((usuario_id = ( SELECT auth.uid() AS uid)) AND (EXISTS ( SELECT 1
+   FROM usuarios_empresas ue
+  WHERE ((ue.empresa_id = ew_estoque_obras_movimentos.empresa_id) AND (ue.usuario_id = ( SELECT auth.uid() AS uid)) AND (ue.perfil = ANY (ARRAY['administrador'::text, 'gerenciador'::text, 'supervisor'::text])))))));
+CREATE POLICY "Visualizar movimentos do estoque por empresa" ON public."ew_estoque_obras_movimentos" AS PERMISSIVE FOR SELECT TO authenticated USING ((EXISTS ( SELECT 1
+   FROM usuarios_empresas ue
+  WHERE ((ue.empresa_id = ew_estoque_obras_movimentos.empresa_id) AND (ue.usuario_id = ( SELECT auth.uid() AS uid))))));
+CREATE POLICY "ew_nivel_insert_restrito" ON public."ew_estoque_obras_movimentos" AS RESTRICTIVE FOR INSERT TO authenticated WITH CHECK ((ew_pode(empresa_id, 'estoque.baixar'::text) OR ew_pode(empresa_id, 'estoque.receber'::text) OR ew_pode(empresa_id, 'estoque.transferir_obras'::text) OR ew_pode(empresa_id, 'estoque.transferir_galpoes'::text) OR ew_pode(empresa_id, 'estoque.estornar'::text)));
+CREATE POLICY "ew_nivel_select_restrito" ON public."ew_estoque_obras_movimentos" AS RESTRICTIVE FOR SELECT TO authenticated USING ((ew_pode(empresa_id, 'estoque.consultar'::text) OR ew_pode(empresa_id, 'relatorios.operacionais'::text)));
+CREATE POLICY "ew_flags_insert" ON public."ew_obra_despesas" AS PERMISSIVE FOR INSERT TO authenticated WITH CHECK (ew_pode(empresa_id, 'financeiro.despesas'::text));
+CREATE POLICY "ew_flags_read" ON public."ew_obra_despesas" AS PERMISSIVE FOR SELECT TO authenticated USING ((ew_pode(empresa_id, 'financeiro.consultar'::text) OR ew_pode(empresa_id, 'relatorios.financeiros'::text)));
+CREATE POLICY "ew_flags_update" ON public."ew_obra_despesas" AS PERMISSIVE FOR UPDATE TO authenticated USING (ew_pode(empresa_id, 'financeiro.despesas'::text)) WITH CHECK (ew_pode(empresa_id, 'financeiro.despesas'::text));
+CREATE POLICY "ew_flags_insert" ON public."ew_obra_faturamentos" AS PERMISSIVE FOR INSERT TO authenticated WITH CHECK (ew_pode(empresa_id, 'financeiro.faturar'::text));
+CREATE POLICY "ew_flags_read" ON public."ew_obra_faturamentos" AS PERMISSIVE FOR SELECT TO authenticated USING ((ew_pode(empresa_id, 'financeiro.consultar'::text) OR ew_pode(empresa_id, 'relatorios.financeiros'::text)));
+CREATE POLICY "ew_flags_update" ON public."ew_obra_faturamentos" AS PERMISSIVE FOR UPDATE TO authenticated USING (ew_pode(empresa_id, 'financeiro.faturar'::text)) WITH CHECK (ew_pode(empresa_id, 'financeiro.faturar'::text));
+CREATE POLICY "ew_flags_insert" ON public."ew_obra_faturamentos_itens" AS PERMISSIVE FOR INSERT TO authenticated WITH CHECK (ew_pode(empresa_id, 'financeiro.faturar'::text));
+CREATE POLICY "ew_flags_read" ON public."ew_obra_faturamentos_itens" AS PERMISSIVE FOR SELECT TO authenticated USING ((ew_pode(empresa_id, 'financeiro.consultar'::text) OR ew_pode(empresa_id, 'relatorios.financeiros'::text)));
+CREATE POLICY "Cadastrar obras" ON public."obras" AS PERMISSIVE FOR INSERT TO authenticated WITH CHECK ((EXISTS ( SELECT 1
+   FROM usuarios_empresas ue
+  WHERE ((ue.empresa_id = obras.empresa_id) AND (ue.usuario_id = ( SELECT auth.uid() AS uid)) AND (ue.perfil = ANY (ARRAY['administrador'::text, 'gerenciador'::text, 'supervisor'::text]))))));
+CREATE POLICY "Consultar obras da empresa" ON public."obras" AS PERMISSIVE FOR SELECT TO authenticated USING ((EXISTS ( SELECT 1
+   FROM usuarios_empresas ue
+  WHERE ((ue.empresa_id = obras.empresa_id) AND (ue.usuario_id = ( SELECT auth.uid() AS uid))))));
+CREATE POLICY "Editar obras" ON public."obras" AS PERMISSIVE FOR UPDATE TO authenticated USING ((EXISTS ( SELECT 1
+   FROM usuarios_empresas ue
+  WHERE ((ue.empresa_id = obras.empresa_id) AND (ue.usuario_id = ( SELECT auth.uid() AS uid)) AND (ue.perfil = ANY (ARRAY['administrador'::text, 'gerenciador'::text, 'supervisor'::text])))))) WITH CHECK ((EXISTS ( SELECT 1
+   FROM usuarios_empresas ue
+  WHERE ((ue.empresa_id = obras.empresa_id) AND (ue.usuario_id = ( SELECT auth.uid() AS uid)) AND (ue.perfil = ANY (ARRAY['administrador'::text, 'gerenciador'::text, 'supervisor'::text]))))));
+CREATE POLICY "ew_nivel_insert_restrito" ON public."obras" AS RESTRICTIVE FOR INSERT TO authenticated WITH CHECK (ew_pode(empresa_id, 'obras.importar'::text));
+CREATE POLICY "ew_nivel_select_restrito" ON public."obras" AS RESTRICTIVE FOR SELECT TO authenticated USING (ew_pode(empresa_id, 'obras.consultar'::text));
+CREATE POLICY "ew_nivel_update_restrito" ON public."obras" AS RESTRICTIVE FOR UPDATE TO authenticated USING ((ew_pode(empresa_id, 'obras.importar'::text) OR ew_pode(empresa_id, 'obras.estornar'::text))) WITH CHECK ((ew_pode(empresa_id, 'obras.importar'::text) OR ew_pode(empresa_id, 'obras.estornar'::text)));
+GRANT SELECT ON public.esquadrias,public.ew_estoque_obras_movimentos,public.ew_obra_despesas,public.ew_obra_faturamentos,public.ew_obra_faturamentos_itens,public.obras TO authenticated;
+GRANT INSERT,UPDATE ON public.obras,public.esquadrias,public.ew_obra_despesas TO authenticated;
+SET LOCAL ROLE authenticated;
+SET LOCAL test.session='yes';
+DO $test$
+DECLARE n int;t text;esperado boolean;qtd bigint;permitido boolean;e uuid:='00000000-0000-0000-0000-000000000001';outra uuid:='00000000-0000-0000-0000-000000000002';id1 uuid:='00000000-0000-0000-0000-000000000101';
+BEGIN
+ FOR n IN 1..8 LOOP
+  PERFORM set_config('test.uid','00000000-0000-0000-0000-00000000000'||n,true);
+  FOREACH t IN ARRAY ARRAY['obras','esquadrias','ew_estoque_obras_movimentos','ew_obra_despesas','ew_obra_faturamentos','ew_obra_faturamentos_itens'] LOOP
+   esperado:=CASE WHEN t IN ('obras','esquadrias','ew_estoque_obras_movimentos') THEN n IN (1,2,3,4,5,6,7) ELSE n IN (1,2,5,6) END;
+   EXECUTE format('SELECT count(*) FROM public.%I WHERE id=$1',t) INTO qtd USING id1;
+   IF qtd<>(CASE WHEN esperado THEN 1 ELSE 0 END) THEN RAISE EXCEPTION 'Consulta nível %, tabela %',n,t;END IF;
+   EXECUTE format('SELECT count(*) FROM public.%I WHERE empresa_id=$1',t) INTO qtd USING outra;
+   IF qtd<>0 THEN RAISE EXCEPTION 'Isolamento nível %, tabela %',n,t;END IF;
+   esperado:=CASE WHEN t IN ('obras','esquadrias') THEN n IN (1,2,3) WHEN t='ew_obra_despesas' THEN n IN (1,2,5) ELSE false END;
+   permitido:=true;
+   BEGIN EXECUTE format('INSERT INTO public.%I(id,empresa_id,usuario_id) VALUES($1,$2,$3)',t) USING gen_random_uuid(),e,auth.uid();
+   EXCEPTION WHEN insufficient_privilege THEN permitido:=false;END;
+   IF permitido IS DISTINCT FROM esperado THEN RAISE EXCEPTION 'Inserção nível %, tabela %',n,t;END IF;
+   permitido:=true;
+   BEGIN EXECUTE format('UPDATE public.%I SET valor=valor+1 WHERE id=$1',t) USING id1;GET DIAGNOSTICS qtd=ROW_COUNT;permitido:=qtd=1;
+   EXCEPTION WHEN insufficient_privilege THEN permitido:=false;END;
+   IF permitido IS DISTINCT FROM esperado THEN RAISE EXCEPTION 'Atualização nível %, tabela %',n,t;END IF;
+   permitido:=true;
+   BEGIN EXECUTE format('INSERT INTO public.%I(id,empresa_id,usuario_id) VALUES($1,$2,$3)',t) USING gen_random_uuid(),outra,auth.uid();
+   EXCEPTION WHEN insufficient_privilege THEN permitido:=false;END;
+   IF permitido THEN RAISE EXCEPTION 'Inserção cruzada nível %, tabela %',n,t;END IF;
+  END LOOP;
+ END LOOP;
+ PERFORM set_config('test.uid','00000000-0000-0000-0000-000000000001',true);
+ PERFORM set_config('test.session','no',true);
+ FOREACH t IN ARRAY ARRAY['obras','esquadrias','ew_estoque_obras_movimentos','ew_obra_despesas','ew_obra_faturamentos','ew_obra_faturamentos_itens'] LOOP
+  EXECUTE format('SELECT count(*) FROM public.%I',t) INTO qtd;
+  IF qtd<>0 THEN RAISE EXCEPTION 'Sessão inválida, tabela %',t;END IF;
+ END LOOP;
+END;$test$;
+RESET ROLE;
+ROLLBACK;
+SELECT 'PASS: 240 decisões RLS de oito níveis, seis tabelas e seis verificações de sessão' resultado;
