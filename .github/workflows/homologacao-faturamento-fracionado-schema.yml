@@ -1,0 +1,36 @@
+name: Verificar estrutura de faturamento fracionado
+on:
+  pull_request:
+    paths:
+      - 'database/test_support/20261128_proposta_homologacao_faturamento_fracionado.sql'
+      - 'scripts/test-homologacao-faturamento-fracionado-schema.sql'
+      - 'database/test_support/20261128_proposta_homologacao_cancelamento_financeiro.sql'
+      - 'scripts/test-homologacao-cancelamento-financeiro.sql'
+      - '.github/workflows/homologacao-faturamento-fracionado-schema.yml'
+jobs:
+  schema:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: ewgest_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ewgest_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Teste da estrutura isolada
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-faturamento-fracionado-schema.sql
+
+      - name: Cancelamento e consulta por empresa (autorização sintética)
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-cancelamento-financeiro.sql
