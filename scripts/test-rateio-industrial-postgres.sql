@@ -594,3 +594,19 @@ BEGIN
  IF has_function_privilege('anon','public.ew_equilibrio_real_consultar(uuid,date)','EXECUTE') OR has_table_privilege('authenticated','ew_financeiro_interna.comportamento_custos','SELECT') THEN RAISE EXCEPTION 'acesso indevido';END IF;
 END $$;
 SELECT 'OK: custos mistos, cobertura e segurança' AS resultado;
+
+\ir ../database/proposals/20261128_painel_diretoria_v462971.sql
+SET test.perm='yes';
+DO $$
+DECLARE e uuid:='00000000-0000-0000-0000-000000000001';o uuid;op uuid:=gen_random_uuid();r jsonb;negado boolean;
+BEGIN
+ SELECT id INTO o FROM public.obras WHERE empresa_id=e AND codigo='A';
+ PERFORM public.ew_meta_complementar_salvar(e,op,o,'2026-11-01',0,5000,2000,500,'Plano complementar');
+ r:=public.ew_meta_complementar_salvar(e,op,o,'2026-11-01',0,5000,2000,500,'Plano complementar');
+ IF NOT (r->>'repetido')::boolean THEN RAISE EXCEPTION 'duplicidade';END IF;
+ r:=public.ew_painel_diretoria(e,2026);
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'obras') x CROSS JOIN LATERAL jsonb_array_elements(x->'metas') m WHERE x->>'id'=o::text AND m->>'mes'='2026-11-01' AND (m->>'receita_inst')::bigint=5000 AND (m->>'receita_fab')::bigint=12000) THEN RAISE EXCEPTION 'meta anual não conciliada %',r;END IF;
+ negado:=false;BEGIN PERFORM public.ew_painel_diretoria(gen_random_uuid(),2026);EXCEPTION WHEN OTHERS THEN negado:=true;END;
+ IF NOT negado OR has_function_privilege('anon','public.ew_painel_diretoria(uuid,integer)','EXECUTE') OR has_table_privilege('authenticated','ew_financeiro_interna.metas_complementares_obra','SELECT') THEN RAISE EXCEPTION 'acesso indevido';END IF;
+END $$;
+SELECT 'OK: painel anual, complementar, fabricação preservada e isolamento' AS resultado;
