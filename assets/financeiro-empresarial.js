@@ -177,6 +177,32 @@ function bindFluxoProjetado(){
  }catch(err){if(vigente())out.textContent=err.message;}finally{if(btn.isConnected)btn.disabled=false;}
  };
 }
+function pontoEquilibrio(fixo,percentual,meta){
+ if(!Number.isSafeInteger(fixo)||fixo<0||!Number.isSafeInteger(meta)||meta<0||!Number.isFinite(percentual)||percentual<=0||percentual>100)throw Error('Informe custo fixo, meta e margem de contribuição positiva até 100%.');
+ const ponto=Math.ceil(fixo*100/percentual),alvo=Math.ceil((fixo+meta)*100/percentual);
+ if(!Number.isSafeInteger(ponto)||!Number.isSafeInteger(alvo))throw Error('Resultado excede o limite.');
+ return {ponto,alvo};
+}
+function renderFechamentoDre(){
+ return '<details class="panel section"><summary>Fechamento mensal gerencial · histórico</summary><p class="hint">Grava uma fotografia versionada dos relatórios de uma competência passada, com pendências. Não bloqueia lançamentos ou estornos posteriores e não constitui fechamento contábil oficial. Uma revisão gera nova versão sem apagar a anterior.</p><form id="fechForm"><label>Competência<input id="fechMes" type="month" required></label><button class="btn secondary" type="submit">Consultar versões e prévia</button></form><div id="fechResultado" role="status"></div></details>'+
+ '<details class="panel section"><summary>Simulação de ponto de equilíbrio</summary><p class="hint">Informe os custos fixos e a margem de contribuição percentual após custos e despesas variáveis. A classificação atual da DRE não distingue automaticamente fixos e variáveis; os valores são hipóteses da simulação, não lançamentos.</p><form id="equilibrioForm"><div class="finFormRows"><label>Custos fixos mensais (R$)<input id="eqFixo" type="number" min="0" step="0.01" required></label><label>Margem de contribuição (%)<input id="eqMargem" type="number" min="0.01" max="100" step="0.01" required></label><label>Meta de resultado (R$)<input id="eqMeta" type="number" min="0" step="0.01" value="0" required></label></div><button class="btn secondary" type="submit">Calcular</button></form><div id="eqResultado" role="status"></div></details>';
+}
+function bindFechamentoDre(){
+ const form=el('fechForm');if(!form)return;let epoch=0;const mesEl=el('fechMes'),data=todayLocal(),dt=new Date(Date.UTC(Number(data.slice(0,4)),Number(data.slice(5,7))-2,1));mesEl.max=dt.toISOString().slice(0,7);mesEl.value=mesEl.max;
+ mesEl.onchange=()=>{epoch++;el('fechResultado').replaceChildren();};
+ form.onsubmit=async ev=>{ev.preventDefault();if(!scope||!drePermitido())return;const ctx=scope,e=++epoch,out=el('fechResultado'),btn=form.querySelector('button[type=submit]'),mes=mesEl.value;btn.disabled=true;out.textContent='Consultando…';
+ const vigente=()=>e===epoch&&valid(ctx.n,ctx.id,ctx.uid)&&out.isConnected&&mesEl.value===mes;
+ try{if(!mes||mes>mesEl.max)throw Error('Selecione mês encerrado.');const periodo=mesesDre(mes,mes)[0];await ensureSession();if(!vigente())return;
+ const args={method:'POST',token:session.access_token,timeoutMs:45000,body:{p_empresa_id:ctx.id,p_mes:periodo.inicio}};
+ const [hist,atual]=await Promise.all([request('/rest/v1/rpc/ew_dre_fechamento_consultar',args),request('/rest/v1/rpc/ew_dre_consultar',{...args,body:{p_empresa_id:ctx.id,p_inicio:periodo.inicio,p_fim:periodo.fim}})]);if(!vigente())return;if(!Array.isArray(hist))throw Error('Histórico inválido.');
+ const d=dreCalcular(atual),edit=dreEditar()&&temPermissao('financeiro.cancelar_despesas'),versao=hist[0]?.versao||0,rows=hist.map(h=>{const v=dreCalcular(h.dados.dre);return cells([h.versao,h.criado_em,h.motivo,money(v.receita),signed(v.parcial),String(v.p),String(v.pend)]);});
+ out.innerHTML='<p>Prévia atual: receita <strong>'+money(d.receita)+'</strong> · resultado parcial <strong>'+signed(d.parcial)+'</strong> · títulos a classificar '+d.p+' · reconhecimentos em revisão '+d.pend+'</p>'+table(['Versão','Data','Justificativa','Receita','Resultado parcial','Títulos a classificar','Reconhecimentos em revisão'],rows)+(hist.length?'<label>Consultar fotografia<select id="fechVersao">'+hist.map(h=>option(String(h.versao),'Versão '+h.versao)).join('')+'</select></label><div id="fechDetalhe"></div>':'')+(edit?'<form id="fechSalvar"><label>Justificativa da '+(versao?'revisão':'consolidação')+'<input id="fechMotivo" minlength="5" maxlength="400" required></label><button type="submit" class="btn primary">Gravar nova versão</button></form>':'');
+ if(hist.length){const mostrar=()=>{const h=hist.find(x=>String(x.versao)===el('fechVersao').value);if(!h)return;const v=dreCalcular(h.dados.dre),r=h.dados.rentabilidade;if(!r||!Array.isArray(r.obras))throw Error('Fotografia incompleta.');el('fechDetalhe').innerHTML='<h3>Demonstrativo consolidado</h3>'+table(['Receita bruta','Receita líquida parcial','Custos reconhecidos','Resultado bruto parcial','Resultado classificado parcial'],[cells([money(v.receita),signed(v.liquida),money(v.custos),signed(v.bruto),signed(v.parcial)])])+'<h3>Resultado por obra na versão</h3>'+table(['Obra','Receita','Resultado parcial','Margem parcial','Pendências'],r.obras.map(o=>{const d=resultadoObra(o);return cells([o.codigo+' · '+o.obra,money(d.receita),signed(d.resultado),d.margem==null?'—':d.margem.toLocaleString('pt-BR',{maximumFractionDigits:2})+'%',String(o.pendencias)]);}));};el('fechVersao').onchange=mostrar;mostrar();}
+ if(edit)el('fechSalvar').onsubmit=e=>{e.preventDefault();if(!vigente()||!dreEditar()||!temPermissao('financeiro.cancelar_despesas'))return;const m=el('fechMotivo').value.trim();if(m.length<5||m.length>400)return;if(confirm('Gravar fotografia gerencial desta competência, inclusive pendências atuais?'))void gravar('ew_dre_fechamento_salvar',{p_mes:periodo.inicio,p_versao:versao,p_motivo:m},e.currentTarget.querySelector('button'),'Versão de fechamento gravada.');};
+ }catch(err){if(vigente())out.textContent=err.message;}finally{if(btn.isConnected)btn.disabled=false;}
+ };
+ el('equilibrioForm').onsubmit=e=>{e.preventDefault();const out=el('eqResultado');try{const n=id=>/^0+(?:\.0{1,2})?$/.test(el(id).value)?0:parseMoney(el(id).value),d=pontoEquilibrio(n('eqFixo'),Number(el('eqMargem').value),n('eqMeta'));out.innerHTML='<p>Receita necessária para cobrir custos fixos: <strong>'+money(d.ponto)+'</strong></p><p>Receita para a meta de resultado: <strong>'+money(d.alvo)+'</strong></p>';}catch(err){out.textContent=err.message;}};
+}
 function renderDre(r){
  if(!r)return '<div class="section panel"><h2>DRE gerencial</h2><p class="hint">Consulta indisponível neste momento. Atualize para tentar novamente.</p></div>';
  const d=dreCalcular(r),v=d.v;
@@ -531,13 +557,13 @@ function render(){
  '<div class="section panel"><h2>Movimentos de caixa por centro de custo</h2>'+table(['Centro','Recebimentos','Pagamentos'],r.caixa_centros.map(c=>cells([c.centro_custo,money(c.entradas_centavos),money(c.saidas_centavos)])))+
  '<p class="hint">Movimentos pagos/recebidos, não rentabilidade nem custo industrial. Documentos de obra são inicialmente classificados no centro Geral.</p></div>'+
  (comprasFinanceiro()?renderComprasFinanceiro(r.comprasFinanceiro)+renderFretesHistorico(r.fretesHistorico):'')+
- (drePermitido()?'<div id="corpDre">'+renderDre(r.dre)+'</div><div id="corpRateio">'+renderRateio(r.rateio)+'</div>'+renderIndicadores(r.indicadores)+renderCoberturaIndustrial(r)+renderProdutividade(r.produtividade)+renderHoras(r.horas,r.produtividade,r.centros)+renderSimCusto()+renderCadIndustrial(r.cadIndustrial,r.centros)+renderMovIndustrial(r.cadIndustrial,r.movIndustrial,r.centros)+renderConferenciaMes()+renderManutencao()+renderPlanejamentoObras()+renderDreMensal()+renderRentabilidadeObra()+renderHistoricoM2Obra()+renderFluxoProjetado():'');
+ (drePermitido()?'<div id="corpDre">'+renderDre(r.dre)+'</div><div id="corpRateio">'+renderRateio(r.rateio)+'</div>'+renderIndicadores(r.indicadores)+renderCoberturaIndustrial(r)+renderProdutividade(r.produtividade)+renderHoras(r.horas,r.produtividade,r.centros)+renderSimCusto()+renderCadIndustrial(r.cadIndustrial,r.centros)+renderMovIndustrial(r.cadIndustrial,r.movIndustrial,r.centros)+renderConferenciaMes()+renderManutencao()+renderPlanejamentoObras()+renderDreMensal()+renderRentabilidadeObra()+renderHistoricoM2Obra()+renderFluxoProjetado()+renderFechamentoDre():'');
  if(el('corpForm')){
   el('corpOrigem').addEventListener('change',mudarOrigem);
   el('corpForm').addEventListener('submit',criar);
  }
  for(const id of ['corpFiltroTipo','corpFiltroSituacao'])el(id).addEventListener('change',renderTitulos);
- renderTitulos();if(comprasFinanceiro())bindFrete();if(drePermitido()){bindDre();bindRateio();bindHoras();bindSimCusto();bindCadIndustrial();bindMovIndustrial();bindConferenciaMes();bindManutencao();bindPlanejamentoObras();bindDreMensal();bindRentabilidadeObra();bindHistoricoM2Obra();bindFluxoProjetado();}bindEstornos();
+ renderTitulos();if(comprasFinanceiro())bindFrete();if(drePermitido()){bindDre();bindRateio();bindHoras();bindSimCusto();bindCadIndustrial();bindMovIndustrial();bindConferenciaMes();bindManutencao();bindPlanejamentoObras();bindDreMensal();bindRentabilidadeObra();bindHistoricoM2Obra();bindFluxoProjetado();bindFechamentoDre();}bindEstornos();
 }
 function mudarOrigem(){
  const f=el('corpOrigem').value,manual=f==='MANUAL',d=state.documentos.find(x=>x.origem_tipo+'|'+x.origem_id===f);
