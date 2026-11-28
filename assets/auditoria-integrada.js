@@ -66,6 +66,14 @@ function painelComparacao(out,historico){
    const hr=document.createElement('tr');for(const h of ['Setor / verificação','Anterior (divergências / registros)','Atual (divergências / registros)','Variação','Situação']){const th=document.createElement('th');th.textContent=h;hr.append(th);}head.append(hr);
    for(const x of linhas){const tr=document.createElement('tr');for(const v of [(grupos[x.grupo]||x.grupo)+' · '+x.descricao,x.anterior?x.anterior.divergencias+' / '+x.anterior.registros:'—',x.atual?x.atual.divergencias+' / '+x.atual.registros:'—',x.delta===null?'—':(x.delta>0?'+':'')+x.delta,labels[x.situacao]]){const td=document.createElement('td');td.textContent=v;tr.append(td);}body.append(tr);}
    table.append(head,body);wrap.append(table);resultado.append(wrap);
+   const individual=document.createElement('details'),tituloIndividual=document.createElement('summary');tituloIndividual.textContent='Rastreamento individual das divergências';individual.append(tituloIndividual,p('Apenas regras com referências estáveis e completas nas duas conferências. A ausência posterior indica que a referência não consta mais como divergente; não prova o motivo da mudança.'));
+   let comparaveis=0;
+   for(const x of linhas){const e=window.ewCompararReferenciasAuditoria(x.anterior,x.atual);if(!e)continue;comparaveis++;if(!e.novas.length&&!e.persistentes.length&&!e.nao_constam.length)continue;
+    const d=document.createElement('details'),s=document.createElement('summary');s.textContent=x.descricao+' · Novas: '+e.novas.length+' · Persistentes: '+e.persistentes.length+' · Não constam: '+e.nao_constam.length;d.append(s);
+    for(const [label,refs] of [['Novas referências',e.novas],['Referências persistentes',e.persistentes],['Não constam na auditoria posterior',e.nao_constam]]){if(!refs.length)continue;d.append(p(label));for(const ref of refs)d.append(p(ref));}individual.append(d);
+   }
+   individual.append(p('Regras com evidência individual comparável: '+comparaveis+' de '+linhas.length+'. Conferências antigas, truncadas ou sem cobertura não permitem essa comparação.'));resultado.append(individual);
+
   }catch(e){resultado.replaceChildren(p('Comparação indisponível. '+(e?.message||'')));}
  }
  anterior.addEventListener('change',renderComparacao);atual.addEventListener('change',renderComparacao);box.append(titulo,form,resultado);out.append(box);renderComparacao();
