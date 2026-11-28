@@ -27,7 +27,7 @@ begin
  (v_esq2,v_empresa,v_obra,'EA2','JANELA TESTE',1000,1000,1,0,0);
  insert into public.ew_estoques_locais(empresa_id,obra_id) values(v_empresa,v_obra);
  insert into public.ew_locais_fisicos(empresa_id,nome,ativo) values(v_empresa,'AFOGADOS',true);
- insert into public.ew_perfis(id,empresa_id,codigo,descricao) values(v_perfil,v_empresa,'GN096','FOLHA COLADA');
+ insert into public.ew_perfis(id,empresa_id,codigo,descricao,fabricante) values(v_perfil,v_empresa,'GN096','FOLHA COLADA','FAB TESTE');
  insert into public.ew_materiais_variacoes(id,empresa_id,tipo,perfil_id,ativo)
  values(v_variacao,v_empresa,'perfil',v_perfil,true);
  perform set_config('request.jwt.claim.sub',v_user::text,true);
