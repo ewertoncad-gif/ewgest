@@ -125,7 +125,10 @@ try{
  await actual.waitForFunction(()=>document.querySelector('#corpInstResultado')?.textContent.includes('Operação confirmada'));
  assert.equal(Number((await post('consulta',consulta)).data.centavos),2667);
  const lote=(await pool.query("SELECT id FROM ew_financeiro_interna.instalacao_lotes WHERE titulo_id=$1 AND estornado_em IS NULL",[seed.titulo])).rows[0].id;
- await actual.selectOption('#instEstorno','lote:'+lote);await actual.fill('#instMotivo','Estorno pela interface piloto');await actual.click('#instEstornar');
+ await actual.selectOption('#instEstorno','lote:'+lote);await actual.fill('#instMotivo','Estorno pela interface piloto');
+ const respostaEstorno=actual.waitForResponse(r=>r.url().endsWith('/ew_instalacao_estornar_lote')&&r.request().method()==='POST');
+ await actual.click('#instEstornar');
+ assert.equal((await respostaEstorno).status(),200);
  await actual.waitForFunction(()=>document.querySelector('#corpInstResultado')?.textContent.includes('Operação confirmada'));
  assert.equal(Number((await post('consulta',consulta)).data.centavos),0);
  await actual.locator('[data-corp-aba="industrial"]').click();
@@ -180,6 +183,24 @@ try{
  assert.equal((await reverterRateio(rf.data.id)).status,200);
  assert.equal((await post('ew_folha_estornar_piloto',fe)).data.estado,'ESTORNADO');
  assert.equal((await post('ew_folha_estornar_piloto',fe)).data.estado,'REPETIDO');
+ // Same operation crosses automatic and manual routes: both must finish, only one inserts.
+ const areaBase={p_empresa:e,p_titulo:seed.titulo,p_obras:[seed.obra_a,seed.obra_b],p_inicio:seed.dia,p_fim:seed.dia};
+ const preview=await post('ew_instalacao_previa_area',areaBase);assert.equal(preview.status,200,JSON.stringify(preview));
+ const areaOp=crypto.randomUUID(),areaMotivo='Rateio automático concorrente';
+ const auto={...areaBase,p_op:areaOp,p_previa:preview.data,p_motivo:areaMotivo};
+ const manual={empresa:e,titulo:seed.titulo,op:areaOp,linhas:preview.data.linhas,motivo:areaMotivo};
+ const race=await Promise.all([post('ew_instalacao_ratear_area',auto),post('ratear',manual),post('ew_instalacao_ratear_area',auto)]);
+ assert.ok(race.every(q=>q.status===200),JSON.stringify(race));
+ assert.equal(race.filter(q=>q.data.repetido===false).length,1);
+ assert.equal(race.filter(q=>q.data.repetido===true).length,2);
+ assert.ok(race.every(q=>q.data.id===areaOp));
+ const totalArea=(await pool.query("SELECT count(*) AS n,sum(valor_centavos) AS total FROM ew_financeiro_interna.instalacao_apropriacoes WHERE empresa_id=$1 AND lote_id=$2 AND estornado_em IS NULL",[e,areaOp])).rows[0];
+ assert.equal(Number(totalArea.n),2);assert.equal(Number(totalArea.total),8000);
+ const ea={empresa:e,lote:areaOp,op:crypto.randomUUID(),motivo:'Estorno do rateio concorrente'};
+ const reversoes=await Promise.all([post('estornar',ea),post('estornar',ea)]);
+ assert.ok(reversoes.every(q=>q.status===200),JSON.stringify(reversoes));
+ assert.equal(reversoes.filter(q=>q.data.repetido===false).length,1);
+ assert.equal(Number((await post('consulta',consulta)).data.centavos),0);
  // Race between two actual destinations for the same classified service title.
  const crossTitle=seed.titulo;
  const cross=await Promise.all([rateio(crossTitle,8000),post('ew_instalacao_apropriar',{p_empresa:e,p_titulo:crossTitle,p_obra:seed.obra_a,p_op:crypto.randomUUID(),p_motivo:'Apropriação concorrente cruzada'})]);

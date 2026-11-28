@@ -1640,9 +1640,18 @@ BEGIN
  RETURN r;
 END $fn$;
 CREATE FUNCTION public.ew_instalacao_ratear_area(p_empresa uuid,p_titulo uuid,p_op uuid,p_obras uuid[],p_inicio date,p_fim date,p_previa jsonb,p_motivo text) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $fn$
-DECLARE r jsonb;
+DECLARE r jsonb;l ew_financeiro_interna.instalacao_lotes%ROWTYPE;
 BEGIN
  PERFORM ew_financeiro_interna.exigir_resultado(p_empresa,true,false);
+ IF p_op IS NULL OR auth.uid() IS NULL THEN RAISE EXCEPTION 'Dados de rateio inválidos';END IF;
+ -- Same lock ordering as manual lot: operation first, title second.
+ PERFORM pg_advisory_xact_lock(hashtextextended(p_empresa::text||'|INSTALACAO_LOTE|'||p_op::text,0));
+ SELECT * INTO l FROM ew_financeiro_interna.instalacao_lotes WHERE empresa_id=p_empresa AND id=p_op;
+ IF FOUND THEN
+  IF l.titulo_id IS DISTINCT FROM p_titulo OR l.motivo IS DISTINCT FROM btrim(p_motivo) OR l.estornado_em IS NOT NULL OR l.linhas IS DISTINCT FROM p_previa->'linhas' THEN RAISE EXCEPTION 'Operação já utilizada';END IF;
+  IF (SELECT array_agg(z ORDER BY z) FROM unnest(p_obras) z) IS DISTINCT FROM (SELECT array_agg((j->>'obra_id')::uuid ORDER BY (j->>'obra_id')::uuid) FROM jsonb_array_elements(l.linhas) j) THEN RAISE EXCEPTION 'Operação já utilizada';END IF;
+  RETURN jsonb_build_object('id',l.id,'repetido',true);
+ END IF;
  -- Serialize against manual appropriation and title edits.
  PERFORM 1 FROM ew_financeiro_interna.titulos WHERE empresa_id=p_empresa AND id=p_titulo FOR UPDATE;
  r:=public.ew_instalacao_previa_area(p_empresa,p_titulo,p_obras,p_inicio,p_fim);
