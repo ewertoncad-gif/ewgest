@@ -23,6 +23,9 @@ assert.equal(accounts.length,11);
 const company=accounts[0].empresa_id;
 assert.deepEqual(accounts.filter(x=>x.empresa_id===company).map(x=>x.nivel).sort((a,b)=>a-b),[1,2,3,4,5,6,7,8,9,10]);
 assert.equal(new Set(accounts.map(x=>x.empresa_id)).size,2);
+const secondary=accounts.filter(x=>x.empresa_id!==company);
+assert.equal(secondary.length,1);assert.equal(secondary[0].nivel,1);
+assert.equal(new Set(accounts.map(x=>x.id)).size,11);
 const mimes={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp'};
 const server=createServer(async(req,res)=>{
  try{
@@ -39,7 +42,7 @@ try{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
  const origin='http://127.0.0.1:'+server.address().port;
  browser=await chromium.launch({headless:true});
- for(const x of accounts.filter(x=>x.empresa_id===company)){
+ for(const x of accounts){
   const context=await browser.newContext({viewport:{width:1280,height:900},serviceWorkers:'block'});
   try{
    const page=await context.newPage();
@@ -49,7 +52,8 @@ try{
    await page.locator('#password').fill(x.password);
    await page.locator('#loginButton').click();
    await page.waitForFunction(()=>document.getElementById('logout')&&!document.getElementById('logout').classList.contains('hidden'),{},{timeout:45000});
-   await page.waitForFunction(()=>document.getElementById('heading')?.textContent.includes('EWGEST PILOTO SINTETICO A'));
+   const companyLabel='EWGEST PILOTO SINTETICO '+(x.empresa_id===company?'A':'B');
+   await page.waitForFunction(label=>document.getElementById('heading')?.textContent.includes(label),companyLabel);
    assert.match(await page.locator('#topTag').textContent(),new RegExp('Nível '+String(({8:6,6:7,7:8})[x.nivel]??x.nivel).padStart(2,'0')));
    if(x.nivel===1){
     await page.locator('#navAccessLevels').click();
@@ -77,7 +81,7 @@ try{
    }
    await page.locator('#logout').click();
    await page.waitForFunction(()=>!document.getElementById('login').classList.contains('hidden'));
-   console.log('PASS navegador: nível interno '+x.nivel);
+   console.log('PASS navegador: empresa '+(x.empresa_id===company?'A':'B')+', nível interno '+x.nivel);
   }finally{await context.close();}
  }
  console.log('PASS: navegador real + Auth/PostgREST do projeto de homologação; sem expedição ou emissão fiscal.');
