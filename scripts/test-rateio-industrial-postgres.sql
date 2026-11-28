@@ -505,3 +505,34 @@ BEGIN
  IF NOT negado THEN RAISE EXCEPTION 'acesso cruzado';END IF;
 END $$;
 SELECT 'OK: metas mensais, histórico versionado, realizado e isolamento' AS resultado;
+
+\ir ../database/proposals/20261128_apropriacao_obras_v462966.sql
+SET test.perm='yes';
+DO $$
+DECLARE e uuid:='00000000-0000-0000-0000-000000000001';o uuid;l uuid;t uuid:=gen_random_uuid();td uuid:=gen_random_uuid();op uuid:=gen_random_uuid();r jsonb;negado boolean;antes jsonb;depois jsonb;
+BEGIN
+ SELECT id INTO o FROM public.obras WHERE empresa_id=e AND codigo='A';
+ SELECT id INTO l FROM public.liberacoes_corte WHERE fabrica='AFOGADOS' LIMIT 1;
+ INSERT INTO ew_financeiro_interna.titulos VALUES(t,e,'PAGAR','MANUAL',NULL,'2026-11-30','Instalação','GERAL',4000,'Equipe de instalação',NULL),(td,e,'PAGAR','MANUAL',NULL,'2026-11-30','Comercial','GERAL',1000,'Comissão',NULL);
+ PERFORM public.ew_dre_classificar_titulo(e,t,gen_random_uuid(),0,'CUSTO_SERVICOS','Serviço de instalação');
+ PERFORM public.ew_dre_classificar_titulo(e,td,gen_random_uuid(),0,'DESPESA_COMERCIAL','Comissão da obra');
+ antes:=public.ew_dre_consultar(e,'2026-11-01','2026-11-30');
+ PERFORM public.ew_apropriacao_obra_criar(e,op,t,o,1,'INSTALACAO',3000,'Equipe de instalação');
+ r:=public.ew_apropriacao_obra_criar(e,op,t,o,1,'INSTALACAO',3000,'Equipe de instalação');
+ IF NOT (r->>'repetido')::boolean THEN RAISE EXCEPTION 'idempotência';END IF;
+ negado:=false;BEGIN PERFORM public.ew_apropriacao_obra_criar(e,gen_random_uuid(),t,o,1,'INSTALACAO',1001,'Acima do saldo');EXCEPTION WHEN OTHERS THEN negado:=SQLERRM LIKE 'Apropriação supera%';END;
+ IF NOT negado THEN RAISE EXCEPTION 'saldo excedido';END IF;
+ negado:=false;BEGIN PERFORM public.ew_rateio_industrial_criar(e,t,l,1,gen_random_uuid(),100,'Rateio duplicado');EXCEPTION WHEN OTHERS THEN negado:=SQLERRM LIKE 'Título reservado%';END;
+ IF NOT negado THEN RAISE EXCEPTION 'título usado duas vezes';END IF;
+ PERFORM public.ew_apropriacao_obra_criar(e,gen_random_uuid(),td,o,1,'DESPESA_OBRA',1000,'Comissão atribuída');
+ INSERT INTO public.ew_obra_faturamentos VALUES(gen_random_uuid(),e,o,'instalacao',50,'emitido',NULL,'2026-11-20','2026-11-20T10:00:00Z','INST-001');
+ r:=public.ew_rentabilidade_obra_consultar(e,'2026-11-01','2026-11-30');
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'obras') x WHERE x->>'id'=o::text AND (x->>'receita_instalacao')::bigint=5000 AND (x->>'custo_instalacao')::bigint=3000 AND (x->>'despesas')::bigint=1000) THEN RAISE EXCEPTION 'resultado incorreto %',r;END IF;
+ depois:=public.ew_dre_consultar(e,'2026-11-01','2026-11-30');
+ IF antes->'classes' IS DISTINCT FROM depois->'classes' THEN RAISE EXCEPTION 'apropriação duplicou DRE';END IF;
+ PERFORM public.ew_apropriacao_obra_estornar(e,gen_random_uuid(),op,'Estorno de teste');
+ r:=public.ew_rentabilidade_obra_consultar(e,'2026-11-01','2026-11-30');
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'obras') x WHERE x->>'id'=o::text AND (x->>'custo_instalacao')::bigint=0) THEN RAISE EXCEPTION 'estorno incorreto';END IF;
+ IF has_function_privilege('anon','public.ew_rentabilidade_obra_consultar(uuid,date,date)','EXECUTE') OR has_table_privilege('authenticated','ew_financeiro_interna.apropriacoes_obra','SELECT') THEN RAISE EXCEPTION 'acesso indevido';END IF;
+END $$;
+SELECT 'OK: apropriação de instalação e despesas, estorno e DRE sem duplicidade' AS resultado;
