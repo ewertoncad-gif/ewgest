@@ -1615,11 +1615,47 @@ BEGIN
 END $fn$;
 REVOKE ALL ON FUNCTION public.ew_instalacao_ratear(uuid,uuid,uuid,jsonb,text),public.ew_instalacao_estornar_lote(uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated,service_role;
 
+-- Preview and confirmation use billed installation area in the selected period.
+-- Largest remainder, with UUID tie-break, guarantees exact cent closure.
+CREATE FUNCTION public.ew_instalacao_previa_area(p_empresa uuid,p_titulo uuid,p_obras uuid[],p_inicio date,p_fim date) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $fn$
+DECLARE t ew_financeiro_interna.titulos%ROWTYPE;r jsonb;n int;
+BEGIN
+ PERFORM ew_financeiro_interna.exigir_resultado(p_empresa,true,false);
+ IF auth.uid() IS NULL OR p_inicio IS NULL OR p_fim IS NULL OR p_fim<p_inicio OR p_fim-p_inicio>366 OR coalesce(cardinality(p_obras),0) NOT BETWEEN 2 AND 100 THEN RAISE EXCEPTION 'Seleção ou período inválido';END IF;
+ SELECT count(DISTINCT z) INTO n FROM unnest(p_obras) z;
+ IF n<>cardinality(p_obras) OR (SELECT count(*) FROM public.obras WHERE empresa_id=p_empresa AND id=ANY(p_obras) AND arquivada_em IS NULL)<>n THEN RAISE EXCEPTION 'Obras duplicadas ou indisponíveis';END IF;
+ SELECT * INTO t FROM ew_financeiro_interna.titulos WHERE empresa_id=p_empresa AND id=p_titulo AND tipo='PAGAR' AND origem_tipo='MANUAL' AND cancelado_em IS NULL AND valor_centavos>0;
+ IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM ew_financeiro_interna.classificacao_atual WHERE empresa_id=p_empresa AND titulo_id=p_titulo AND classe='CUSTO_SERVICOS') THEN RAISE EXCEPTION 'Título de serviço indisponível';END IF;
+ WITH areas AS (
+ SELECT o.id obra_id,coalesce(sum(i.area_m2),0)::numeric area
+ FROM public.obras o LEFT JOIN public.ew_obra_faturamentos f ON f.empresa_id=o.empresa_id AND f.obra_id=o.id AND f.categoria='instalacao' AND f.status='emitido' AND f.cancelado_em IS NULL AND f.data_faturamento BETWEEN p_inicio AND p_fim
+ LEFT JOIN public.ew_obra_faturamentos_itens i ON i.empresa_id=f.empresa_id AND i.faturamento_id=f.id
+ WHERE o.empresa_id=p_empresa AND o.id=ANY(p_obras) GROUP BY o.id
+ ), quotas AS (SELECT *,t.valor_centavos*area/nullif(sum(area) OVER(),0) quota FROM areas),
+ bases AS (SELECT *,floor(quota)::bigint base FROM quotas),
+ ordenado AS (SELECT *,row_number() OVER(ORDER BY quota-base DESC NULLS LAST,obra_id) pos,t.valor_centavos-sum(base) OVER() resto FROM bases),
+ linhas AS (SELECT obra_id,area,base+CASE WHEN pos<=resto THEN 1 ELSE 0 END centavos FROM ordenado)
+ SELECT jsonb_build_object('linhas',jsonb_agg(jsonb_build_object('obra_id',obra_id,'centavos',centavos) ORDER BY obra_id),'areas',jsonb_agg(jsonb_build_object('obra_id',obra_id,'m2',area) ORDER BY obra_id),'total_centavos',t.valor_centavos,'valido',bool_and(area>0 AND centavos>0)) INTO r FROM linhas;
+ IF r->>'valido' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Todas as obras precisam ter área faturada e valor positivo';END IF;
+ RETURN r;
+END $fn$;
+CREATE FUNCTION public.ew_instalacao_ratear_area(p_empresa uuid,p_titulo uuid,p_op uuid,p_obras uuid[],p_inicio date,p_fim date,p_previa jsonb,p_motivo text) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $fn$
+DECLARE r jsonb;
+BEGIN
+ PERFORM ew_financeiro_interna.exigir_resultado(p_empresa,true,false);
+ -- Serialize against manual appropriation and title edits.
+ PERFORM 1 FROM ew_financeiro_interna.titulos WHERE empresa_id=p_empresa AND id=p_titulo FOR UPDATE;
+ r:=public.ew_instalacao_previa_area(p_empresa,p_titulo,p_obras,p_inicio,p_fim);
+ IF r IS DISTINCT FROM p_previa THEN RAISE EXCEPTION 'Área ou valores alterados: gere nova prévia';END IF;
+ RETURN public.ew_instalacao_ratear(p_empresa,p_titulo,p_op,r->'linhas',p_motivo);
+END $fn$;
+REVOKE ALL ON FUNCTION public.ew_instalacao_previa_area(uuid,uuid,uuid[],date,date),public.ew_instalacao_ratear_area(uuid,uuid,uuid,uuid[],date,date,jsonb,text) FROM PUBLIC,anon,authenticated,service_role;
+
 SET test.uid='00000000-0000-0000-0000-000000000099';
 SET test.perm='yes';
 SET test.fail_custo='no';
 DO $$
-DECLARE e uuid:='00000000-0000-0000-0000-000000000001'; b uuid:=gen_random_uuid(); u uuid:=auth.uid(); o uuid:=gen_random_uuid(); local uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); rev uuid:=gen_random_uuid(); mat uuid:=gen_random_uuid(); l1 uuid:=gen_random_uuid(); l2 uuid:=gen_random_uuid(); m1 uuid:=gen_random_uuid(); m2 uuid:=gen_random_uuid(); it1 uuid:=gen_random_uuid(); it2 uuid:=gen_random_uuid(); f1 uuid:=gen_random_uuid(); f2 uuid:=gen_random_uuid(); tr uuid:=gen_random_uuid(); tr2 uuid:=gen_random_uuid(); tr_op uuid:=gen_random_uuid(); tr_id uuid; ev uuid; ev2 uuid; frag uuid; consumo uuid:=gen_random_uuid(); op uuid:=gen_random_uuid(); lib uuid:=gen_random_uuid(); rom uuid:=gen_random_uuid(); rom_op uuid:=gen_random_uuid(); rom_mat uuid; tip_comp uuid:=gen_random_uuid(); rev_comp uuid:=gen_random_uuid(); esqu_comp uuid:=gen_random_uuid(); rom_comp uuid; rom_comp_op uuid:=gen_random_uuid(); perfil_mat uuid:=gen_random_uuid(); mov_mat uuid; forn uuid:=gen_random_uuid(); sol uuid; cot uuid; ped uuid; rec1 uuid; rec2 uuid; fat uuid; folha uuid:=gen_random_uuid(); energia uuid:=gen_random_uuid(); custo_inst uuid:=gen_random_uuid(); aprop_inst uuid; obra_rateio uuid:=gen_random_uuid(); lote_inst uuid:=gen_random_uuid(); lote_est uuid:=gen_random_uuid(); linhas_inst jsonb; aprop_op uuid:=gen_random_uuid(); aprop_est uuid:=gen_random_uuid(); centro uuid:=gen_random_uuid(); horas_op uuid:=gen_random_uuid(); horas_est uuid:=gen_random_uuid(); rateio_folha uuid; rateio_energia uuid; op_folha uuid:=gen_random_uuid(); inst uuid; instop uuid:=gen_random_uuid(); fatop uuid:=gen_random_uuid(); est uuid:=gen_random_uuid(); z uuid:=gen_random_uuid(); r jsonb; negado boolean; hoje date:=(clock_timestamp() AT TIME ZONE 'America/Recife')::date; h timestamptz:=clock_timestamp()-interval '1 minute';
+DECLARE e uuid:='00000000-0000-0000-0000-000000000001'; b uuid:=gen_random_uuid(); u uuid:=auth.uid(); o uuid:=gen_random_uuid(); local uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); rev uuid:=gen_random_uuid(); mat uuid:=gen_random_uuid(); l1 uuid:=gen_random_uuid(); l2 uuid:=gen_random_uuid(); m1 uuid:=gen_random_uuid(); m2 uuid:=gen_random_uuid(); it1 uuid:=gen_random_uuid(); it2 uuid:=gen_random_uuid(); f1 uuid:=gen_random_uuid(); f2 uuid:=gen_random_uuid(); tr uuid:=gen_random_uuid(); tr2 uuid:=gen_random_uuid(); tr_op uuid:=gen_random_uuid(); tr_id uuid; ev uuid; ev2 uuid; frag uuid; consumo uuid:=gen_random_uuid(); op uuid:=gen_random_uuid(); lib uuid:=gen_random_uuid(); rom uuid:=gen_random_uuid(); rom_op uuid:=gen_random_uuid(); rom_mat uuid; tip_comp uuid:=gen_random_uuid(); rev_comp uuid:=gen_random_uuid(); esqu_comp uuid:=gen_random_uuid(); rom_comp uuid; rom_comp_op uuid:=gen_random_uuid(); perfil_mat uuid:=gen_random_uuid(); mov_mat uuid; forn uuid:=gen_random_uuid(); sol uuid; cot uuid; ped uuid; rec1 uuid; rec2 uuid; fat uuid; folha uuid:=gen_random_uuid(); energia uuid:=gen_random_uuid(); custo_inst uuid:=gen_random_uuid(); aprop_inst uuid; obra_rateio uuid:=gen_random_uuid(); lote_inst uuid:=gen_random_uuid(); lote_est uuid:=gen_random_uuid(); linhas_inst jsonb; previa_area jsonb; lote_area uuid:=gen_random_uuid(); fat_area uuid:=gen_random_uuid(); esqu_area uuid:=gen_random_uuid(); aprop_op uuid:=gen_random_uuid(); aprop_est uuid:=gen_random_uuid(); centro uuid:=gen_random_uuid(); horas_op uuid:=gen_random_uuid(); horas_est uuid:=gen_random_uuid(); rateio_folha uuid; rateio_energia uuid; op_folha uuid:=gen_random_uuid(); inst uuid; instop uuid:=gen_random_uuid(); fatop uuid:=gen_random_uuid(); est uuid:=gen_random_uuid(); z uuid:=gen_random_uuid(); r jsonb; negado boolean; hoje date:=(clock_timestamp() AT TIME ZONE 'America/Recife')::date; h timestamptz:=clock_timestamp()-interval '1 minute';
 BEGIN
  INSERT INTO public.usuarios_empresas(usuario_id,empresa_id) VALUES(u,e),(u,b);
  INSERT INTO public.usuarios_login VALUES(u,e,'administrador',true,NULL);
@@ -1758,6 +1794,20 @@ BEGIN
  IF r->>'repetido' IS DISTINCT FROM 'true' OR (SELECT count(*) FROM ew_financeiro_interna.instalacao_apropriacoes WHERE lote_id=lote_inst AND estornado_em IS NOT NULL)<>2 THEN RAISE EXCEPTION 'Histórico do lote perdido';END IF;
  r:=public.ew_instalacao_consultar(e,o,hoje,hoje);
  IF (r->>'centavos')::bigint IS DISTINCT FROM 0 THEN RAISE EXCEPTION 'Saldo do lote não estornado';END IF;
+ -- Synthetic second invoice supplies 2 m² versus 1 m² on the original work.
+ INSERT INTO public.esquadrias(id,empresa_id,obra_id,codigo,quantidade,largura_mm,altura_mm) VALUES(esqu_area,e,obra_rateio,'AREA-2',1,2000,1000);
+ INSERT INTO public.ew_obra_faturamentos(id,empresa_id,obra_id,categoria,data_faturamento,numero_documento,valor_total,criado_por,operacao_id) VALUES(fat_area,e,obra_rateio,'instalacao',hoje,'AREA-PILOTO',100,u,gen_random_uuid());
+ INSERT INTO public.ew_obra_faturamentos_itens(faturamento_id,empresa_id,esquadria_id,quantidade,valor_unitario,valor_total,area_m2,preco_m2) VALUES(fat_area,e,esqu_area,1,100,100,2,50);
+ previa_area:=public.ew_instalacao_previa_area(e,custo_inst,ARRAY[o,obra_rateio],hoje,hoje);
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(previa_area->'linhas') j WHERE j->>'obra_id'=o::text AND (j->>'centavos')::bigint=2667) OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(previa_area->'linhas') j WHERE j->>'obra_id'=obra_rateio::text AND (j->>'centavos')::bigint=5333) THEN RAISE EXCEPTION 'Distribuição por área incorreta %',previa_area;END IF;
+ negado:=false;BEGIN PERFORM public.ew_instalacao_ratear_area(e,custo_inst,lote_area,ARRAY[o,obra_rateio],hoje,hoje,'{}','Prévia divergente');EXCEPTION WHEN OTHERS THEN negado:=SQLERRM LIKE 'Área ou valores alterados%';END;
+ IF NOT negado THEN RAISE EXCEPTION 'Prévia divergente aceita';END IF;
+ PERFORM public.ew_instalacao_ratear_area(e,custo_inst,lote_area,ARRAY[o,obra_rateio],hoje,hoje,previa_area,'Rateio por área faturada');
+ r:=public.ew_instalacao_consultar(e,o,hoje,hoje);
+ IF (r->>'centavos')::bigint IS DISTINCT FROM 2667 THEN RAISE EXCEPTION 'Área não apropriada';END IF;
+ PERFORM public.ew_instalacao_estornar_lote(e,lote_area,gen_random_uuid(),'Estorno rateio por área');
+ -- Isolate the synthetic invoice from the remaining original work scenario.
+ UPDATE public.ew_obra_faturamentos SET status='cancelado',cancelado_em=now(),cancelado_por=u WHERE id=fat_area;
  PERFORM public.ew_rateio_industrial_estornar(e,rateio_folha,gen_random_uuid(),'Estorno rateio folha');
  PERFORM public.ew_rateio_industrial_estornar(e,rateio_energia,gen_random_uuid(),'Estorno rateio energia');
  PERFORM public.ew_industrial_estornar_horas(e,horas_est,horas_op,'Estorno jornada piloto');
