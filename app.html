@@ -844,7 +844,7 @@
     <div class="workspaceNavCaption workspaceNavCaptionSecond">CONFIGURAÇÕES</div>
     <button id="navCadastros" class="workspaceLink hidden" type="button"><span class="navSymbol">▤</span> Cadastros do sistema</button>
     <button id="navAccessLevels" class="workspaceLink hidden" type="button"><span class="navSymbol">⚙</span> Níveis de acesso</button>
-    <div class="workspaceNavFooter">EWGEST <strong>· v46.29.81</strong><small>Gestão em movimento</small></div>
+    <div class="workspaceNavFooter">EWGEST <strong>· v46.29.82</strong><small>Gestão em movimento</small></div>
   </aside>
   <main>
     <section id="startup" class="panel startup" role="status" aria-live="polite" aria-label="Preparando o EWGEST">
@@ -865,7 +865,7 @@
         <button id="restoreSessionBtn" class="btn secondary full hidden" type="button" style="margin-top:10px">Tentar restaurar sessão sem informar senha</button>
         <div id="status" class="status" role="status" aria-live="polite">Página carregada. Preparando autenticação…</div>
         <div id="error" class="error" role="alert"></div>
-        <div class="build">EWGEST • v46.29.81</div>
+        <div class="build">EWGEST • v46.29.82</div>
       </form>
       <button id="installEwgest" class="btn secondary full" type="button">Instalar aplicativo</button>
       <p id="installHelp" class="hint" role="status" aria-live="polite" hidden></p>
@@ -1017,7 +1017,7 @@
             <p id="finCostMessage" class="feedback" role="status"></p>
           </div>
     </section>
-    <section id="auditoriaPage" class="hidden"><div class="head"><div><h1>Central de auditoria</h1><p class="muted">Verificações integradas de consistência por setor, sem alteração de dados.</p></div><button id="auditRefresh" type="button" class="btn secondary">Conferir novamente</button></div><div class="section panel"><p id="auditStatus" role="status" class="feedback"></p><div id="auditConteudo"></div></div></section>
+    <section id="auditoriaPage" class="hidden"><div class="head"><div><h1>Central de auditoria</h1><p class="muted">Verificações integradas de consistência por setor, sem alteração de dados.</p></div><button id="auditRefresh" type="button" class="btn secondary">Conferir novamente</button></div><div class="section panel"><p id="auditStatus" role="status" class="feedback"></p><div id="auditConteudo"></div></div><div class="section panel"><h2>Histórico de conferências</h2><p class="hint">Registre uma nova conferência para guardar seus resultados e autoria. A consulta normal não cria registros.</p><div class="finFormRows"><button id="auditRegistrar" type="button" class="btn primary">Registrar auditoria</button><button id="auditHistorico" type="button" class="btn secondary">Consultar histórico</button></div><p id="auditHistoricoStatus" role="status" class="feedback"></p><div id="auditHistoricoConteudo"></div></div></section>
     <section id="rhPage" class="hidden"><div class="head"><div><h1>Recursos humanos</h1><p class="muted">Funcionários, horas-homem e folha gerencial.</p></div></div><div class="section panel"><div class="finFormRows"><label>De <input id="rhInicio" type="date"></label><label>Até <input id="rhFim" type="date"></label><button id="rhRefresh" type="button" class="btn secondary">Atualizar</button></div><p id="rhStatus" role="status" class="feedback"></p><div id="rhConteudo"></div></div></section>
     <section id="toolsPage" class="hidden"><div class="head"><div><h1>Ferramentas e máquinas</h1><p class="muted">Cadastros, maletas, custódia e romaneios de entrega e devolução.</p></div><button id="toolRefresh" type="button" class="btn secondary">Atualizar</button></div><div class="section panel"><p id="toolStatus" role="status" class="feedback"></p><div id="toolConteudo"></div></div></section>
     <section id="financeiroEmpresa" class="hidden">
@@ -12065,7 +12065,7 @@ restaurarSessaoSalva().catch(e=>{
 <script src="/assets/painel-gerencial.js?v=20261128c"></script>
 <script src="/assets/financeiro-empresarial.js?v=20261128aj"></script>
 <script src="/assets/rh-ferramentas.js?v=20261128y"></script>
-<script src="/assets/auditoria-integrada.js?v=20261128b"></script>
+<script src="/assets/auditoria-integrada.js?v=20261128c"></script>
 <script src="/assets/relatorios-obras.js?v=20261125c"></script>
 <script src="/assets/unidades-medida.js?v=20261125a"></script>
 <script src="/assets/niveis-acesso.js?v=20261128w"></script>
