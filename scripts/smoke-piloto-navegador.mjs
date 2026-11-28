@@ -91,12 +91,31 @@ try{
    }
    await page.locator('#email').fill(x.email);
    await page.locator('#password').fill(x.password);
+   let requestsDuringLogin=0;
+   const countRequest=req=>{if(new URL(req.url()).origin===api)requestsDuringLogin++;};
+   page.on('request',countRequest);
+   const loginStart=performance.now();
    await page.locator('#loginButton').click();
    await page.waitForFunction(()=>document.getElementById('logout')&&!document.getElementById('logout').classList.contains('hidden'),{},{timeout:45000});
    const companyLabel='EWGEST PILOTO SINTETICO '+(x.empresa_id===company?'A':'B');
    await page.waitForFunction(label=>document.getElementById('heading')?.textContent.includes(label),companyLabel);
+   const loginMs=Math.round(performance.now()-loginStart);
+   page.off('request',countRequest);
+   console.log('Tempo até painel: '+loginMs+' ms; chamadas ao Supabase: '+requestsDuringLogin+'; nível interno '+x.nivel);
    assert.match(await page.locator('#topTag').textContent(),new RegExp('Nível '+String(({8:6,6:7,7:8})[x.nivel]??x.nivel).padStart(2,'0')));
    if(x.nivel===1){
+    if(hosted){
+     await page.locator('#navCadastros').click();
+     await page.locator('#cadastroJumpObras').click();
+     await page.locator('#manageWorksRefresh').click();
+     await page.waitForFunction(()=>document.querySelector('#manageWorksFeedback')?.textContent.includes('Obras atualizadas.'));
+     const own='TESTE PILOTO '+(x.empresa_id===company?'A':'B')+' - 001';
+     const other='TESTE PILOTO '+(x.empresa_id===company?'B':'A')+' - 001';
+     const listing=await page.locator('#manageWorksList').innerText();
+     assert.ok(listing.includes(own),'Obra sintética própria ausente.');
+     assert.ok(!listing.includes(other),'Obra sintética cruzada indevida.');
+     console.log('PASS: obra persistida e separação entre empresas pela interface hospedada.');
+    }
     await page.locator('#navAccessLevels').click();
     await page.waitForFunction(()=>document.querySelectorAll('#userLevelsTabs [data-level]').length===10);
     for(const n of [9,10]){
