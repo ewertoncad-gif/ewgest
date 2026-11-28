@@ -48,4 +48,26 @@ DO $isolation$ DECLARE d date:=(now() AT TIME ZONE 'America/Recife')::date; r js
  IF NOT denied THEN RAISE EXCEPTION 'Isolamento restaurado falhou';END IF;
 END $isolation$;
 RESET ROLE;
+-- Independent actor, actual sentinel rows and direct RLS check after restore.
+RESET ROLE;
+DO $owner$ BEGIN
+ IF (SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid='public.ew_fin_empresa_consultar(uuid,date,date)'::regprocedure)<>'ew_ci_fin_reader' THEN RAISE EXCEPTION 'Proprietário interno incorreto';END IF;
+ IF pg_has_role('authenticated','ew_ci_fin_reader','MEMBER') OR pg_has_role('anon','ew_ci_fin_reader','MEMBER') OR pg_has_role('service_role','ew_ci_fin_reader','MEMBER') THEN RAISE EXCEPTION 'Associação ao proprietário indevida';END IF;
+ IF has_table_privilege('ew_ci_fin_reader','ew_financeiro_interna.titulos','INSERT,UPDATE,DELETE,TRUNCATE') THEN RAISE EXCEPTION 'Proprietário leitor pode escrever';END IF;
+END $owner$;
+SELECT set_config('test.uid','00000000-0000-0000-0000-000000000098',true) IS NOT NULL;
+SELECT set_config('test.nivel','1',true) IS NOT NULL;
+SET LOCAL ROLE authenticated;
+DO $tenant_b$ DECLARE d date:=(now() AT TIME ZONE 'America/Recife')::date; j jsonb; denied boolean:=false; BEGIN
+ j:=public.ew_fin_empresa_consultar_piloto('00000000-0000-0000-0000-000000000002',d,d);
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(j->'titulos') t WHERE t->>'id'='80000000-0000-0000-0000-000000000007') OR j::text NOT LIKE '%FORNECEDOR EMPRESA B%' OR j::text LIKE '%FORNECEDOR EMPRESA A%' THEN RAISE EXCEPTION 'Vazamento ou ausência empresa B';END IF;
+ BEGIN PERFORM public.ew_fin_empresa_consultar_piloto('00000000-0000-0000-0000-000000000001',d,d);EXCEPTION WHEN insufficient_privilege THEN denied:=true;END;
+ IF NOT denied THEN RAISE EXCEPTION 'Isolamento B para A falhou';END IF;
+END $tenant_b$;
+RESET ROLE;
+SET LOCAL ROLE ew_ci_fin_reader;
+DO $rls_read$ BEGIN
+ IF (SELECT count(*) FROM ew_financeiro_interna.titulos WHERE empresa_id='00000000-0000-0000-0000-000000000001')<>0 OR NOT EXISTS(SELECT 1 FROM ew_financeiro_interna.titulos WHERE id='80000000-0000-0000-0000-000000000007') THEN RAISE EXCEPTION 'RLS direto falhou';END IF;
+END $rls_read$;
+RESET ROLE;
 COMMIT;

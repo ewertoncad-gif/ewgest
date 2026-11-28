@@ -412,7 +412,7 @@ REVOKE ALL ON FUNCTION public.ew_fin_empresa_consultar(uuid,date,date),public.ew
 GRANT EXECUTE ON FUNCTION public.ew_fin_empresa_consultar_piloto(uuid,date,date) TO authenticated;
 -- Synthetic matrix: financial level 5 receives cost consultation in this scenario, not a production flag change.
 CREATE OR REPLACE FUNCTION public.ew_pode(uuid,text) RETURNS boolean LANGUAGE sql STABLE AS $$
- SELECT $1='00000000-0000-0000-0000-000000000001'::uuid AND auth.uid()='00000000-0000-0000-0000-000000000099'::uuid AND CASE
+ SELECT (($1='00000000-0000-0000-0000-000000000001'::uuid AND auth.uid()='00000000-0000-0000-0000-000000000099'::uuid) OR ($1='00000000-0000-0000-0000-000000000002'::uuid AND auth.uid()='00000000-0000-0000-0000-000000000098'::uuid)) AND CASE
  WHEN $2 IN ('financeiro.consultar','relatorios.financeiros') THEN current_setting('test.nivel',true) IN ('1','2','5','6')
  WHEN $2 IN ('compras.consultar','compras.consultar_valores','estoque.consultar') THEN current_setting('test.nivel',true) IN ('1','2','5')
  WHEN $2 IN ('rh.consultar','rh.editar') THEN current_setting('test.nivel',true) IN ('1','2')
@@ -437,6 +437,22 @@ GRANT USAGE ON SCHEMA public,auth,ew_financeiro_interna TO ew_ci_fin_reader;
 GRANT EXECUTE ON FUNCTION auth.uid(),public.ew_exigir_sessao_atual(),public.ew_pode(uuid,text),ew_financeiro_interna.fin_consulta_capacidades(uuid,date,date),ew_financeiro_interna.fin_consulta_documental(uuid,date,date),ew_financeiro_interna.documental_permitido(uuid),public.ew_fin_empresa_consultar(uuid,date,date) TO ew_ci_fin_reader;
 GRANT SELECT ON public.ew_fornecedores TO ew_ci_fin_reader;
 ALTER FUNCTION public.ew_fin_empresa_consultar_piloto(uuid,date,date) OWNER TO ew_ci_fin_reader;
+-- Financial reader must not delegate to a superuser-owned financial query.
+GRANT EXECUTE ON FUNCTION ew_financeiro_interna.exigir(uuid) TO ew_ci_fin_reader;
+GRANT SELECT ON ew_financeiro_interna.titulos,ew_financeiro_interna.baixas,ew_financeiro_interna.documentos_origem,public.ew_locais_fisicos TO ew_ci_fin_reader;
+ALTER FUNCTION public.ew_fin_empresa_consultar(uuid,date,date) OWNER TO ew_ci_fin_reader;
+DO $rls$ DECLARE tab regclass; BEGIN
+ FOREACH tab IN ARRAY ARRAY['ew_financeiro_interna.titulos'::regclass,'ew_financeiro_interna.baixas'::regclass,'ew_financeiro_interna.documentos_origem'::regclass,'public.ew_locais_fisicos'::regclass,'public.ew_fornecedores'::regclass] LOOP
+ EXECUTE format('ALTER TABLE %s ENABLE ROW LEVEL SECURITY',tab);
+ EXECUTE format('CREATE POLICY ci_fin_reader_select ON %s FOR SELECT TO ew_ci_fin_reader USING (coalesce(public.ew_pode(empresa_id,''financeiro.consultar''),false) AND coalesce(public.ew_pode(empresa_id,''relatorios.financeiros''),false))',tab);
+ END LOOP;
+END $rls$;
+INSERT INTO ew_financeiro_interna.titulos(id,empresa_id,tipo,origem_tipo,competencia,categoria,centro_custo,valor_centavos,descricao)
+VALUES('80000000-0000-0000-0000-000000000007','00000000-0000-0000-0000-000000000002','PAGAR','MANUAL',(now() AT TIME ZONE 'America/Recife')::date,'Teste isolado','OBRA',98765,'SENTINELA EMPRESA B');
+INSERT INTO public.ew_fornecedores(id,empresa_id,nome,ativo) VALUES
+('80000000-0000-0000-0000-000000000008','00000000-0000-0000-0000-000000000002','FORNECEDOR EMPRESA B',true),
+('80000000-0000-0000-0000-000000000009','00000000-0000-0000-0000-000000000001','FORNECEDOR EMPRESA A',true);
+
 DO $$ DECLARE f text; r text; BEGIN
  FOREACH f IN ARRAY ARRAY['public.ew_rentabilidade_obra_piloto(uuid,uuid,date,date)','public.ew_instalacao_consultar(uuid,uuid,date,date)','public.ew_instalacao_ratear(uuid,uuid,uuid,jsonb,text)','public.ew_instalacao_estornar_lote(uuid,uuid,uuid,text)'] LOOP
  FOREACH r IN ARRAY ARRAY['anon','service_role'] LOOP
