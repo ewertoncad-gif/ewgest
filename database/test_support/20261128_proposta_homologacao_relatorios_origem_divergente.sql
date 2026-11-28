@@ -66,6 +66,7 @@ BEGIN
  SELECT jsonb_build_object('receita_centavos',coalesce((SELECT sum(cents) FROM faturamentos),0),'material_centavos',coalesce((SELECT sum(valor_centavos) FROM materiais),0),
  'industrial_classificado_centavos',coalesce((SELECT sum(valor_centavos) FROM titulos),0),'rateado_centavos',coalesce((SELECT sum(valor_centavos) FROM rateios WHERE valido),0),
  'rateios_pendentes',(SELECT count(*) FROM rateios WHERE NOT valido),
+ 'vinculos_divergentes',(SELECT count(*) FROM ew_financeiro_interna.vinculos_industriais_estado v WHERE v.empresa_id=p_empresa_id AND v.estornado_em IS NULL AND v.estado IS DISTINCT FROM 'CONCILIADO' AND v.competencia BETWEEN date_trunc('month',p_inicio)::date AND date_trunc('month',p_fim)::date),
  'origens_divergentes_centavos',coalesce((SELECT sum(p.valor_centavos) FROM ew_financeiro_interna.rateios_origem_pendente p JOIN rateios r ON r.id=p.id WHERE p.empresa_id=p_empresa_id),0),'titulos_total',(SELECT count(*) FROM titulos),'itens_total',(SELECT count(*) FROM por_item),
  'titulos',coalesce((SELECT jsonb_agg(to_jsonb(t) ORDER BY competencia,id) FROM (SELECT * FROM titulos ORDER BY competencia,id LIMIT 500)t),'[]'::jsonb),
  'liberacoes',coalesce((SELECT jsonb_agg(to_jsonb(l) ORDER BY data_liberacao DESC,id) FROM liberacoes l),'[]'::jsonb),
@@ -107,7 +108,8 @@ BEGIN
  'historico',(SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY criado_em DESC),'[]') FROM a),
  'rateios_pendentes',base->'rateios_pendentes',
  'origens_divergentes_centavos',base->'origens_divergentes_centavos',
- 'resultado_provisorio',((base->>'rateios_pendentes')::bigint>0),
+ 'vinculos_divergentes',base->'vinculos_divergentes',
+ 'resultado_provisorio',((base->>'rateios_pendentes')::bigint>0 OR (base->>'vinculos_divergentes')::bigint>0 OR (base->>'industrial_classificado_centavos')::bigint>(base->>'rateado_centavos')::bigint),
  'divergencias_por_obra',(SELECT coalesce(jsonb_agg(to_jsonb(z) ORDER BY z.obra_id),'[]') FROM (SELECT p.obra_id,sum(p.valor_centavos) valor_centavos FROM ew_financeiro_interna.rateios_origem_pendente p JOIN ew_financeiro_interna.rateios_industriais r ON r.empresa_id=p.empresa_id AND r.id=p.id WHERE p.empresa_id=p_empresa_id AND r.competencia BETWEEN p_inicio AND p_fim GROUP BY p.obra_id)z),
  'industrial_sem_rateio_bruto',greatest((base->>'industrial_classificado_centavos')::bigint-(base->>'rateado_centavos')::bigint,0),
  'instalacao_apropriada',(SELECT coalesce(sum(instalacao),0) FROM ap)) INTO resultado;
@@ -120,6 +122,6 @@ BEGIN
  PERFORM ew_financeiro_interna.exigir_resultado(e,false,false);
  d:=public.ew_dre_consultar(e,inicio,fim);
  r:=public.ew_rateio_industrial_consultar(e,inicio,fim);
- RETURN jsonb_build_object('dre_registrado',d,'rateado_validado_centavos',r->'rateado_centavos','origens_divergentes_centavos',r->'origens_divergentes_centavos','rateios_pendentes',r->'rateios_pendentes','resultado_provisorio',(r->>'rateios_pendentes')::bigint>0);
+ RETURN jsonb_build_object('dre_registrado',d,'rateado_validado_centavos',r->'rateado_centavos','origens_divergentes_centavos',r->'origens_divergentes_centavos','rateios_pendentes',r->'rateios_pendentes','vinculos_divergentes',r->'vinculos_divergentes','resultado_provisorio',((r->>'rateios_pendentes')::bigint>0 OR (r->>'vinculos_divergentes')::bigint>0 OR (r->>'industrial_classificado_centavos')::bigint>(r->>'rateado_centavos')::bigint));
 END;$fn$;
 REVOKE ALL ON FUNCTION ew_financeiro_interna.dre_conciliacao_industrial(uuid,date,date) FROM PUBLIC,anon,authenticated,service_role;
