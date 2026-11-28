@@ -1,0 +1,44 @@
+name: Verificar instalação e rentabilidade no Chromium
+on:
+  pull_request:
+    paths:
+      - 'scripts/test-fluxo-operacional-postgres.sql'
+      - 'scripts/test-homologacao-instalacao-*'
+      - 'database/proposals/**'
+      - 'database/test_support/**'
+      - '.github/workflows/homologacao-instalacao-browser.yml'
+permissions:
+  contents: read
+jobs:
+  chromium-postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: ewgest_instalacao_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ewgest_instalacao_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Carregar fixture e grants isolados
+        env:
+          PGPASSWORD: fixture_only
+        run: |
+          psql -X -h 127.0.0.1 -U postgres -d ewgest_instalacao_ci -v ON_ERROR_STOP=1 -f scripts/test-fluxo-operacional-postgres.sql
+          psql -X -h 127.0.0.1 -U postgres -d ewgest_instalacao_ci -v ON_ERROR_STOP=1 -f scripts/test-homologacao-instalacao-browser-setup.sql
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --ignore-scripts playwright@1.56.1 pg@8.16.3
+      - run: npx playwright install --with-deps chromium
+      - run: node scripts/test-homologacao-instalacao-browser.mjs
