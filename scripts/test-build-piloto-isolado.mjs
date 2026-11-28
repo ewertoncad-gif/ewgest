@@ -26,7 +26,7 @@ try{
 
  // Exercise the exact parallel-read block from the compiled app, without real data or network.
  const start=app.indexOf('  // Consultas independentes: mantêm');
- const end=app.indexOf("\n  node('heading').textContent=currentCompany.nome;",start);
+ const end=app.indexOf("\n  active();\n  node('heading').textContent=currentCompany.nome;",start);
  assert.ok(start>=0&&end>start,'Bloco de leitura paralelo ausente.');
  const block=app.slice(start,end);
  const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
