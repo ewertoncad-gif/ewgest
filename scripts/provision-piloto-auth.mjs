@@ -33,6 +33,10 @@ const identities=JSON.parse(sql("SELECT jsonb_agg(jsonb_build_object('codigo',co
 assert.equal(identities.length,2);assert.deepEqual(identities.map(x=>x.codigo),['A','B']);
 const [a,b]=identities.map(x=>x.empresa_id);for(const id of [a,b])assert.match(id,/^[0-9a-f-]{36}$/);
 assert.equal(sql("SELECT count(*) FROM public.usuarios_login WHERE empresa_id NOT IN(SELECT empresa_id FROM ew_financeiro_interna.piloto_empresas_sinteticas);"),'0','Há conta operacional; parar.');
+ // A partially completed attempt must be reconciled before a fresh run.
+assert.equal(sql("SELECT count(*) FROM auth.users WHERE email LIKE 'ewgest-pilot-%@example.com';"),'0','Já existem contas Auth sintéticas; concilie a tentativa anterior antes de repetir.');
+assert.equal(sql("SELECT count(*) FROM public.usuarios_login WHERE empresa_id IN(SELECT empresa_id FROM ew_financeiro_interna.piloto_empresas_sinteticas);"),'0','Já existem vínculos do piloto; não duplicar.');
+assert.equal(sql("SELECT count(*) FROM public.usuarios_empresas WHERE empresa_id IN(SELECT empresa_id FROM ew_financeiro_interna.piloto_empresas_sinteticas);"),'0','Já existem associações do piloto; não duplicar.');
 async function request(path,{method='POST',body,token=key,apikey=key}={}){
  const response=await fetch(url+path,{method,headers:{apikey,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(20000)});
  const data=await response.json().catch(()=>null);
