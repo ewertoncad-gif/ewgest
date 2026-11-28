@@ -167,6 +167,11 @@ BEGIN
  IF NOT EXISTS(SELECT 1 FROM public.ew_obra_faturamentos WHERE id=inst AND cancelado_em IS NOT NULL) THEN RAISE EXCEPTION 'Histórico instalação perdido';END IF;
  PERFORM public.ew_cancelar_faturamento_financeiro(e,fat,'Estorno homologação');
  r:=public.ew_resultados_gerenciais(e,hoje,hoje);IF (r->>'fabricacao_centavos')::bigint IS DISTINCT FROM 0 OR (r->>'material_centavos')::bigint IS DISTINCT FROM 20000 THEN RAISE EXCEPTION 'Cancelamento financeiro alterou custo físico';END IF;
+ -- Cancelamento de ambos os documentos não pode apagar suas linhas nem o consumo.
+ IF (SELECT count(*) FROM public.ew_obra_faturamentos WHERE empresa_id=e AND obra_id=o AND id IN (fat,inst) AND status='cancelado' AND cancelado_em IS NOT NULL)<>2 THEN RAISE EXCEPTION 'Histórico dos documentos cancelados';END IF;
+ IF (SELECT count(*) FROM public.ew_obra_faturamentos_itens WHERE empresa_id=e AND faturamento_id IN (fat,inst))<>2 THEN RAISE EXCEPTION 'Histórico de itens faturados perdido';END IF;
+ r:=public.ew_resultados_gerenciais(e,hoje,hoje);
+ IF (r->>'instalacao_centavos')::bigint IS DISTINCT FROM 0 OR (r->>'material_centavos')::bigint IS DISTINCT FROM 20000 THEN RAISE EXCEPTION 'Estorno instalação interferiu no custo';END IF;
  -- Reversão do consumo antes da transferência. Movimentos físicos são simulados.
  PERFORM ew_compras_interna.custo_estornar_evento(e,l1,ev2,est,u);PERFORM ew_compras_interna.custo_estornar_evento(e,l1,ev2,est,u);
  UPDATE ew_compras_interna.custo_consumos_integrados SET estornado_em=now() WHERE empresa_id=e AND movimento_id=consumo;
@@ -177,6 +182,11 @@ BEGIN
  r:=public.ew_resultados_gerenciais(e,hoje,hoje);IF (r->>'material_centavos')::bigint IS DISTINCT FROM 0 THEN RAISE EXCEPTION 'Custo estornado mantido';END IF;
  PERFORM ew_compras_interna.custo_estornar_evento(e,l1,ev,gen_random_uuid(),u);
  IF (SELECT sum(quantidade) FROM ew_compras_interna.custo_saldos_fragmentos WHERE empresa_id=e AND tipo='EMPRESA') IS DISTINCT FROM 10 OR (SELECT sum(custo_centavos) FROM ew_compras_interna.custo_saldos_fragmentos WHERE empresa_id=e AND tipo='EMPRESA') IS DISTINCT FROM 100000 THEN RAISE EXCEPTION 'Conservação após reversão';END IF;
+ -- A devolução física de transferência deve espelhar os eventos revertidos.
+ INSERT INTO ew_compras_interna.custo_movimentos_fisicos VALUES(e,gen_random_uuid(),'OBRA',o,'AFOGADOS','TECNICO',mat,6000,'BARRA',-4,'ESTORNO',tr2),(e,gen_random_uuid(),'EMPRESA',local,'IMBIRIBEIRA','TECNICO',mat,6000,'BARRA',4,'ESTORNO',tr);
+ UPDATE ew_compras_interna.custo_movimentos_reconhecidos SET estornado=true WHERE empresa_id=e AND id IN (tr,tr2);
+ IF (SELECT sum(quantidade_delta) FROM ew_compras_interna.custo_movimentos_fisicos WHERE empresa_id=e AND tipo='EMPRESA' AND local_id=local) IS DISTINCT FROM 10 OR (SELECT sum(quantidade_delta) FROM ew_compras_interna.custo_movimentos_fisicos WHERE empresa_id=e AND tipo='OBRA' AND local_id=o) IS DISTINCT FROM 0 THEN RAISE EXCEPTION 'Conservação física da devolução';END IF;
+ IF NOT EXISTS(SELECT 1 FROM ew_compras_interna.custo_eventos WHERE empresa_id=e AND evento_id=ev AND estornado_em IS NOT NULL) OR NOT EXISTS(SELECT 1 FROM ew_compras_interna.custo_eventos WHERE empresa_id=e AND evento_id=ev2 AND estornado_em IS NOT NULL) THEN RAISE EXCEPTION 'Histórico dos eventos de custo perdido';END IF;
  negado:=false;BEGIN PERFORM public.ew_resultados_gerenciais(b,hoje,hoje);EXCEPTION WHEN OTHERS THEN negado:=SQLERRM LIKE 'Sem permissão%';END;IF NOT negado THEN RAISE EXCEPTION 'Acesso cruzado';END IF;
  PERFORM set_config('test.perm','no',true);negado:=false;BEGIN PERFORM public.ew_estoque_valorizado_resumo(e);EXCEPTION WHEN OTHERS THEN negado:=SQLERRM LIKE 'Sem permissão%';END;IF NOT negado THEN RAISE EXCEPTION 'Acesso sem flag';END IF;
 END $$;
