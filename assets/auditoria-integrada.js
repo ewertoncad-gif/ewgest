@@ -1,0 +1,35 @@
+/* Central de auditoria integrada, somente leitura. */
+(()=>{
+'use strict';
+const el=id=>document.getElementById(id);
+const grupos={obras:'Obras',estoque:'Estoque',producao:'Produção',expedicao:'Expedição',rh:'RH',ferramentas:'Ferramentas e máquinas',financeiro:'Financeiro',integracao:'Integração entre setores'};
+let seq=0;
+function limpar(){seq++;el('auditConteudo').replaceChildren();el('auditStatus').textContent='';el('auditRefresh').disabled=false;}
+function valido(c){return c.seq===seq&&currentCompany?.id===c.empresa&&currentUser?.id===c.uid&&!!session&&temPermissao('auditoria.consultar')&&!el('auditoriaPage').classList.contains('hidden');}
+function render(r,c){
+ if(!r||r.empresa_id!==c.empresa||!Array.isArray(r.verificacoes)||!Number.isSafeInteger(r.total_previsto)||r.total_previsto<r.verificacoes.length)throw Error('Resposta de auditoria incompleta.');
+ const dados=r.verificacoes,ids=new Set();
+ for(const x of dados){if(!Object.hasOwn(grupos,x.grupo)||typeof x.chave!=='string'||ids.has(x.chave)||typeof x.descricao!=='string'||!Number.isSafeInteger(x.registros)||!Number.isSafeInteger(x.divergencias)||x.registros<0||x.divergencias<0||x.divergencias>x.registros)throw Error('Dados de auditoria inválidos.');ids.add(x.chave);}
+ const root=el('auditConteudo');root.replaceChildren();
+ const make=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
+ const diverg=dados.filter(x=>x.divergencias>0).length,sem=dados.filter(x=>x.registros===0).length,ok=dados.length-diverg-sem;
+ root.append(make('p','Verificações autorizadas: '+dados.length+' de '+r.total_previsto+' · Com divergências: '+diverg+' · Sem divergências: '+ok+' · Sem registros: '+sem,'hint'));
+ if(dados.length<r.total_previsto)root.append(make('p','Algumas verificações não estão disponíveis para seu nível de acesso. O resultado não representa os setores omitidos.','hint'));
+ if(!dados.length){root.append(make('p','Nenhuma verificação setorial autorizada.','hint'));return;}
+ for(const [g,nome] of Object.entries(grupos)){
+  const rows=dados.filter(x=>x.grupo===g);if(!rows.length)continue;
+  const box=make('div',undefined,'section panel'),wrap=make('div',undefined,'finTableWrap'),table=make('table',undefined,'finTable'),head=make('thead'),hr=make('tr'),body=make('tbody');
+  box.append(make('h2',nome));for(const h of ['Verificação','Registros / grupos','Divergências','Situação'])hr.append(make('th',h));head.append(hr);
+  for(const x of rows){const tr=make('tr');for(const t of [x.descricao,String(x.registros),String(x.divergencias),x.divergencias?'Requer conferência':x.registros?'Sem divergências':'Sem registros'])tr.append(make('td',t));body.append(tr);}
+  table.append(head,body);wrap.append(table);box.append(wrap);root.append(box);
+ }
+ root.append(make('p','Consulta de '+new Date(r.consultado_em).toLocaleString('pt-BR',{timeZone:'America/Recife'})+'. Nenhum dado foi alterado. As verificações cobrem apenas as regras listadas.','hint'));
+}
+async function abrir(){
+ limpar();const c={seq,empresa:currentCompany?.id,uid:currentUser?.id};if(!valido(c))return;
+ const btn=el('auditRefresh');btn.disabled=true;el('auditStatus').textContent='Conferindo vínculos entre os setores…';
+ try{await ensureSession();if(!valido(c))return;const r=await request('/rest/v1/rpc/ew_auditoria_integrada',{method:'POST',token:session.access_token,timeoutMs:45000,body:{p_empresa_id:c.empresa}});if(!valido(c))return;render(r,c);el('auditStatus').textContent='';}catch(e){if(valido(c)){el('auditConteudo').replaceChildren();el('auditStatus').textContent='Auditoria indisponível. '+(e?.message||'Tente novamente.');}}finally{if(valido(c))btn.disabled=false;}
+}
+el('auditRefresh').addEventListener('click',()=>void abrir());
+window.ewAuditoriaIntegrada={abrir,limpar};
+})();
