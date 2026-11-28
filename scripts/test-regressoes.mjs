@@ -129,7 +129,7 @@ for(const token of [
  'function saveVariationFamily(event)',
  'tipologia_principal_id,quantidade_modulos',
  'return classificarTipoTipologia(t)===tipo;',
- 'EWGEST • v46.29.73',
+ 'EWGEST • v46.29.74',
  'id="pendingReviewPanel"',
  'id="recognitionOverlay"',
  'id="recognitionApproval"',
@@ -2135,7 +2135,7 @@ const receiptUndoSQL=readFileSync(fileURLToPath(new URL(
 const deliveryClient=readFileSync(fileURLToPath(new URL(
  '../assets/entregas-producao.js',import.meta.url)),'utf8');
 assert.doesNotThrow(()=>new Function(deliveryClient),'Script de entrega à produção precisa ser sintaticamente válido');
-assert.ok(source.includes('v46.29.73')&&
+assert.ok(source.includes('v46.29.74')&&
  source.includes('id="entregasProducaoPanel"')&&
  source.includes('entregas-producao.js?v=20261125c')&&
  source.includes('entregas-producao.css?v=20261121a')&&
@@ -2371,7 +2371,7 @@ assert.ok(
  !receiveScript.includes("'type=\"number\" inputmode=\"decimal\" min=\"0.001\" max=\"1000000\" step=\"0.001\"'"),
  'Campos do recebimento devem iniciar em uma unidade, usar setas de 1 e permitir frações por digitação');
 assert.ok(source.includes('recebimento-manual.js?v=20261126a')&&
- source.includes('EWGEST <strong>· v46.29.73</strong>'),
+ source.includes('EWGEST <strong>· v46.29.74</strong>'),
  'O novo JS de recebimento deve ter cache invalidado na versão 45.9');
 const testarDecimais=(text)=>{
  const n=Number(text);
@@ -3489,7 +3489,7 @@ console.log('OK: filtros de compras e paginação integral de solicitações e c
 console.log('OK: preços conciliados, estoque compatível e simulação exata em 100 distribuições.');
 
 assert.ok(readFileSync(new URL('../assets/financeiro-empresarial.js',import.meta.url),'utf8').includes("p_confirmar:true,p_previa:p.linhas"));
-assert.ok(source.includes('financeiro-empresarial.js?v=20261128ah'));
+assert.ok(source.includes('financeiro-empresarial.js?v=20261128ai'));
 
 {
  const code=readFileSync(new URL('../assets/compras-estoque.js',import.meta.url),'utf8');
@@ -3557,14 +3557,14 @@ console.log('OK: previsão vinculada às compras e proteção contra documentos 
  assert.deepEqual(calc(d),{depreciacao:10000,pessoal:260000,total:405000,porM2:4050,porHora:2025});
  assert.equal(calc({...d,horas:0}).porHora,null);
  assert.throws(()=>calc({...d,residual:120001}));assert.throws(()=>calc({...d,area:0}));assert.throws(()=>calc({...d,vida:0}));
- assert.ok(code.includes('ew_fin_estornar_vinculo_frete')&&code.includes('ew_fin_frete_previa')&&code.includes('ew_industrial_registrar_horas'));
+ assert.ok(code.includes('ew_fin_estornar_vinculo_frete')&&code.includes('ew_fin_frete_previa')&&!code.includes('ew_industrial_registrar_horas'));
 }
 console.log('OK: cálculo simulado de custo integral e integração de frete/horas.');
 
 {
  const code=readFileSync(new URL('../assets/financeiro-empresarial.js',import.meta.url),'utf8');new Function(code);
  assert.ok(code.includes("temPermissao('usuarios.gerenciar')")&&code.includes('pessoalPermitido()&&r.pessoal_permitido'));
- assert.ok(code.includes('ew_industrial_cadastrar')&&code.includes('ew_industrial_depreciar')&&code.includes('ew_industrial_estornar_folha')&&code.includes('ew_fin_frete_previa_fiscal'));
+ assert.ok(code.includes('ew_industrial_cadastrar')&&code.includes('ew_industrial_depreciar')&&!code.includes('ew_industrial_estornar_folha')&&code.includes('ew_fin_frete_previa_fiscal'));
  const a=code.indexOf('function industrialValor('),b=code.indexOf('function renderCadIndustrial(',a);
  const calc=new Function('el','cents',code.slice(a,b)+'return industrialValor;')(id=>({value:id}),n=>{if(!Number.isSafeInteger(n)||n<0)throw Error('valor');return n;});
  assert.equal(calc('123.45'),12345);assert.equal(calc('0'),0);assert.throws(()=>calc('-1'));assert.throws(()=>calc('1.001'));
@@ -3574,7 +3574,9 @@ console.log('OK: cadastro industrial, privacidade, valores exatos e base fiscal 
 {
  const code=readFileSync(new URL('../assets/financeiro-empresarial.js',import.meta.url),'utf8');new Function(code);
  assert.ok(code.includes('ew_industrial_movimentar')&&code.includes('ew_industrial_movimentos_consultar')&&code.includes('ew_industrial_conferencia_mes'));
- assert.ok(code.includes("!x.desligado_em")&&code.includes("!pessoalPermitido()")&&code.includes("!d.endsWith('-01')"));
+ const rh=readFileSync(new URL('../assets/rh-ferramentas.js',import.meta.url),'utf8');
+ assert.ok(rh.includes("!x.desligado_em")&&rh.includes("p_tipo:'FUNCIONARIO'")&&rh.includes('ew_industrial_movimentar'));
+ assert.ok(code.includes("!pessoalPermitido()")&&code.includes("!d.endsWith('-01')")&&code.includes("tipo!=='ATIVO'||e!=='TRANSFERENCIA'"));
  assert.ok(code.includes('Não fecha nem bloqueia a competência'));
 }
 console.log('OK: integração de movimentações industriais e conferência mensal consultiva.');
@@ -3634,3 +3636,5 @@ console.log('OK: setores RH e ferramentas, permissões de navegação, impressã
 {const code=readFileSync(new URL('../assets/financeiro-empresarial.js',import.meta.url),'utf8');new Function(code);const calc=new Function('const cents=Number;'+code.slice(code.indexOf('function resultadoObra('),code.indexOf('function renderRentabilidadeObra('))+code.slice(code.indexOf('function conclusaoObra('),code.indexOf('function renderConclusaoObras('))+';return conclusaoObra;')();const x={receita_fabricacao:10000,receita_instalacao:5000,material:2000,industrial:3000,custo_instalacao:2000,despesas:1000,pendencias:0,limite_fab:20000,limite_inst:10000,faturado_fab:10000,faturado_inst:5000,previsao:{data_base:'2026-11-28',conclusao:'2026-12-31',material:1000,industrial:2000,instalacao:3000,despesas:1000}};const d=calc(x,'2026-11-28');assert.equal(d.saldo,15000);assert.equal(d.resultado,15000);assert.equal(calc(x,'2026-11-29').resultado,null);assert.equal(calc({...x,limite_fab:null},'2026-11-28').resultado,null);}
 
 {const code=readFileSync(new URL('../assets/financeiro-empresarial.js',import.meta.url),'utf8');new Function(code);const calc=new Function('const cents=Number;'+code.slice(code.indexOf('function necessidadeCaixa('),code.indexOf('function renderCapitalGiro('))+';return necessidadeCaixa;')();const d=calc([{mes:'2026-11-01',entradas_previstas:100,saidas_previstas:300},{mes:'2026-12-01',entradas_previstas:500,saidas_previstas:100}],200,100,50,0);assert.equal(d.aporte,150);assert.equal(d.min,-50);assert.equal(d.final,350);const abas=new Function(code.slice(code.indexOf('function abasFinanceiras('),code.indexOf('function bindAbasFinanceiras('))+';return abasFinanceiras;')();assert.equal(abas(false,false).length,2);assert.equal(abas(true,true).length,7);const prod=new Function('const cents=Number;'+code.slice(code.indexOf('function produtividadeConferida('),code.indexOf('function renderProdutividadeConferida('))+';return produtividadeConferida;')();const p={pendencias_liberacao:0,pendencias_expedicao:0,area_expedida:20},h={minutos:600,dias_informados:2},i={peso_pendente:0,kg_registrado:100,kg_estimado:20,kg_historico:80};assert.equal(prod(p,h,i,2).porHora,2);assert.equal(prod(p,h,i,2).kgM2,10);assert.equal(prod(p,h,i,3).porHora,null);assert.equal(prod({...p,pendencias_expedicao:1},h,i,2).kgM2,null);assert.ok(code.includes('bindAbasFinanceiras();')&&code.includes('bindCapitalGiro();'));}
+
+{const fin=readFileSync(new URL('../assets/financeiro-empresarial.js',import.meta.url),'utf8'),rh=readFileSync(new URL('../assets/rh-ferramentas.js',import.meta.url),'utf8');new Function(fin);new Function(rh);for(const id of ['corpHorasForm','corpFuncionario','corpFolha','data-horas-estorno','data-folha-estorno'])assert.ok(!fin.includes(id));for(const rpc of ['ew_industrial_registrar_horas','ew_industrial_estornar_horas','ew_industrial_estornar_folha','ew_industrial_movimentar'])assert.ok(rh.includes(rpc));assert.ok(fin.includes("tipo!=='ATIVO'||e!=='TRANSFERENCIA'"));assert.ok(fin.includes('Cadastro, folha e estornos são realizados no RH'));}
