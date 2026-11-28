@@ -1,0 +1,22 @@
+name: Verificar compilação isolada do piloto
+on:
+  pull_request:
+    paths:
+      - 'app.html'
+      - 'assets/**'
+      - 'scripts/build-piloto-isolado.mjs'
+      - 'scripts/test-build-piloto-isolado.mjs'
+      - '.github/workflows/build-piloto-isolado.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node scripts/test-build-piloto-isolado.mjs
