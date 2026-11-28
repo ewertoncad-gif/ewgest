@@ -89,7 +89,19 @@ try{
  assert.equal(await actual.locator('#corpStatus').textContent(),'Consulta concluída.');
  assert.ok((await actual.locator('#corpConteudo').textContent()).includes('Serviço sintético navegador'),'Título do banco não apareceu na abertura');
  const painel=await post('ew_fin_empresa_consultar_piloto',{p_empresa_id:e,p_inicio:seed.dia,p_fim:seed.dia});
- assert.equal(painel.status,200);assert.ok(painel.data.titulos.some(t=>t.id===seed.titulo));assert.ok(Number(painel.data.a_pagar_centavos)>=8000);
+ assert.equal(painel.status,200);assert.ok(painel.data.titulos.some(t=>t.id===seed.titulo));assert.ok(Number(painel.data.a_pagar_centavos)>=7000);
+ const tituloPainel=painel.data.titulos.find(t=>t.id===seed.titulo);
+ assert.equal(Number(tituloPainel.baixado_centavos),1000);assert.equal(Number(tituloPainel.saldo_centavos),7000);assert.equal(tituloPainel.situacao,'PARCIAL');
+ assert.ok(Number(painel.data.saidas_centavos)>=1000);
+ for(let level=1;level<=8;level++){
+ const q=await post('ew_fin_empresa_consultar_piloto',{p_empresa_id:e,p_inicio:seed.dia,p_fim:seed.dia},level);
+ assert.equal(q.status,[1,2,5,6].includes(level)?200:403,JSON.stringify(q));
+ if(q.status===200)assert.equal(Boolean(q.data.identidade_documental),[1,2,5].includes(level));
+ }
+ const start=performance.now();
+ const carga=await Promise.all(Array.from({length:24},()=>post('ew_fin_empresa_consultar_piloto',{p_empresa_id:e,p_inicio:seed.dia,p_fim:seed.dia})));
+ assert.ok(carga.every(q=>q.status===200&&q.data.titulos.some(t=>t.id===seed.titulo)));
+ console.log('24 consultas concorrentes do painel em '+Math.round(performance.now()-start)+' ms (fixture pequena, não benchmark de produção)');
  await actual.locator('[data-corp-aba="obras"]').click();
  await actual.locator('#corpInstConsulta').evaluate(f=>f.closest('details').open=true);
  await actual.click('#corpInstCarregar');

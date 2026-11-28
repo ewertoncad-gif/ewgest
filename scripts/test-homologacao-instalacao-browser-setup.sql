@@ -80,24 +80,53 @@ BEGIN
  RETURN v_result;
 END $function$;
 
+CREATE FUNCTION ew_financeiro_interna.documental_permitido(e uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $fn$
+ SELECT auth.uid() IS NOT NULL AND coalesce(public.ew_pode(e,'financeiro.consultar'),false)
+ AND coalesce(public.ew_pode(e,'relatorios.financeiros'),false)
+ AND coalesce(public.ew_pode(e,'financeiro.despesas'),false)
+ AND coalesce(public.ew_pode(e,'compras.consultar'),false)
+ AND coalesce(public.ew_pode(e,'compras.consultar_valores'),false)
+$fn$;
+
+CREATE FUNCTION ew_financeiro_interna.fin_consulta_documental(e uuid,inicio date,fim date)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $fn$
+DECLARE r jsonb;fs jsonb;n bigint;
+BEGIN
+ r:=public.ew_fin_empresa_consultar(e,inicio,fim);
+ IF NOT ew_financeiro_interna.documental_permitido(e) THEN RETURN r;END IF;
+ SELECT count(*) INTO n FROM public.ew_fornecedores WHERE empresa_id=e AND ativo;
+ IF n>5000 THEN RETURN r;END IF;
+ SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'nome',nome) ORDER BY nome,id),'[]') INTO fs FROM public.ew_fornecedores WHERE empresa_id=e AND ativo;
+ RETURN r||jsonb_build_object('identidade_documental',jsonb_build_object('versao',1,'nfe',true,'fornecedores',fs));
+END;$fn$;
+
+REVOKE ALL ON FUNCTION ew_financeiro_interna.documental_permitido(uuid),ew_financeiro_interna.fin_consulta_documental(uuid,date,date) FROM PUBLIC,anon,authenticated,service_role;
 -- Pilot boundary delegates to the actual versioned financial query; no simulated JSON in the browser.
 CREATE FUNCTION public.ew_fin_empresa_consultar_piloto(p_empresa_id uuid,p_inicio date,p_fim date) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $fn$
 BEGIN
  PERFORM public.ew_exigir_sessao_atual();
  IF auth.uid() IS NULL OR NOT coalesce(public.ew_pode(p_empresa_id,'financeiro.consultar'),false) OR NOT coalesce(public.ew_pode(p_empresa_id,'relatorios.financeiros'),false) THEN RAISE EXCEPTION 'Sem acesso' USING ERRCODE='42501';END IF;
- RETURN public.ew_fin_empresa_consultar(p_empresa_id,p_inicio,p_fim);
+ RETURN ew_financeiro_interna.fin_consulta_documental(p_empresa_id,p_inicio,p_fim);
 END $fn$;
 REVOKE ALL ON FUNCTION public.ew_fin_empresa_consultar(uuid,date,date),public.ew_fin_empresa_consultar_piloto(uuid,date,date) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.ew_fin_empresa_consultar_piloto(uuid,date,date) TO authenticated;
 -- Synthetic matrix: financial level 5 receives cost consultation in this scenario, not a production flag change.
 CREATE OR REPLACE FUNCTION public.ew_pode(uuid,text) RETURNS boolean LANGUAGE sql STABLE AS $$
  SELECT $1='00000000-0000-0000-0000-000000000001'::uuid AND auth.uid()='00000000-0000-0000-0000-000000000099'::uuid AND CASE
- WHEN $2 IN ('financeiro.consultar','relatorios.financeiros','compras.consultar_valores','estoque.consultar') THEN current_setting('test.nivel',true) IN ('1','2','5')
+ WHEN $2 IN ('financeiro.consultar','relatorios.financeiros') THEN current_setting('test.nivel',true) IN ('1','2','5','6')
+ WHEN $2 IN ('compras.consultar','compras.consultar_valores','estoque.consultar') THEN current_setting('test.nivel',true) IN ('1','2','5')
  WHEN $2 IN ('financeiro.despesas','financeiro.faturar','financeiro.cancelar_despesas') THEN current_setting('test.nivel',true) IN ('1','2','5')
  ELSE false END
 $$;
 GRANT EXECUTE ON FUNCTION public.ew_rentabilidade_obra_piloto(uuid,uuid,date,date),public.ew_instalacao_consultar(uuid,uuid,date,date),public.ew_instalacao_ratear(uuid,uuid,uuid,jsonb,text),public.ew_instalacao_estornar_lote(uuid,uuid,uuid,text) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.ew_instalacao_catalogo_piloto(uuid),public.ew_instalacao_apropriar(uuid,uuid,uuid,uuid,text),public.ew_instalacao_estornar(uuid,uuid,uuid,text),public.ew_instalacao_previa_area(uuid,uuid,uuid[],date,date),public.ew_instalacao_ratear_area(uuid,uuid,uuid,uuid[],date,date,jsonb,text) TO authenticated;
+-- Add a real partial payment in the disposable source to exercise balance and cash.
+INSERT INTO ew_financeiro_interna.baixas(empresa_id,titulo_id,valor_centavos,data_baixa,meio,observacoes)
+SELECT '00000000-0000-0000-0000-000000000001',titulo,1000,dia,'Pix','Baixa sintética' FROM public.test_instalacao_browser_seed;
+CREATE INDEX instalacao_ci_baixas_titulo ON ew_financeiro_interna.baixas(empresa_id,titulo_id) WHERE estornado_em IS NULL;
+CREATE INDEX instalacao_ci_faturas_area ON public.ew_obra_faturamentos(empresa_id,obra_id,data_faturamento) WHERE categoria='instalacao' AND status='emitido' AND cancelado_em IS NULL;
+CREATE INDEX instalacao_ci_fatura_itens ON public.ew_obra_faturamentos_itens(empresa_id,faturamento_id);
 DO $$ DECLARE f text; r text; BEGIN
  FOREACH f IN ARRAY ARRAY['public.ew_rentabilidade_obra_piloto(uuid,uuid,date,date)','public.ew_instalacao_consultar(uuid,uuid,date,date)','public.ew_instalacao_ratear(uuid,uuid,uuid,jsonb,text)','public.ew_instalacao_estornar_lote(uuid,uuid,uuid,text)'] LOOP
  FOREACH r IN ARRAY ARRAY['anon','service_role'] LOOP
