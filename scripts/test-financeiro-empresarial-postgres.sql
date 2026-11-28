@@ -163,3 +163,24 @@ BEGIN
  IF NOT negado THEN RAISE EXCEPTION 'aceitou lote cancelado';END IF;
 END $$;
 SELECT 'OK: base fiscal, lotes ativos e frete em centavos' AS resultado;
+
+\ir ../database/proposals/20261128_fluxo_projetado_v462968.sql
+SET test.compra='yes'; SET test.write='yes';
+DO $$
+DECLARE e uuid:='00000000-0000-0000-0000-000000000001';hoje date:=(now() AT TIME ZONE 'America/Recife')::date;ano int:=extract(year from hoje);mes date:=date_trunc('month',hoje::timestamp)::date;op uuid:=gen_random_uuid();r jsonb;negado boolean;ant bigint;
+BEGIN
+ r:=public.ew_fluxo_projetado(e,ano);
+ IF jsonb_array_length(r->'meses')<>12 OR (r->>'atrasado_pagar')::bigint<17000 THEN RAISE EXCEPTION 'projeção incompleta %',r;END IF;
+ IF (SELECT sum((x->>'saidas_realizadas')::bigint) FROM jsonb_array_elements(r->'meses') x)<3000 THEN RAISE EXCEPTION 'baixas não computadas';END IF;
+ PERFORM public.ew_plano_caixa_salvar(e,op,mes,0,10000,8000,'Planejamento inicial');
+ r:=public.ew_plano_caixa_salvar(e,op,mes,0,10000,8000,'Planejamento inicial');
+ IF NOT (r->>'repetido')::boolean THEN RAISE EXCEPTION 'duplicidade';END IF;
+ PERFORM public.ew_plano_caixa_salvar(e,gen_random_uuid(),mes,1,12000,8000,'Revisão de plano');
+ r:=public.ew_plano_caixa_consultar(e,ano);
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r) x WHERE (x->>'entradas')::bigint=12000 AND (x->>'versao')::int=2) THEN RAISE EXCEPTION 'plano incorreto';END IF;
+ IF has_function_privilege('anon','public.ew_fluxo_projetado(uuid,integer)','EXECUTE') OR has_table_privilege('authenticated','ew_financeiro_interna.plano_caixa','SELECT') THEN RAISE EXCEPTION 'acesso indevido';END IF;
+ PERFORM set_config('test.compra','no',true);
+ negado:=false;BEGIN PERFORM public.ew_fluxo_projetado(e,ano);EXCEPTION WHEN OTHERS THEN negado:=true;END;
+ IF NOT negado THEN RAISE EXCEPTION 'escopo parcial permitido';END IF;
+END $$;
+SELECT 'OK: projeção anual, baixas, atrasos e plano versionado' AS resultado;
