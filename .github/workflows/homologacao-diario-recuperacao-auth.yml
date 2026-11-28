@@ -1,0 +1,39 @@
+name: Verificar diário de recuperação Auth
+on:
+  pull_request:
+    paths:
+      - 'database/test_support/20261128_proposta_homologacao_diario_recuperacao_auth.sql'
+      - 'scripts/test-homologacao-diario-recuperacao-auth.sql'
+      - 'scripts/test-homologacao-recuperacao-auth-protocolo.mjs'
+      - '.github/workflows/homologacao-diario-recuperacao-auth.yml'
+jobs:
+  diario:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: ewgest_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ewgest_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 1aeba9c04fc9e1a106c1dc83096a6ea36dba98a2
+          path: deps195
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node scripts/test-homologacao-recuperacao-auth-protocolo.mjs
+      - name: Validar diário e transições em PostgreSQL descartável
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -X -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-diario-recuperacao-auth.sql
