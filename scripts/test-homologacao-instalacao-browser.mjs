@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 const pool=new pg.Pool({host:'127.0.0.1',port:5432,database:'ewgest_instalacao_ci',user:'postgres',password:'fixture_only'});
 const e='00000000-0000-0000-0000-000000000001',u='00000000-0000-0000-0000-000000000099';
 const routes={
+ ew_rateio_industrial_criar:['SELECT public.ew_rateio_industrial_criar($1,$2,$3,$4,$5,$6,$7) AS result',['p_empresa_id','p_titulo_id','p_liberacao_id','p_versao','p_operacao_id','p_valor_centavos','p_motivo']],
+ ew_rateio_industrial_estornar:['SELECT public.ew_rateio_industrial_estornar($1,$2,$3,$4) AS result',['p_empresa_id','p_id','p_operacao_id','p_motivo']],
  ew_folha_vincular_piloto:['SELECT public.ew_folha_vincular_piloto($1,$2,$3,$4,$5) AS result',['e','op','origem','titulo','motivo']],
  ew_folha_estornar_piloto:['SELECT public.ew_folha_estornar_piloto($1,$2,$3,$4) AS result',['e','op','vinculo','motivo']],
  ew_manutencao_conciliar:['SELECT public.ew_manutencao_conciliar($1,$2,$3,$4,$5) AS result',['p_empresa_id','p_operacao_id','p_ocorrencia_id','p_titulo_id','p_motivo']],
@@ -169,9 +171,24 @@ try{
  assert.equal(fr.filter(q=>q.status===200).length,1,JSON.stringify(fr));
  const fv=fops[fr.findIndex(q=>q.status===200)];
  assert.equal((await post('ew_folha_vincular_piloto',{...folha,op:fv})).data.estado,'REPETIDO');
+ const liberacao='80000000-0000-0000-0000-000000000006';
+ const rateio=(titulo,valor)=>post('ew_rateio_industrial_criar',{p_empresa_id:e,p_titulo_id:titulo,p_liberacao_id:liberacao,p_versao:1,p_operacao_id:crypto.randomUUID(),p_valor_centavos:valor,p_motivo:'Rateio industrial cruzado'});
+ const reverterRateio=id=>post('ew_rateio_industrial_estornar',{p_empresa_id:e,p_id:id,p_operacao_id:crypto.randomUUID(),p_motivo:'Estorno industrial cruzado'});
+ const rf=await rateio(folha.titulo,10000);assert.equal(rf.status,200,JSON.stringify(rf));
  const fe={e,op:crypto.randomUUID(),vinculo:fv,motivo:'Estorno de folha piloto'};
+ const bf=await post('ew_folha_estornar_piloto',fe);assert.notEqual(bf.status,200);assert.equal(bf.data.error,'Estorne primeiro os rateios e apropriações ativos');
+ assert.equal((await reverterRateio(rf.data.id)).status,200);
  assert.equal((await post('ew_folha_estornar_piloto',fe)).data.estado,'ESTORNADO');
  assert.equal((await post('ew_folha_estornar_piloto',fe)).data.estado,'REPETIDO');
+ // Race between two actual destinations for the same classified service title.
+ const crossTitle=seed.titulo;
+ const cross=await Promise.all([rateio(crossTitle,8000),post('ew_instalacao_apropriar',{p_empresa:e,p_titulo:crossTitle,p_obra:seed.obra_a,p_op:crypto.randomUUID(),p_motivo:'Apropriação concorrente cruzada'})]);
+ assert.equal(cross.filter(q=>q.status===200).length,1,JSON.stringify(cross));
+ assert.ok(cross.some(q=>['Título já rateado na fabricação','Título já apropriado na instalação'].includes(q.data.error)),JSON.stringify(cross));
+ const totals=(await pool.query("SELECT (SELECT coalesce(sum(valor_centavos),0) FROM ew_financeiro_interna.rateios_industriais WHERE empresa_id=$1 AND titulo_id=$2 AND estornado_em IS NULL)+(SELECT coalesce(sum(valor_centavos),0) FROM ew_financeiro_interna.instalacao_apropriacoes WHERE empresa_id=$1 AND titulo_id=$2 AND estornado_em IS NULL) AS total",[e,crossTitle])).rows[0];
+ assert.equal(Number(totals.total),8000);
+ if(cross[0].status===200)assert.equal((await reverterRateio(cross[0].data.id)).status,200);
+ else assert.equal((await post('ew_instalacao_estornar',{p_empresa:e,p_id:cross[1].data.id,p_op:crypto.randomUUID(),p_motivo:'Estorno da corrida cruzada'})).status,200);
  await actual.close();
  console.log('PASS: Chromium + PostgreSQL, oito níveis sintéticos, corrida e estorno');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));await pool.end();}

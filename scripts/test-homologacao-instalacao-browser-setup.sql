@@ -420,6 +420,10 @@ CREATE OR REPLACE FUNCTION public.ew_pode(uuid,text) RETURNS boolean LANGUAGE sq
 $$;
 GRANT EXECUTE ON FUNCTION public.ew_rentabilidade_obra_piloto(uuid,uuid,date,date),public.ew_instalacao_consultar(uuid,uuid,date,date),public.ew_instalacao_ratear(uuid,uuid,uuid,jsonb,text),public.ew_instalacao_estornar_lote(uuid,uuid,uuid,text) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.ew_instalacao_catalogo_piloto(uuid),public.ew_instalacao_apropriar(uuid,uuid,uuid,uuid,text),public.ew_instalacao_estornar(uuid,uuid,uuid,text),public.ew_instalacao_previa_area(uuid,uuid,uuid[],date,date),public.ew_instalacao_ratear_area(uuid,uuid,uuid,uuid[],date,date,jsonb,text) TO authenticated;
+-- Real industrial RPCs in the isolated HTTP adapter; seed complete release for cross-destination race.
+GRANT EXECUTE ON FUNCTION public.ew_rateio_industrial_criar(uuid,uuid,uuid,integer,uuid,bigint,text),public.ew_rateio_industrial_estornar(uuid,uuid,uuid,text) TO authenticated;
+INSERT INTO public.liberacoes_corte(id,esquadria_id,fabrica,quantidade,data_liberacao,usuario_id,tipo_componente)
+SELECT '80000000-0000-0000-0000-000000000006',id,'Fábrica manutenção CI',1,(now() AT TIME ZONE 'America/Recife')::date,'00000000-0000-0000-0000-000000000099','completo' FROM public.esquadrias WHERE obra_id=(SELECT obra_a FROM public.test_instalacao_browser_seed) LIMIT 1;
 -- Add a real partial payment in the disposable source to exercise balance and cash.
 INSERT INTO ew_financeiro_interna.baixas(empresa_id,titulo_id,valor_centavos,data_baixa,meio,observacoes)
 SELECT '00000000-0000-0000-0000-000000000001',titulo,1000,dia,'Pix','Baixa sintética' FROM public.test_instalacao_browser_seed;
