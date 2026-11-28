@@ -45,6 +45,31 @@ async function abrir(){
 }
 const contexto=()=>({seq,empresa:currentCompany?.id,uid:currentUser?.id});
 function p(text,cls='hint'){const n=document.createElement('p');n.className=cls;n.textContent=text;return n;}
+function painelComparacao(out,historico){
+ if(historico.length<2)return;
+ const box=document.createElement('div');box.className='section panel';
+ const titulo=document.createElement('h2');titulo.textContent='Comparar auditorias registradas';
+ const form=document.createElement('div');form.className='finFormRows';
+ const select=(texto,indice)=>{const label=document.createElement('label'),s=document.createElement('select');label.append(document.createTextNode(texto+' '),s);for(const [i,h] of historico.entries()){const o=document.createElement('option');o.value=String(i);o.textContent=new Date(h.consultado_em).toLocaleString('pt-BR',{timeZone:'America/Recife'})+' · '+h.operacao_id.slice(0,8);s.append(o);}s.value=String(indice);form.append(label);return s;};
+ const anterior=select('Auditoria anterior',1),atual=select('Auditoria mais recente',0),resultado=document.createElement('div');
+ const labels={nova:'Regra passou a apresentar divergências',zerada:'Contagem zerada',aumentou:'Aumentou',reduziu:'Reduziu',permanece:'Contagem mantida com divergências',estavel:'Sem divergências',sem_base:'Sem registros em uma das conferências',nao_comparavel:'Regra ausente em uma conferência',regra_alterada:'Regra alterada'};
+ function renderComparacao(){
+  resultado.replaceChildren();
+  const a=historico[Number(anterior.value)],b=historico[Number(atual.value)];
+  if(!a||!b||Date.parse(a.consultado_em)>=Date.parse(b.consultado_em)){resultado.append(p('Escolha uma auditoria anterior e outra posterior.'));return;}
+  try{
+   const linhas=window.ewCompararAuditorias(a.verificacoes,b.verificacoes);
+   const resumo=Object.keys(labels).map(k=>[k,linhas.filter(x=>x.situacao===k).length]).filter(x=>x[1]>0);
+   resultado.append(p(resumo.map(([k,n])=>labels[k]+': '+n).join(' · ')));
+   resultado.append(p('Comparação por contagem de cada regra. Contagens iguais não comprovam que os mesmos registros continuam divergentes. Regra ausente ou sem registros não comprova correção.'));
+   const wrap=document.createElement('div'),table=document.createElement('table'),head=document.createElement('thead'),body=document.createElement('tbody');wrap.className='finTableWrap';table.className='finTable';
+   const hr=document.createElement('tr');for(const h of ['Setor / verificação','Anterior (divergências / registros)','Atual (divergências / registros)','Variação','Situação']){const th=document.createElement('th');th.textContent=h;hr.append(th);}head.append(hr);
+   for(const x of linhas){const tr=document.createElement('tr');for(const v of [(grupos[x.grupo]||x.grupo)+' · '+x.descricao,x.anterior?x.anterior.divergencias+' / '+x.anterior.registros:'—',x.atual?x.atual.divergencias+' / '+x.atual.registros:'—',x.delta===null?'—':(x.delta>0?'+':'')+x.delta,labels[x.situacao]]){const td=document.createElement('td');td.textContent=v;tr.append(td);}body.append(tr);}
+   table.append(head,body);wrap.append(table);resultado.append(wrap);
+  }catch(e){resultado.replaceChildren(p('Comparação indisponível. '+(e?.message||'')));}
+ }
+ anterior.addEventListener('change',renderComparacao);atual.addEventListener('change',renderComparacao);box.append(titulo,form,resultado);out.append(box);renderComparacao();
+}
 async function historico(){
  const c=contexto();if(!valido(c))return;const btn=el('auditHistorico'),out=el('auditHistoricoConteudo'),status=el('auditHistoricoStatus');if(btn.disabled)return;btn.disabled=true;out.replaceChildren();status.textContent='Consultando histórico…';
  try{await ensureSession();if(!valido(c))return;const r=await request('/rest/v1/rpc/ew_auditoria_historico',{method:'POST',token:session.access_token,timeoutMs:45000,body:{p_empresa_id:c.empresa}});if(!valido(c))return;
@@ -54,6 +79,7 @@ async function historico(){
  for(const h of r.historico){if(typeof h.operacao_id!=='string'||typeof h.usuario_id!=='string'||!Array.isArray(h.verificacoes)||!h.verificacoes.every(x=>typeof x.descricao==='string'&&Number.isSafeInteger(x.registros)&&Number.isSafeInteger(x.divergencias)&&x.divergencias>=0&&x.divergencias<=x.registros))throw Error('Registro inválido.');
   const d=document.createElement('details'),s=document.createElement('summary');s.textContent=new Date(h.consultado_em).toLocaleString('pt-BR',{timeZone:'America/Recife'})+' · '+h.verificacoes.filter(x=>x.divergencias>0).length+' verificações com divergências · '+h.verificacoes.length+' visíveis';d.append(s,p('Operação: '+h.operacao_id),p('Responsável: '+(h.usuario_id===c.uid?'Você':h.usuario_id)));
   for(const x of h.verificacoes)d.append(p(x.descricao+' · '+x.registros+' registros/grupos · '+x.divergencias+' divergências'+(x.registros===0?' · Sem registros':'')));out.append(d);}
+ painelComparacao(out,r.historico);
  status.textContent='';
  }catch(e){if(valido(c)){out.replaceChildren();status.textContent='Histórico indisponível. '+(e?.message||'Tente novamente.');}}finally{if(valido(c))btn.disabled=false;}
 }
