@@ -6,6 +6,8 @@ on:
       - 'scripts/test-homologacao-cadastro-login.sql'
       - 'scripts/test-homologacao-acesso-offline.mjs'
       - 'scripts/test-homologacao-acesso-falhas.mjs'
+      - 'scripts/test-homologacao-edicao-usuario-atomica.sql'
+      - 'database/test_support/20261128_proposta_homologacao_edicao_usuario_atomica.sql'
       - 'supabase/functions/ewgest-acesso/index.ts'
       - '.github/workflows/homologacao-cadastro-login.yml'
 jobs:
@@ -37,3 +39,7 @@ jobs:
         run: node scripts/test-homologacao-acesso-offline.mjs
       - name: Caracterizar falhas intermediárias de cadastro
         run: node scripts/test-homologacao-acesso-falhas.mjs
+      - name: Validar proposta de edição atômica em banco descartável
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -X -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-edicao-usuario-atomica.sql
