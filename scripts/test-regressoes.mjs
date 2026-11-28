@@ -129,7 +129,7 @@ for(const token of [
  'function saveVariationFamily(event)',
  'tipologia_principal_id,quantidade_modulos',
  'return classificarTipoTipologia(t)===tipo;',
- 'EWGEST • v46.29.77',
+ 'EWGEST • v46.29.78',
  'id="pendingReviewPanel"',
  'id="recognitionOverlay"',
  'id="recognitionApproval"',
@@ -2135,7 +2135,7 @@ const receiptUndoSQL=readFileSync(fileURLToPath(new URL(
 const deliveryClient=readFileSync(fileURLToPath(new URL(
  '../assets/entregas-producao.js',import.meta.url)),'utf8');
 assert.doesNotThrow(()=>new Function(deliveryClient),'Script de entrega à produção precisa ser sintaticamente válido');
-assert.ok(source.includes('v46.29.77')&&
+assert.ok(source.includes('v46.29.78')&&
  source.includes('id="entregasProducaoPanel"')&&
  source.includes('entregas-producao.js?v=20261125c')&&
  source.includes('entregas-producao.css?v=20261121a')&&
@@ -2371,7 +2371,7 @@ assert.ok(
  !receiveScript.includes("'type=\"number\" inputmode=\"decimal\" min=\"0.001\" max=\"1000000\" step=\"0.001\"'"),
  'Campos do recebimento devem iniciar em uma unidade, usar setas de 1 e permitir frações por digitação');
 assert.ok(source.includes('recebimento-manual.js?v=20261126a')&&
- source.includes('EWGEST <strong>· v46.29.77</strong>'),
+ source.includes('EWGEST <strong>· v46.29.78</strong>'),
  'O novo JS de recebimento deve ter cache invalidado na versão 45.9');
 const testarDecimais=(text)=>{
  const n=Number(text);
@@ -3640,3 +3640,10 @@ console.log('OK: setores RH e ferramentas, permissões de navegação, impressã
 {const fin=readFileSync(new URL('../assets/financeiro-empresarial.js',import.meta.url),'utf8'),rh=readFileSync(new URL('../assets/rh-ferramentas.js',import.meta.url),'utf8');new Function(fin);new Function(rh);for(const id of ['corpHorasForm','corpFuncionario','corpFolha','data-horas-estorno','data-folha-estorno'])assert.ok(!fin.includes(id));for(const rpc of ['ew_industrial_registrar_horas','ew_industrial_estornar_horas','ew_industrial_estornar_folha','ew_industrial_movimentar'])assert.ok(rh.includes(rpc));assert.ok(fin.includes("tipo!=='ATIVO'||e!=='TRANSFERENCIA'"));assert.ok(fin.includes('Cadastro, folha e estornos são realizados no RH'));}
 
 {const code=readFileSync(new URL('../assets/financeiro-empresarial.js',import.meta.url),'utf8');new Function(code);const calc=new Function(code.slice(code.indexOf('function consultasFinanceiras('),code.indexOf('function abaAutorizada('))+';return consultasFinanceiras;')();assert.deepEqual(calc('contas'),[]);assert.deepEqual(calc('caixa'),[]);assert.equal(calc('dre').length,1);assert.equal(calc('compras').length,2);assert.equal(calc('industrial').length,7);assert.equal(calc('industrial').find(x=>x[0]==='cadIndustrial')[2],false);const abrir=code.slice(code.indexOf('async function abrir(){'),code.indexOf('async function gravar('));assert.ok(abrir.includes("await request('/rest/v1/rpc/ew_fin_empresa_consultar'")&&!abrir.includes('Promise.all')&&abrir.includes('consultas:new Map()'));assert.ok(code.includes('state===r&&pane.isConnected&&abaAutorizada(key)')&&code.includes('ctx.consultas.delete(k)'));}
+
+{const audit=readFileSync(new URL('../assets/auditoria-integrada.js',import.meta.url),'utf8');new Function(audit);
+ assert.ok(source.includes("if(view==='auditoriaPage')return temPermissao('auditoria.consultar')")&&source.includes("setNavPermission('navAuditoria',temPermissao('auditoria.consultar'))"));
+ assert.ok(source.includes("if(view!=='auditoriaPage')window.ewAuditoriaIntegrada?.limpar()")&&source.includes("if(view==='auditoriaPage')void window.ewAuditoriaIntegrada?.abrir()"));
+ assert.ok(audit.includes("currentCompany?.id===c.empresa")&&audit.includes("currentUser?.id===c.uid")&&audit.includes("c.seq===seq")&&audit.includes("await ensureSession()")&&audit.includes("if(!valido(c))return;render"));
+ assert.ok(audit.includes("Sem registros")&&audit.includes("Algumas verificações não estão disponíveis")&&audit.includes("ew_auditoria_integrada")&&!audit.includes("innerHTML"));
+}
