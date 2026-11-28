@@ -20,7 +20,20 @@ function render(r,c){
   const rows=dados.filter(x=>x.grupo===g);if(!rows.length)continue;
   const box=make('div',undefined,'section panel'),wrap=make('div',undefined,'finTableWrap'),table=make('table',undefined,'finTable'),head=make('thead'),hr=make('tr'),body=make('tbody');
   box.append(make('h2',nome));for(const h of ['Verificação','Registros / grupos','Divergências','Situação'])hr.append(make('th',h));head.append(hr);
-  for(const x of rows){const tr=make('tr');for(const t of [x.descricao,String(x.registros),String(x.divergencias),x.divergencias?'Requer conferência':x.registros?'Sem divergências':'Sem registros'])tr.append(make('td',t));body.append(tr);}
+  for(const x of rows){const tr=make('tr');for(const t of [x.descricao,String(x.registros),String(x.divergencias),x.divergencias?'Requer conferência':x.registros?'Sem divergências':'Sem registros'])tr.append(make('td',t));body.append(tr);
+   if(x.divergencias){const button=make('button','Ver detalhes','btn secondary');button.type='button';button.setAttribute('aria-expanded','false');tr.lastElementChild.append(document.createTextNode(' '),button);
+    const dr=make('tr'),cell=make('td'),out=make('div');cell.colSpan=4;cell.append(out);dr.append(cell);dr.hidden=true;body.append(dr);
+    button.onclick=async()=>{if(!valido(c))return;if(!dr.hidden){dr.hidden=true;button.setAttribute('aria-expanded','false');return;}dr.hidden=false;button.setAttribute('aria-expanded','true');button.disabled=true;out.textContent='Consultando referências…';
+     try{await ensureSession();if(!valido(c))return;const d=await request('/rest/v1/rpc/ew_auditoria_detalhar',{method:'POST',token:session.access_token,timeoutMs:45000,body:{p_empresa_id:c.empresa,p_chave:x.chave}});if(!valido(c)||!out.isConnected)return;
+      if(d?.empresa_id!==c.empresa||d.chave!==x.chave||!Array.isArray(d.itens)||d.itens.length>50||typeof d.limitado!=='boolean'||!d.itens.every(i=>typeof i.referencia==='string'&&typeof i.contexto==='string'))throw Error('Resposta de detalhe inválida.');
+      out.replaceChildren();out.append(make('p',d.itens.length?'Referências dos registros divergentes (grupos usam uma referência representativa).':'Nenhuma divergência na nova consulta. Atualize a conferência.','hint'));
+      if(d.limitado)out.append(make('p','Exibindo os primeiros 50 resultados.','hint'));
+      for(const i of d.itens){const line=make('p',undefined,'hint');line.append(make('strong',i.referencia),document.createTextNode(' · '+i.contexto));out.append(line);}
+      out.append(make('p','Consulta de '+new Date(d.consultado_em).toLocaleString('pt-BR',{timeZone:'America/Recife'})+'.','hint'));
+     }catch(e){if(valido(c)&&out.isConnected)out.textContent='Detalhes indisponíveis. '+(e?.message||'Tente novamente.');}finally{if(valido(c)&&button.isConnected)button.disabled=false;}
+    };
+   }
+  }
   table.append(head,body);wrap.append(table);box.append(wrap);root.append(box);
  }
  root.append(make('p','Consulta de '+new Date(r.consultado_em).toLocaleString('pt-BR',{timeZone:'America/Recife'})+'. Nenhum dado foi alterado. As verificações cobrem apenas as regras listadas.','hint'));
