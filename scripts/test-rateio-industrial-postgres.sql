@@ -449,3 +449,28 @@ BEGIN
  IF NOT negado THEN RAISE EXCEPTION 'consulta sem permissão';END IF;
 END $$;
 SELECT 'OK: conciliação de manutenção, reclassificação, estorno e título intacto' AS resultado;
+
+\ir ../database/proposals/20261128_ferramentas_estorno_avaria_v462963.sql
+SET test.tools='yes';
+SET test.rh='yes';
+DO $$
+DECLARE e uuid:='00000000-0000-0000-0000-000000000001';f uuid;dv uuid;en uuid;op uuid:=gen_random_uuid();g uuid;emp uuid:=gen_random_uuid();f2 uuid:=gen_random_uuid();en2 uuid:=gen_random_uuid();dv2 uuid:=gen_random_uuid();r jsonb;negado boolean;
+BEGIN
+ SELECT id INTO f FROM ew_financeiro_interna.ferramentas WHERE empresa_id=e AND codigo='AVARIA-RET-1';
+ SELECT entrega_id,devolucao_id INTO en,dv FROM ew_financeiro_interna.ferramentas_custodia WHERE empresa_id=e AND item_id=f;
+ PERFORM public.ew_ferramenta_estornar(e,op,'DEVOLUCAO',dv,'Devolução com avaria incorreta');
+ r:=public.ew_ferramenta_estornar(e,op,'DEVOLUCAO',dv,'Devolução com avaria incorreta');
+ IF NOT (r->>'repetido')::boolean OR ew_financeiro_interna.ferramenta_estado(e,f)<>'DISPONIVEL' OR NOT EXISTS(SELECT 1 FROM ew_financeiro_interna.ferramentas_custodia WHERE empresa_id=e AND item_id=f AND devolucao_id IS NULL AND NOT cancelada) THEN RAISE EXCEPTION 'estado ou custódia não restaurados';END IF;
+ r:=public.ew_ferramentas_ocorrencias_consultar(e);
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'historico') x WHERE x->>'item_id'=f::text AND (x->>'estornado')::boolean) THEN RAISE EXCEPTION 'histórico de avaria estornada ausente';END IF;
+ PERFORM public.ew_ferramenta_estornar(e,gen_random_uuid(),'ENTREGA',en,'Entrega registrada incorretamente');
+ SELECT id INTO g FROM public.ew_locais_fisicos WHERE empresa_id=e LIMIT 1;
+ PERFORM public.ew_industrial_cadastrar(e,emp,'FUNCIONARIO',jsonb_build_object('galpao_id',g,'codigo','F003','nome','Operador novo','funcao','Operador','data','2026-11-01'));
+ PERFORM public.ew_ferramenta_cadastrar(e,f2,'AVARIA-RET-2','Ferramenta com reparo','FERRAMENTA',g);
+ PERFORM public.ew_ferramenta_entregar(e,en2,emp,ARRAY[f2],'Entrega para teste');
+ PERFORM public.ew_ferramenta_devolver(e,dv2,en2,jsonb_build_array(jsonb_build_object('id',f2,'condicao','Carcaça trincada','estado_retorno','AVARIA')));
+ PERFORM public.ew_ferramenta_ocorrencia(e,gen_random_uuid(),f2,'MANUTENCAO_CORRETIVA','Reparo após devolução',0);
+ negado:=false;BEGIN PERFORM public.ew_ferramenta_estornar(e,gen_random_uuid(),'DEVOLUCAO',dv2,'Estorno com reparo posterior');EXCEPTION WHEN OTHERS THEN negado:=SQLERRM LIKE 'Há ocorrências posteriores%';END;
+ IF NOT negado THEN RAISE EXCEPTION 'estorno indevido de devolução com manutenção posterior';END IF;
+END $$;
+SELECT 'OK: estorno de avaria automática, restauração da custódia e bloqueio de dependências' AS resultado;
