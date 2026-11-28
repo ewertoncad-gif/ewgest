@@ -1,6 +1,6 @@
 # Sincronização financeira da homologação — tarefa #189
 
-Inventário de 28/11/2026, por leitura dos catálogos. Das 14 funções selecionadas anteriormente, somente a emissão de faturamento existe na homologação (definição divergente). As outras 13 não são independentes. Há ainda 26 tabelas e três views no esquema privado financeiro (inventário a conferir por tipo), além de funções auxiliares. Não transportar dados reais.
+Inventário de 28/11/2026, por leitura dos catálogos. Das 14 funções selecionadas anteriormente, somente a emissão de faturamento existe na homologação (definição divergente). As outras 13 não são independentes. Há ainda tabelas, views e funções auxiliares no esquema privado financeiro; o inventário das 14 funções não representa a totalidade do módulo. Não transportar dados reais.
 
 | Bloco | Dependência / função a habilitar |
 |---|---|
@@ -15,3 +15,7 @@ Inventário de 28/11/2026, por leitura dos catálogos. Das 14 funções selecion
 A base proposta extrai a estrutura de títulos e baixas da v46.29.39, conferida nas colunas, constraints e índices vigentes de produção. Diferenças deliberadas: revogação explícita de acesso direto de service_role e demais papéis de API; motivos de cancelamento e estorno explicitamente NOT NULL na condição do CHECK, pois UNKNOWN não rejeita uma linha em PostgreSQL. Não há alteração de flags, funções públicas, dados, ou operação do PR #186.
 
 Teste em PostgreSQL descartável: vínculos entre empresas, origem ativa duplicada, centavos, motivos e RLS/privilégios. Não testa baixa superior ao saldo ou cancelamento de título com baixa ativa por RPC, nem DRE. Aplicação exige verificação de dependências, autorização, backup/restauração e teste de integração. Recuperação: rollback da transação antes de commit; após commit, não remover esquema se houver dados/dependências; restaurar snapshot validado ou migração reversa revisada. Nenhuma alteração em Supabase foi executada.
+
+## Segundo bloco: origens documentais e baixas
+
+`20261128_proposta_homologacao_origens_baixas.sql` usa as sete funções vigentes extraídas do catálogo de produção (somente leitura), a view de origem com referências qualificadas e ACL explícita. Cinco RPCs públicas ficam restritas a authenticated; dois auxiliares e a view ficam privados. A homologação já possui as colunas examinadas de despesas e notas de estoque; faturamentos ainda carecem dos sete campos tratados pelo PR #190. Não aplicar até validação dessa dependência e revisão de triggers e permissões. A fixture reaproveita o cenário sintético de contas a pagar/receber, origem cancelada, duplicidades, baixa acima do saldo, estorno e acesso cruzado; testa chamada de consulta como authenticated. Não certifica autenticação real, RLS completa nem concorrência de baixa. Nenhuma permissão configurada de usuários foi alterada. Recuperação: rollback antes do commit; após aplicação, restauração validada ou reversão específica sem eliminar títulos/baixas históricos.
