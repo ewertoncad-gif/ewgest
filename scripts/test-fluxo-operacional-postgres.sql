@@ -1499,11 +1499,72 @@ BEGIN
 END;$function$
 ;
 REVOKE ALL ON FUNCTION public.cancelar_romaneio_com_estorno(uuid,text) FROM PUBLIC,anon,authenticated,service_role;
+-- Candidato exclusivo CI: apropriação integral de título de serviço de instalação.
+-- Não altera caixa, estoque, classificação, flags ou documentos originais.
+CREATE TABLE ew_financeiro_interna.instalacao_apropriacoes(
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),empresa_id uuid NOT NULL,titulo_id uuid NOT NULL,obra_id uuid NOT NULL,
+ operacao_id uuid NOT NULL,valor_centavos bigint NOT NULL CHECK(valor_centavos>0),versao_classificacao integer NOT NULL,
+ competencia date NOT NULL,motivo text NOT NULL CHECK(length(btrim(motivo)) BETWEEN 5 AND 400),criado_por uuid NOT NULL,criado_em timestamptz NOT NULL DEFAULT now(),
+ estornado_em timestamptz,estornado_por uuid,estorno_operacao_id uuid,estorno_motivo text,
+ FOREIGN KEY(empresa_id,titulo_id) REFERENCES ew_financeiro_interna.titulos(empresa_id,id),
+ UNIQUE(empresa_id,operacao_id),UNIQUE(empresa_id,estorno_operacao_id),
+ CHECK((estornado_em IS NULL AND estornado_por IS NULL AND estorno_operacao_id IS NULL AND estorno_motivo IS NULL) OR
+ (estornado_em IS NOT NULL AND estornado_por IS NOT NULL AND estorno_operacao_id IS NOT NULL AND estorno_motivo IS NOT NULL))
+);
+CREATE UNIQUE INDEX instalacao_titulo_ativo ON ew_financeiro_interna.instalacao_apropriacoes(empresa_id,titulo_id) WHERE estornado_em IS NULL;
+ALTER TABLE ew_financeiro_interna.instalacao_apropriacoes ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON ew_financeiro_interna.instalacao_apropriacoes FROM PUBLIC,anon,authenticated,service_role;
+CREATE FUNCTION public.ew_instalacao_apropriar(p_empresa uuid,p_titulo uuid,p_obra uuid,p_op uuid,p_motivo text) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $fn$
+DECLARE t ew_financeiro_interna.titulos%ROWTYPE;a ew_financeiro_interna.instalacao_apropriacoes%ROWTYPE;c record;
+BEGIN
+ PERFORM ew_financeiro_interna.exigir_resultado(p_empresa,true,false);
+ IF auth.uid() IS NULL OR p_op IS NULL OR p_titulo IS NULL OR p_obra IS NULL OR length(btrim(coalesce(p_motivo,''))) NOT BETWEEN 5 AND 400 THEN RAISE EXCEPTION 'Dados de apropriação inválidos';END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended(p_empresa::text||'|INSTALACAO|'||p_op::text,0));
+ SELECT * INTO a FROM ew_financeiro_interna.instalacao_apropriacoes WHERE empresa_id=p_empresa AND operacao_id=p_op;
+ IF FOUND THEN
+ IF a.titulo_id IS DISTINCT FROM p_titulo OR a.obra_id IS DISTINCT FROM p_obra OR a.motivo IS DISTINCT FROM btrim(p_motivo) OR a.estornado_em IS NOT NULL THEN RAISE EXCEPTION 'Operação já utilizada';END IF;
+ RETURN jsonb_build_object('id',a.id,'repetido',true);END IF;
+ SELECT * INTO t FROM ew_financeiro_interna.titulos WHERE empresa_id=p_empresa AND id=p_titulo FOR UPDATE;
+ IF NOT FOUND OR t.tipo IS DISTINCT FROM 'PAGAR' OR t.origem_tipo IS DISTINCT FROM 'MANUAL' OR t.cancelado_em IS NOT NULL OR t.valor_centavos<=0 THEN RAISE EXCEPTION 'Título de serviço indisponível';END IF;
+ SELECT * INTO c FROM ew_financeiro_interna.classificacao_atual WHERE empresa_id=p_empresa AND titulo_id=p_titulo;
+ IF NOT FOUND OR c.classe IS DISTINCT FROM 'CUSTO_SERVICOS' THEN RAISE EXCEPTION 'Classifique o serviço antes de apropriar';END IF;
+ PERFORM 1 FROM public.obras WHERE empresa_id=p_empresa AND id=p_obra AND arquivada_em IS NULL FOR SHARE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'Obra indisponível';END IF;
+ IF EXISTS(SELECT 1 FROM ew_financeiro_interna.instalacao_apropriacoes WHERE empresa_id=p_empresa AND titulo_id=p_titulo AND estornado_em IS NULL) THEN RAISE EXCEPTION 'Título já apropriado';END IF;
+ INSERT INTO ew_financeiro_interna.instalacao_apropriacoes(empresa_id,titulo_id,obra_id,operacao_id,valor_centavos,versao_classificacao,competencia,motivo,criado_por)
+ VALUES(p_empresa,p_titulo,p_obra,p_op,t.valor_centavos,c.versao,t.competencia,btrim(p_motivo),auth.uid()) RETURNING * INTO a;
+ RETURN jsonb_build_object('id',a.id,'repetido',false);
+END $fn$;
+CREATE FUNCTION public.ew_instalacao_estornar(p_empresa uuid,p_id uuid,p_op uuid,p_motivo text) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $fn$
+DECLARE a ew_financeiro_interna.instalacao_apropriacoes%ROWTYPE;
+BEGIN
+ PERFORM ew_financeiro_interna.exigir_resultado(p_empresa,false,true);
+ IF auth.uid() IS NULL OR p_op IS NULL OR length(btrim(coalesce(p_motivo,''))) NOT BETWEEN 5 AND 400 THEN RAISE EXCEPTION 'Dados de estorno inválidos';END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended(p_empresa::text||'|INSTALACAO_ESTORNO|'||p_op::text,0));
+ SELECT * INTO a FROM ew_financeiro_interna.instalacao_apropriacoes WHERE empresa_id=p_empresa AND estorno_operacao_id=p_op;
+ IF FOUND THEN IF a.id IS DISTINCT FROM p_id OR a.estorno_motivo IS DISTINCT FROM btrim(p_motivo) THEN RAISE EXCEPTION 'Operação já utilizada';END IF;RETURN jsonb_build_object('id',a.id,'repetido',true);END IF;
+ UPDATE ew_financeiro_interna.instalacao_apropriacoes SET estornado_em=now(),estornado_por=auth.uid(),estorno_operacao_id=p_op,estorno_motivo=btrim(p_motivo) WHERE empresa_id=p_empresa AND id=p_id AND estornado_em IS NULL RETURNING * INTO a;
+ IF NOT FOUND THEN RAISE EXCEPTION 'Apropriação ativa indisponível';END IF;
+ RETURN jsonb_build_object('id',a.id,'repetido',false);
+END $fn$;
+CREATE FUNCTION public.ew_instalacao_consultar(p_empresa uuid,p_obra uuid,p_inicio date,p_fim date) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $fn$
+DECLARE r jsonb;
+BEGIN
+ PERFORM ew_financeiro_interna.exigir_resultado(p_empresa,false,false);
+ IF NOT EXISTS(SELECT 1 FROM public.obras WHERE empresa_id=p_empresa AND id=p_obra) OR p_inicio IS NULL OR p_fim IS NULL OR p_fim<p_inicio OR p_fim-p_inicio>366 THEN RAISE EXCEPTION 'Obra ou período indisponível';END IF;
+ SELECT jsonb_build_object('centavos',coalesce(sum(a.valor_centavos) FILTER(WHERE t.cancelado_em IS NULL AND t.tipo='PAGAR' AND t.origem_tipo='MANUAL' AND t.valor_centavos=a.valor_centavos AND t.competencia=a.competencia AND c.classe='CUSTO_SERVICOS' AND c.versao=a.versao_classificacao),0),
+ 'pendentes',count(*) FILTER(WHERE NOT coalesce(t.cancelado_em IS NULL AND t.tipo='PAGAR' AND t.origem_tipo='MANUAL' AND t.valor_centavos=a.valor_centavos AND t.competencia=a.competencia AND c.classe='CUSTO_SERVICOS' AND c.versao=a.versao_classificacao,false))) INTO r
+ FROM ew_financeiro_interna.instalacao_apropriacoes a JOIN ew_financeiro_interna.titulos t ON t.empresa_id=a.empresa_id AND t.id=a.titulo_id LEFT JOIN ew_financeiro_interna.classificacao_atual c ON c.empresa_id=a.empresa_id AND c.titulo_id=a.titulo_id
+ WHERE a.empresa_id=p_empresa AND a.obra_id=p_obra AND a.estornado_em IS NULL AND a.competencia BETWEEN p_inicio AND p_fim;
+ RETURN r;
+END $fn$;
+REVOKE ALL ON FUNCTION public.ew_instalacao_apropriar(uuid,uuid,uuid,uuid,text),public.ew_instalacao_estornar(uuid,uuid,uuid,text),public.ew_instalacao_consultar(uuid,uuid,date,date) FROM PUBLIC,anon,authenticated,service_role;
+
 SET test.uid='00000000-0000-0000-0000-000000000099';
 SET test.perm='yes';
 SET test.fail_custo='no';
 DO $$
-DECLARE e uuid:='00000000-0000-0000-0000-000000000001'; b uuid:=gen_random_uuid(); u uuid:=auth.uid(); o uuid:=gen_random_uuid(); local uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); rev uuid:=gen_random_uuid(); mat uuid:=gen_random_uuid(); l1 uuid:=gen_random_uuid(); l2 uuid:=gen_random_uuid(); m1 uuid:=gen_random_uuid(); m2 uuid:=gen_random_uuid(); it1 uuid:=gen_random_uuid(); it2 uuid:=gen_random_uuid(); f1 uuid:=gen_random_uuid(); f2 uuid:=gen_random_uuid(); tr uuid:=gen_random_uuid(); tr2 uuid:=gen_random_uuid(); tr_op uuid:=gen_random_uuid(); tr_id uuid; ev uuid; ev2 uuid; frag uuid; consumo uuid:=gen_random_uuid(); op uuid:=gen_random_uuid(); lib uuid:=gen_random_uuid(); rom uuid:=gen_random_uuid(); rom_op uuid:=gen_random_uuid(); rom_mat uuid; tip_comp uuid:=gen_random_uuid(); rev_comp uuid:=gen_random_uuid(); esqu_comp uuid:=gen_random_uuid(); rom_comp uuid; rom_comp_op uuid:=gen_random_uuid(); perfil_mat uuid:=gen_random_uuid(); mov_mat uuid; forn uuid:=gen_random_uuid(); sol uuid; cot uuid; ped uuid; rec1 uuid; rec2 uuid; fat uuid; folha uuid:=gen_random_uuid(); energia uuid:=gen_random_uuid(); custo_inst uuid:=gen_random_uuid(); centro uuid:=gen_random_uuid(); horas_op uuid:=gen_random_uuid(); horas_est uuid:=gen_random_uuid(); rateio_folha uuid; rateio_energia uuid; op_folha uuid:=gen_random_uuid(); inst uuid; instop uuid:=gen_random_uuid(); fatop uuid:=gen_random_uuid(); est uuid:=gen_random_uuid(); z uuid:=gen_random_uuid(); r jsonb; negado boolean; hoje date:=(clock_timestamp() AT TIME ZONE 'America/Recife')::date; h timestamptz:=clock_timestamp()-interval '1 minute';
+DECLARE e uuid:='00000000-0000-0000-0000-000000000001'; b uuid:=gen_random_uuid(); u uuid:=auth.uid(); o uuid:=gen_random_uuid(); local uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); rev uuid:=gen_random_uuid(); mat uuid:=gen_random_uuid(); l1 uuid:=gen_random_uuid(); l2 uuid:=gen_random_uuid(); m1 uuid:=gen_random_uuid(); m2 uuid:=gen_random_uuid(); it1 uuid:=gen_random_uuid(); it2 uuid:=gen_random_uuid(); f1 uuid:=gen_random_uuid(); f2 uuid:=gen_random_uuid(); tr uuid:=gen_random_uuid(); tr2 uuid:=gen_random_uuid(); tr_op uuid:=gen_random_uuid(); tr_id uuid; ev uuid; ev2 uuid; frag uuid; consumo uuid:=gen_random_uuid(); op uuid:=gen_random_uuid(); lib uuid:=gen_random_uuid(); rom uuid:=gen_random_uuid(); rom_op uuid:=gen_random_uuid(); rom_mat uuid; tip_comp uuid:=gen_random_uuid(); rev_comp uuid:=gen_random_uuid(); esqu_comp uuid:=gen_random_uuid(); rom_comp uuid; rom_comp_op uuid:=gen_random_uuid(); perfil_mat uuid:=gen_random_uuid(); mov_mat uuid; forn uuid:=gen_random_uuid(); sol uuid; cot uuid; ped uuid; rec1 uuid; rec2 uuid; fat uuid; folha uuid:=gen_random_uuid(); energia uuid:=gen_random_uuid(); custo_inst uuid:=gen_random_uuid(); aprop_inst uuid; aprop_op uuid:=gen_random_uuid(); aprop_est uuid:=gen_random_uuid(); centro uuid:=gen_random_uuid(); horas_op uuid:=gen_random_uuid(); horas_est uuid:=gen_random_uuid(); rateio_folha uuid; rateio_energia uuid; op_folha uuid:=gen_random_uuid(); inst uuid; instop uuid:=gen_random_uuid(); fatop uuid:=gen_random_uuid(); est uuid:=gen_random_uuid(); z uuid:=gen_random_uuid(); r jsonb; negado boolean; hoje date:=(clock_timestamp() AT TIME ZONE 'America/Recife')::date; h timestamptz:=clock_timestamp()-interval '1 minute';
 BEGIN
  INSERT INTO public.usuarios_empresas(usuario_id,empresa_id) VALUES(u,e),(u,b);
  INSERT INTO public.usuarios_login VALUES(u,e,'administrador',true,NULL);
@@ -1612,6 +1673,20 @@ BEGIN
  IF (r->>'fabricacao_centavos')::bigint IS DISTINCT FROM 100000 OR (r->>'instalacao_centavos')::bigint IS DISTINCT FROM 20000 OR (r->>'material_reconhecido_centavos')::bigint IS DISTINCT FROM 20000 OR (r->'classes'->>'CUSTO_MAO_OBRA')::bigint IS DISTINCT FROM 30000 OR (r->'classes'->>'CUSTO_INDIRETO')::bigint IS DISTINCT FROM 10000 OR (r->'classes'->>'CUSTO_SERVICOS')::bigint IS DISTINCT FROM 8000 THEN RAISE EXCEPTION 'Conciliação fabricação e instalação: %',r;END IF;
  IF (r->>'fabricacao_centavos')::bigint+(r->>'instalacao_centavos')::bigint-(r->>'material_reconhecido_centavos')::bigint-(r->'classes'->>'CUSTO_MAO_OBRA')::bigint-(r->'classes'->>'CUSTO_INDIRETO')::bigint-(r->'classes'->>'CUSTO_SERVICOS')::bigint IS DISTINCT FROM 52000 THEN RAISE EXCEPTION 'Resultado parcial integrado divergente';END IF;
  IF EXISTS(SELECT 1 FROM ew_financeiro_interna.rateios_industriais WHERE titulo_id=custo_inst) THEN RAISE EXCEPTION 'Instalação duplicada no rateio industrial';END IF;
+ r:=public.ew_instalacao_apropriar(e,custo_inst,o,aprop_op,'Serviço da obra piloto');aprop_inst:=(r->>'id')::uuid;
+ r:=public.ew_instalacao_apropriar(e,custo_inst,o,aprop_op,'Serviço da obra piloto');
+ IF r->>'repetido' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Apropriação repetida';END IF;
+ negado:=false;BEGIN PERFORM public.ew_instalacao_apropriar(e,custo_inst,o,gen_random_uuid(),'Serviço duplicado');EXCEPTION WHEN OTHERS THEN negado:=SQLERRM LIKE 'Título já apropriado%';END;
+ IF NOT negado THEN RAISE EXCEPTION 'Dupla apropriação aceita';END IF;
+ r:=public.ew_instalacao_consultar(e,o,date_trunc('month',hoje)::date,hoje);
+ IF (r->>'centavos')::bigint IS DISTINCT FROM 8000 OR (r->>'pendentes')::bigint IS DISTINCT FROM 0 THEN RAISE EXCEPTION 'Custo por obra divergente: %',r;END IF;
+ PERFORM public.ew_instalacao_estornar(e,aprop_inst,aprop_est,'Estorno da apropriação piloto');
+ r:=public.ew_instalacao_estornar(e,aprop_inst,aprop_est,'Estorno da apropriação piloto');
+ IF r->>'repetido' IS DISTINCT FROM 'true' OR NOT EXISTS(SELECT 1 FROM ew_financeiro_interna.instalacao_apropriacoes WHERE id=aprop_inst AND estornado_em IS NOT NULL AND valor_centavos=8000) THEN RAISE EXCEPTION 'Histórico de instalação perdido';END IF;
+ r:=public.ew_instalacao_consultar(e,o,date_trunc('month',hoje)::date,hoje);
+ IF (r->>'centavos')::bigint IS DISTINCT FROM 0 THEN RAISE EXCEPTION 'Estorno não recompôs apropriação';END IF;
+ r:=public.ew_dre_consultar(e,date_trunc('month',hoje)::date,hoje);
+ IF (r->'classes'->>'CUSTO_SERVICOS')::bigint IS DISTINCT FROM 8000 THEN RAISE EXCEPTION 'Estorno da apropriação alterou despesa original';END IF;
  PERFORM public.ew_rateio_industrial_estornar(e,rateio_folha,gen_random_uuid(),'Estorno rateio folha');
  PERFORM public.ew_rateio_industrial_estornar(e,rateio_energia,gen_random_uuid(),'Estorno rateio energia');
  PERFORM public.ew_industrial_estornar_horas(e,horas_est,horas_op,'Estorno jornada piloto');
