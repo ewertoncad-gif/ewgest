@@ -4,6 +4,7 @@ on:
     paths:
       - 'scripts/test-homologacao-supabase-recovery.mjs'
       - 'scripts/test-homologacao-supabase-sessao.sql'
+      - 'database/pilot/09_storage_importacoes_sinteticas.sql'
       - '.github/workflows/homologacao-supabase-recovery.yml'
       - 'docs/HOMOLOGACAO_RECUPERACAO_PILOTO_219.md'
 permissions:
