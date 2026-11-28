@@ -19,7 +19,11 @@ assert.ok(rel.startsWith('..')||isAbsolute(rel),'Credenciais externas ao Git.');
 const info=await lstat(path);assert.ok(info.isFile()&&!info.isSymbolicLink());
 if(process.platform!=='win32')assert.equal(info.mode&0o077,0,'Permissões do arquivo de credenciais excessivas.');
 const accounts=(await readFile(path,'utf8')).trim().split(/\r?\n/).map(JSON.parse);
-const args=process.argv.slice(2);
+const rawArgs=process.argv.slice(2);
+const hosted=rawArgs.includes('--hosted');
+assert.ok(new Set(rawArgs).size===rawArgs.length,'Argumento repetido.');
+const args=rawArgs.filter(x=>x!=='--hosted');
+const hostedOrigin='https://ewgest-piloto-gvg.pages.dev';
 assert.ok(args.length===0||(args.length===1&&args[0]==='--admins-only'),'Modo de teste desconhecido.');
 const adminsOnly=args.length===1;
 assert.equal(accounts.length,adminsOnly?2:11);
@@ -42,15 +46,49 @@ const server=createServer(async(req,res)=>{
 });
 let browser;
 try{
- await new Promise(r=>server.listen(0,'127.0.0.1',r));
- const origin='http://127.0.0.1:'+server.address().port;
+ if(!hosted)await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ const origin=hosted?hostedOrigin:'http://127.0.0.1:'+server.address().port;
  browser=await chromium.launch({headless:true});
  for(const x of accounts){
   const context=await browser.newContext({viewport:{width:1280,height:900},serviceWorkers:'block'});
   try{
    const page=await context.newPage();
-   await page.route('**/*',route=>{const u=new URL(route.request().url());return u.origin===origin||u.origin===api?route.continue():route.abort();});
-   await page.goto(origin+'/app',{waitUntil:'domcontentloaded'});
+   const verificationFailures=[];
+   let hostedDocumentVerified=false;
+   await page.route('**/*',async route=>{
+    const req=route.request(),u=new URL(req.url());
+    if(u.origin===api)return route.continue();
+    if(u.origin!==origin)return route.abort();
+    if(!hosted)return route.continue();
+    try{
+     assert.equal(req.method(),'GET','Origem estática não deve receber dados.');
+     const relPath=(u.pathname==='/app/'||u.pathname==='/app')?'app.html':u.pathname.slice(1);
+     assert.ok(/^(app\.html|assets\/[A-Za-z0-9_.\/-]+|icons\/[A-Za-z0-9_.\/-]+)$/.test(relPath)&&!relPath.includes('..'),'Arquivo não previsto.');
+     const full=resolve(dist,relPath);
+     assert.ok((await lstat(full)).isFile());
+     const expected=await readFile(full);
+     const response=await route.fetch({maxRedirects:0,timeout:15000});
+     assert.equal(response.status(),200,'Resposta estática divergente.');
+     const actual=await response.body();
+     assert.ok(actual.equals(expected),'Arquivo hospedado diverge do pacote aprovado.');
+     if(relPath==='app.html'){
+      const csp=response.headers()['content-security-policy']||'';
+      assert.ok(csp.includes(api)&&csp.includes("frame-ancestors 'none'")&&!csp.includes('knsmefqcdvxacvdauezu'),'CSP hospedada divergente.');
+      hostedDocumentVerified=true;
+     }
+     // Deliver exactly the bytes verified above, not a second network response.
+     await route.fulfill({response,body:actual});
+    }catch{
+     verificationFailures.push('Falha de integridade de arquivo hospedado.');
+     await route.abort();
+    }
+   });
+   await page.goto(origin+(hosted?'/app/':'/app'),{waitUntil:'networkidle'});
+   if(hosted){
+    assert.equal(new URL(page.url()).origin,hostedOrigin);
+    assert.ok(hostedDocumentVerified,'Documento hospedado não verificado.');
+    assert.equal(verificationFailures.length,0,'Integridade hospedada não confirmada.');
+   }
    await page.locator('#email').fill(x.email);
    await page.locator('#password').fill(x.password);
    await page.locator('#loginButton').click();
@@ -84,9 +122,11 @@ try{
    }
    await page.locator('#logout').click();
    await page.waitForFunction(()=>!document.getElementById('login').classList.contains('hidden'));
+   assert.equal(verificationFailures.length,0,'Falha de integridade durante navegação.');
    console.log('PASS navegador: empresa '+(x.empresa_id===company?'A':'B')+', nível interno '+x.nivel);
   }finally{await context.close();}
  }
+ console.log(hosted?'Origem testada: Cloudflare piloto com bytes verificados.':'Origem testada: servidor local, Supabase hospedado.');
  console.log(adminsOnly?'PASS PARCIAL: navegador real, administradores A/B; demais níveis não homologados.':'PASS: navegador real + Auth/PostgREST do projeto de homologação; sem expedição ou emissão fiscal.');
 }catch{console.error('Smoke test interrompido. Consulte o navegador em ambiente autorizado; não foram gravados tokens, senhas ou screenshots.');process.exitCode=1;}
-finally{await browser?.close();await new Promise(r=>server.close(r));}
+finally{await browser?.close();if(server.listening)await new Promise(r=>server.close(r));}
