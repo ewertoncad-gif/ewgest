@@ -43,4 +43,4 @@ BEGIN
     ELSE RAISE EXCEPTION 'Expressão de cadastro divergente: %',t;
     END IF;
   END LOOP;
-END; $;
+END; $$;
