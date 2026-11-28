@@ -17,11 +17,16 @@ UNION ALL SELECT 'manutencao',count(*),md5(coalesce(string_agg(to_jsonb(t)::text
 UNION ALL SELECT 'folha',count(*),md5(coalesce(string_agg(to_jsonb(t)::text,E'\n' ORDER BY t.id),'')) FROM ew_financeiro_interna.vinculos_origens_industriais t
 UNION ALL SELECT 'ocorrencias',count(*),md5(coalesce(string_agg(to_jsonb(t)::text,E'\n' ORDER BY t.id),'')) FROM ew_financeiro_interna.ferramentas_ocorrencias t
 ORDER BY 1;
-SELECT n.nspname,p.proname,pg_get_function_identity_arguments(p.oid),p.prosecdef,pg_get_userbyid(p.proowner),coalesce((SELECT string_agg(x::text,',' ORDER BY x::text) FROM unnest(p.proacl) x),'DEFAULT'),coalesce(p.proconfig::text,'')
+SELECT n.nspname,p.proname,pg_get_function_identity_arguments(p.oid),p.prosecdef,pg_get_userbyid(p.proowner),coalesce((SELECT string_agg(x::text,',' ORDER BY x::text) FROM unnest(coalesce(p.proacl,acldefault('f',p.proowner))) x),'EMPTY'),coalesce(p.proconfig::text,'')
 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('public','ew_financeiro_interna') AND p.proname LIKE 'ew_%' ORDER BY 1,2,3;
--- Compare relation ACL, ownership, RLS flags and policies across restore.
-SELECT n.nspname,c.relname,c.relkind,pg_get_userbyid(c.relowner),c.relrowsecurity,c.relforcerowsecurity,coalesce((SELECT string_agg(x::text,',' ORDER BY x::text) FROM unnest(c.relacl) x),'DEFAULT')
+-- Compare effective ACL, not the NULL vs explicit default catalog representation.
+-- An empty ACL is deliberately distinct from a NULL ACL (built-in defaults).
+-- Keep grantors, grantees, grant options, ownership and RLS flags in the fingerprint.
+SELECT n.nspname,c.relname,c.relkind,pg_get_userbyid(c.relowner),c.relrowsecurity,c.relforcerowsecurity,coalesce((SELECT string_agg(x::text,',' ORDER BY x::text) FROM unnest(coalesce(c.relacl,acldefault(CASE WHEN c.relkind='S' THEN 's'::"char" ELSE 'r'::"char" END,c.relowner))) x),'EMPTY')
 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('public','ew_financeiro_interna','ew_compras_interna','auth') AND c.relkind IN ('r','p','v','m','S') ORDER BY 1,2;
+-- Schema grants can change effective access even when table ACLs are identical.
+SELECT n.nspname,pg_get_userbyid(n.nspowner),coalesce((SELECT string_agg(x::text,',' ORDER BY x::text) FROM unnest(coalesce(n.nspacl,acldefault('n',n.nspowner))) x),'EMPTY')
+FROM pg_namespace n WHERE n.nspname IN ('public','ew_financeiro_interna','ew_compras_interna','auth') ORDER BY 1;
 SELECT schemaname,tablename,policyname,permissive,roles::text,cmd,coalesce(qual,''),coalesce(with_check,'') FROM pg_policies WHERE schemaname IN ('public','ew_financeiro_interna','ew_compras_interna','auth') ORDER BY 1,2,3;
 DO $audit$ DECLARE role_name text; rel text; BEGIN
  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='ew_ci_fin_reader' AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication)) OR NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='ew_ci_fin_reader') THEN RAISE EXCEPTION 'Proprietário piloto inseguro';END IF;
