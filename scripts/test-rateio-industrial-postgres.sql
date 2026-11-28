@@ -574,3 +574,23 @@ BEGIN
  IF has_function_privilege('anon','public.ew_dre_fechamento_consultar(uuid,date)','EXECUTE') OR has_table_privilege('authenticated','ew_financeiro_interna.fechamentos_dre','SELECT') THEN RAISE EXCEPTION 'acesso indevido';END IF;
 END $$;
 SELECT 'OK: versões de fechamento, fotografia preservada e segurança' AS resultado;
+
+\ir ../database/proposals/20261128_comportamento_custos_v462970.sql
+SET test.perm='yes';
+DO $$
+DECLARE e uuid:='00000000-0000-0000-0000-000000000001';t uuid;v int;c bigint;op uuid:=gen_random_uuid();r jsonb;negado boolean;
+BEGIN
+ SELECT id,versao,valor_centavos INTO t,v,c FROM jsonb_to_recordset(public.ew_equilibrio_real_consultar(e,'2026-11-01')->'titulos') x(id uuid,classe_versao int,versao int,valor_centavos bigint) LIMIT 1;
+ SELECT classe_versao INTO v FROM jsonb_to_recordset(public.ew_equilibrio_real_consultar(e,'2026-11-01')->'titulos') x(id uuid,classe_versao int) WHERE id=t;
+ IF t IS NULL THEN RAISE EXCEPTION 'sem título para classificar';END IF;
+ PERFORM public.ew_comportamento_custo_salvar(e,op,t,v,0,c/2,c-c/2,'Comportamento misto');
+ r:=public.ew_comportamento_custo_salvar(e,op,t,v,0,c/2,c-c/2,'Comportamento misto');
+ IF NOT (r->>'repetido')::boolean THEN RAISE EXCEPTION 'idempotência';END IF;
+ negado:=false;BEGIN PERFORM public.ew_comportamento_custo_salvar(e,gen_random_uuid(),t,v,1,c,1,'Soma inválida');EXCEPTION WHEN OTHERS THEN negado:=SQLERRM LIKE 'A soma deve%';END;
+ IF NOT negado THEN RAISE EXCEPTION 'soma acima do título aceita';END IF;
+ r:=public.ew_equilibrio_real_consultar(e,'2026-11-01');
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'titulos') x WHERE x->>'id'=t::text AND (x->>'valido')::boolean AND (x->>'fixo_centavos')::bigint=c/2) THEN RAISE EXCEPTION 'classificação não encontrada';END IF;
+ IF (r->>'pendencias')::int>0 AND r->>'ponto_centavos' IS NOT NULL THEN RAISE EXCEPTION 'equilíbrio com custos não classificados';END IF;
+ IF has_function_privilege('anon','public.ew_equilibrio_real_consultar(uuid,date)','EXECUTE') OR has_table_privilege('authenticated','ew_financeiro_interna.comportamento_custos','SELECT') THEN RAISE EXCEPTION 'acesso indevido';END IF;
+END $$;
+SELECT 'OK: custos mistos, cobertura e segurança' AS resultado;
