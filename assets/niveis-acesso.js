@@ -5,6 +5,8 @@ const el=id=>document.getElementById(id);
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','\'':'&#39;'}[c]));
 const toRole={1:'administrador',2:'gerenciador',3:'tecnico',4:'almoxarife',
  5:'consulta',6:'consulta',7:'consulta',8:'consulta'};
+// Ordem de apresentação; os identificadores de autorização permanecem inalterados.
+function ordenarNiveis(lista){const ordem=[1,2,3,4,5,8,6,7];return [...lista].sort((a,b)=>ordem.indexOf(Number(a.nivel))-ordem.indexOf(Number(b.nivel)));}
 let catalogo=[],niveis=[],selecionado=2;
 function configurarSeletores(){
  for(const id of ['createUserLevel','userEditLevel']){
@@ -96,7 +98,7 @@ async function nivelAcessoPreparar(){
    token:session.access_token,body:{p_empresa_id:company}});
   if(epoch!==loadEpoch||currentCompany?.id!==company||currentAccessLevel!==1)return;
   if(!Array.isArray(data?.niveis)||!Array.isArray(data?.catalogo)||data.niveis.length!==8||!data.catalogo.length)throw new Error('Matriz de níveis inválida ou incompleta.');
-  niveis=data.niveis;catalogo=data.catalogo;loadedCompany=company;loading=false;
+  niveis=ordenarNiveis(data.niveis);catalogo=data.catalogo;loadedCompany=company;loading=false;
   selecionar(niveis.some(x=>Number(x.nivel)===selecionado)?selecionado:2);
  }finally{if(epoch===loadEpoch){loading=false;updateControls();}}
 }

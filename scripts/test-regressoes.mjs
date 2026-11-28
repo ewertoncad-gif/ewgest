@@ -129,7 +129,7 @@ for(const token of [
  'function saveVariationFamily(event)',
  'tipologia_principal_id,quantidade_modulos',
  'return classificarTipoTipologia(t)===tipo;',
- 'EWGEST • v46.29.61',
+ 'EWGEST • v46.29.62',
  'id="pendingReviewPanel"',
  'id="recognitionOverlay"',
  'id="recognitionApproval"',
@@ -2135,7 +2135,7 @@ const receiptUndoSQL=readFileSync(fileURLToPath(new URL(
 const deliveryClient=readFileSync(fileURLToPath(new URL(
  '../assets/entregas-producao.js',import.meta.url)),'utf8');
 assert.doesNotThrow(()=>new Function(deliveryClient),'Script de entrega à produção precisa ser sintaticamente válido');
-assert.ok(source.includes('v46.29.61')&&
+assert.ok(source.includes('v46.29.62')&&
  source.includes('id="entregasProducaoPanel"')&&
  source.includes('entregas-producao.js?v=20261125c')&&
  source.includes('entregas-producao.css?v=20261121a')&&
@@ -2371,7 +2371,7 @@ assert.ok(
  !receiveScript.includes("'type=\"number\" inputmode=\"decimal\" min=\"0.001\" max=\"1000000\" step=\"0.001\"'"),
  'Campos do recebimento devem iniciar em uma unidade, usar setas de 1 e permitir frações por digitação');
 assert.ok(source.includes('recebimento-manual.js?v=20261126a')&&
- source.includes('EWGEST <strong>· v46.29.61</strong>'),
+ source.includes('EWGEST <strong>· v46.29.62</strong>'),
  'O novo JS de recebimento deve ter cache invalidado na versão 45.9');
 const testarDecimais=(text)=>{
  const n=Number(text);
@@ -3610,3 +3610,5 @@ console.log('OK: setores RH e ferramentas, permissões de navegação, impressã
 {const code=readFileSync(new URL('../assets/rh-ferramentas.js',import.meta.url),'utf8');new Function(code);assert.ok(code.includes('getUserMedia')&&code.includes('BarcodeDetector')&&code.includes('t.stop()')&&code.includes('visibilitychange')&&code.includes('estado_retorno:states.get(id)')&&code.includes('ferramentas_pendentes'));}
 
 {const code=readFileSync(new URL('../assets/financeiro-empresarial.js',import.meta.url),'utf8');new Function(code);assert.ok(code.includes('ew_manutencao_conciliar_consultar')&&code.includes('ew_manutencao_estornar_conciliacao')&&code.includes('Margem bruta parcial')&&code.includes('Margem do resultado parcial'));}
+
+{const code=readFileSync(new URL('../assets/niveis-acesso.js',import.meta.url),'utf8');new Function(code);const fn=new Function(code.slice(code.indexOf('function ordenarNiveis('),code.indexOf('let catalogo='))+';return ordenarNiveis;')();const rows=[8,7,6,5,4,3,2,1].map(n=>({nivel:n,flags:{teste:n===8}}));assert.deepEqual(fn(rows).map(x=>x.nivel),[1,2,3,4,5,8,6,7]);assert.equal(fn(rows)[5],rows[0]);for(const id of ['createUserLevel','userEditLevel']){const start=source.indexOf('id="'+id+'"');const html=source.slice(start,source.indexOf('</select>',start));assert.deepEqual([...html.matchAll(/<option value="(\d+)"/g)].map(m=>Number(m[1])),[1,2,3,4,5,8,6,7]);}}

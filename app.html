@@ -843,7 +843,7 @@
     <div class="workspaceNavCaption workspaceNavCaptionSecond">CONFIGURAÇÕES</div>
     <button id="navCadastros" class="workspaceLink hidden" type="button"><span class="navSymbol">▤</span> Cadastros do sistema</button>
     <button id="navAccessLevels" class="workspaceLink hidden" type="button"><span class="navSymbol">⚙</span> Níveis de acesso</button>
-    <div class="workspaceNavFooter">EWGEST <strong>· v46.29.61</strong><small>Gestão em movimento</small></div>
+    <div class="workspaceNavFooter">EWGEST <strong>· v46.29.62</strong><small>Gestão em movimento</small></div>
   </aside>
   <main>
     <section id="startup" class="panel startup" role="status" aria-live="polite" aria-label="Preparando o EWGEST">
@@ -864,7 +864,7 @@
         <button id="restoreSessionBtn" class="btn secondary full hidden" type="button" style="margin-top:10px">Tentar restaurar sessão sem informar senha</button>
         <div id="status" class="status" role="status" aria-live="polite">Página carregada. Preparando autenticação…</div>
         <div id="error" class="error" role="alert"></div>
-        <div class="build">EWGEST • v46.29.61</div>
+        <div class="build">EWGEST • v46.29.62</div>
       </form>
       <button id="installEwgest" class="btn secondary full" type="button">Instalar aplicativo</button>
       <p id="installHelp" class="hint" role="status" aria-live="polite" hidden></p>
@@ -1359,8 +1359,8 @@
             <div><label for="createUserLevel">Nível de acesso</label>
               <select id="createUserLevel" required><option value="1">01 — Administrador</option><option value="2">02 — Gerência</option>
                 <option value="3" selected>03 — Técnico</option><option value="4">04 — Almoxarifado</option>
-                <option value="5">05 — Financeiro</option><option value="6">06 — Consulta completa</option>
-                <option value="7">07 — Consulta sem financeiro</option><option value="8">08 — RH</option></select></div>
+                <option value="5">05 — Financeiro</option><option value="8">08 — RH</option>
+                 <option value="6">06 — Consulta completa</option><option value="7">07 — Consulta sem financeiro</option></select></div>
             <div class="hidden"><label for="createUserRole">Perfil interno de compatibilidade</label>
               <select id="createUserRole" required>
                 <option value="tecnico">Técnico</option>
@@ -2664,8 +2664,8 @@
       <label for="userEditLevel">Nível de acesso</label>
       <select id="userEditLevel" required><option value="1">01 — Administrador</option><option value="2">02 — Gerência</option>
                 <option value="3" selected>03 — Técnico</option><option value="4">04 — Almoxarifado</option>
-                <option value="5">05 — Financeiro</option><option value="6">06 — Consulta completa</option>
-                <option value="7">07 — Consulta sem financeiro</option><option value="8">08 — RH</option></select>
+                <option value="5">05 — Financeiro</option><option value="8">08 — RH</option>
+                 <option value="6">06 — Consulta completa</option><option value="7">07 — Consulta sem financeiro</option></select>
       <label for="userEditRole" class="hidden">Perfil interno</label>
       <select id="userEditRole" class="hidden">
         <option value="gerenciador">Gerenciador — não altera ADM</option>
@@ -12060,7 +12060,7 @@ restaurarSessaoSalva().catch(e=>{
 <script src="/assets/rh-ferramentas.js?v=20261128u"></script>
 <script src="/assets/relatorios-obras.js?v=20261125c"></script>
 <script src="/assets/unidades-medida.js?v=20261125a"></script>
-<script src="/assets/niveis-acesso.js?v=20261124c"></script>
+<script src="/assets/niveis-acesso.js?v=20261128w"></script>
 <script src="/assets/compras-estoque.js?v=20261128j"></script>
 <script src="/assets/compras-comprovante-transferencia.js?v=20261124a"></script>
 <script src="/assets/compras-conciliacao-nfe.js?v=20261124b"></script>

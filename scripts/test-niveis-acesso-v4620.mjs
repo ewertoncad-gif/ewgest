@@ -13,7 +13,7 @@ const reports=read('../assets/relatorios-obras.js');
 assert.doesNotThrow(()=>new Function(ui),'Editor de flags deve compilar');
 assert.doesNotThrow(()=>new Function(reports),'Relatórios devem compilar');
 assert.match(app,/EWGEST <strong>· v\d+\.\d+(?:\.\d+)?<\/strong>/);
-assert.match(app,/niveis-acesso\.js\?v=20261124c/);
+assert.match(app,/niveis-acesso\.js\?v=20261128w/);
 assert.match(app,/niveis-acesso\.css\?v=20261124c/);
 for(const token of ['id="createUserLevel"','id="userEditLevel"','id="userLevelsPanel"',
  'id="userLevelsSave"','id="userLevelsGroups"','id="userLevelsTabs"']){
