@@ -50,9 +50,14 @@ begin
   v_obraid:=new.obra_id;
  end if;
  if v_obraid is not null then
-  select arquivada_em into v_archived from public.obras where id=v_obraid for share;
+  -- O estoque não possui FK composta obra/empresa no catálogo atual.
+  if TG_TABLE_NAME='ew_estoque_obras_movimentos' then
+   select arquivada_em into v_archived from public.obras where id=v_obraid and empresa_id=new.empresa_id for share;
+  else
+   select arquivada_em into v_archived from public.obras where id=v_obraid for share;
+  end if;
   if not found or v_archived is not null then
-   raise exception 'Obra inexistente ou arquivada: operação bloqueada.';
+   raise exception 'Obra inexistente, arquivada ou de outra empresa: operação bloqueada.';
   end if;
  end if;
  return new;
