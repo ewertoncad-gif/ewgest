@@ -623,7 +623,7 @@ function consultasFinanceiras(aba){
  const dre=['dre','ew_dre_consultar',false];
  if(aba==='dre')return [dre];
  if(aba==='compras')return [['comprasFinanceiro','ew_fin_compras_previsao',true],['fretesHistorico','ew_fin_fretes_historico',true]];
- if(aba==='industrial')return [dre,['rateio','ew_rateio_industrial_consultar',false],['indicadores','ew_indicadores_industriais',false],['produtividade','ew_industrial_produtividade',false],['horas','ew_industrial_horas_consultar',false],['cadIndustrial','ew_industrial_cadastros_consultar',true],['movIndustrial','ew_industrial_movimentos_consultar',true]].map(x=>x[0]==='cadIndustrial'?[x[0],x[1],false]:x);
+ if(aba==='industrial')return [dre,['rateio','ew_rateio_industrial_consultar',false],['indicadores','ew_indicadores_industriais',false],['produtividade','ew_industrial_produtividade',false],['horas','ew_industrial_horas_consultar',false],['cadIndustrial','ew_industrial_cadastros_consultar',false],['movIndustrial','ew_industrial_movimentos_consultar',true]];
  return [];
 }
 function abaAutorizada(key){return abasFinanceiras(comprasFinanceiro(),drePermitido()).some(x=>x[0]===key);}
@@ -652,7 +652,7 @@ async function carregarAbaFinanceira(key,pane){
 }
 function bindAbasFinanceiras(){
  const root=el('corpConteudo'),tabs=[...root.querySelectorAll('[data-corp-aba]')],panes=[...root.querySelectorAll('[data-corp-painel]')];
- const abrir=key=>{if(!tabs.some(t=>t.dataset.corpAba===key))key='contas';for(const t of tabs){const ativo=t.dataset.corpAba===key;t.setAttribute('aria-pressed',String(ativo));t.classList.toggle('primary',ativo);t.classList.toggle('secondary',!ativo);}for(const p of panes)p.style.display=p.dataset.corpPainel===key?'':'none';if(scope)abaFinanceira={id:scope.id,uid:scope.uid,key};void carregarAbaFinanceira(key,panes.find(p=>p.dataset.corpPainel===key));};
+ const abrir=key=>{if(!tabs.some(t=>t.dataset.corpAba===key)||!abaAutorizada(key))key='contas';for(const t of tabs){const ativo=t.dataset.corpAba===key;t.setAttribute('aria-pressed',String(ativo));t.classList.toggle('primary',ativo);t.classList.toggle('secondary',!ativo);}for(const p of panes)p.style.display=p.dataset.corpPainel===key?'':'none';if(scope)abaFinanceira={id:scope.id,uid:scope.uid,key};void carregarAbaFinanceira(key,panes.find(p=>p.dataset.corpPainel===key));};
  for(const t of tabs)t.onclick=()=>abrir(t.dataset.corpAba);abrir(abaFinanceira&&scope&&abaFinanceira.id===scope.id&&abaFinanceira.uid===scope.uid?abaFinanceira.key:'contas');
 }
 let abaFinanceira=null;
