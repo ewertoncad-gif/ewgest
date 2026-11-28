@@ -11,6 +11,15 @@ UNION ALL SELECT obra_b,'00000000-0000-0000-0000-000000000001'::uuid,'Browser B'
 INSERT INTO ew_financeiro_interna.titulos(id,empresa_id,tipo,origem_tipo,competencia,categoria,centro_custo,valor_centavos,descricao)
 SELECT titulo,'00000000-0000-0000-0000-000000000001','PAGAR','MANUAL',dia,'Instalação','OBRA',8000,'Serviço sintético navegador' FROM public.test_instalacao_browser_seed;
 SELECT public.ew_dre_classificar_titulo('00000000-0000-0000-0000-000000000001',titulo,gen_random_uuid(),0,'CUSTO_SERVICOS','Classificação para navegador') FROM public.test_instalacao_browser_seed;
+-- Two billed installation areas for the actual UI preview (synthetic invoices only).
+DO $$ DECLARE x record; a uuid; b uuid; BEGIN
+ FOR x IN SELECT obra_a obra,dia,1 area FROM public.test_instalacao_browser_seed UNION ALL SELECT obra_b,dia,2 FROM public.test_instalacao_browser_seed LOOP
+ a:=gen_random_uuid();b:=gen_random_uuid();
+ INSERT INTO public.esquadrias(id,empresa_id,obra_id,codigo,quantidade,largura_mm,altura_mm) VALUES(a,'00000000-0000-0000-0000-000000000001',x.obra,'UI-AREA',1,x.area*1000,1000);
+ INSERT INTO public.ew_obra_faturamentos(id,empresa_id,obra_id,categoria,data_faturamento,numero_documento,valor_total,criado_por,operacao_id) VALUES(b,'00000000-0000-0000-0000-000000000001',x.obra,'instalacao',x.dia,'UI-'||a::text,100,auth.uid(),gen_random_uuid());
+ INSERT INTO public.ew_obra_faturamentos_itens(faturamento_id,empresa_id,esquadria_id,quantidade,valor_unitario,valor_total,area_m2,preco_m2) VALUES(b,'00000000-0000-0000-0000-000000000001',a,1,100,100,x.area,100::numeric/x.area);
+ END LOOP;
+END $$;
 -- Synthetic matrix: financial level 5 receives cost consultation in this scenario, not a production flag change.
 CREATE OR REPLACE FUNCTION public.ew_pode(uuid,text) RETURNS boolean LANGUAGE sql STABLE AS $$
  SELECT $1='00000000-0000-0000-0000-000000000001'::uuid AND auth.uid()='00000000-0000-0000-0000-000000000099'::uuid AND CASE

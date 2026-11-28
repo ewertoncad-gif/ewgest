@@ -2,10 +2,18 @@
 import { chromium } from 'playwright';
 import pg from 'pg';
 import http from 'node:http';
+import fs from 'node:fs';
 import assert from 'node:assert/strict';
 const pool=new pg.Pool({host:'127.0.0.1',port:5432,database:'ewgest_instalacao_ci',user:'postgres',password:'fixture_only'});
 const e='00000000-0000-0000-0000-000000000001',u='00000000-0000-0000-0000-000000000099';
 const routes={
+ ew_instalacao_catalogo_piloto:['SELECT public.ew_instalacao_catalogo_piloto($1) AS result',['p_empresa']],
+ ew_rentabilidade_obra_piloto:['SELECT public.ew_rentabilidade_obra_piloto($1,$2,$3,$4) AS result',['p_empresa','p_obra','p_inicio','p_fim']],
+ ew_instalacao_apropriar:['SELECT public.ew_instalacao_apropriar($1,$2,$3,$4,$5) AS result',['p_empresa','p_titulo','p_obra','p_op','p_motivo']],
+ ew_instalacao_estornar:['SELECT public.ew_instalacao_estornar($1,$2,$3,$4) AS result',['p_empresa','p_id','p_op','p_motivo']],
+ ew_instalacao_previa_area:['SELECT public.ew_instalacao_previa_area($1,$2,$3::uuid[],$4,$5) AS result',['p_empresa','p_titulo','p_obras','p_inicio','p_fim']],
+ ew_instalacao_ratear_area:['SELECT public.ew_instalacao_ratear_area($1,$2,$3,$4::uuid[],$5,$6,$7::jsonb,$8) AS result',['p_empresa','p_titulo','p_op','p_obras','p_inicio','p_fim','p_previa','p_motivo']],
+ ew_instalacao_estornar_lote:['SELECT public.ew_instalacao_estornar_lote($1,$2,$3,$4) AS result',['p_empresa','p_id','p_op','p_motivo']],
  rentabilidade:['SELECT public.ew_rentabilidade_obra_piloto($1,$2,$3,$4) AS result',['empresa','obra','inicio','fim']],
  consulta:['SELECT public.ew_instalacao_consultar($1,$2,$3,$4) AS result',['empresa','obra','inicio','fim']],
  ratear:['SELECT public.ew_instalacao_ratear($1,$2,$3,$4::jsonb,$5) AS result',['empresa','titulo','op','linhas','motivo']],
@@ -15,8 +23,9 @@ const html='<!doctype html><meta charset="utf-8"><main><h1>Homologação: instal
 const server=http.createServer(async(req,res)=>{
  const reply=(status,data)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(data));};
  if(req.method==='GET'&&req.url==='/'){res.writeHead(200,{'Content-Type':'text/html'});return res.end(html);}
- const name=req.url?.slice(5),route=Object.hasOwn(routes,name)?routes[name]:null;
- if(req.method!=='POST'||!req.url.startsWith('/rpc/')||!route)return reply(404,{error:'RPC não permitido'});
+ const prefix=req.url?.startsWith('/rest/v1/rpc/')?'/rest/v1/rpc/':'/rpc/';
+ const name=req.url?.slice(prefix.length),route=Object.hasOwn(routes,name)?routes[name]:null;
+ if(req.method!=='POST'||!req.url.startsWith(prefix)||!route)return reply(404,{error:'RPC não permitido'});
  const token=req.headers.authorization?.match(/^Bearer fixture-([1-8])$/);
  if(!token)return reply(401,{error:'Sessão inválida'});
  let client;
@@ -26,13 +35,13 @@ const server=http.createServer(async(req,res)=>{
  client=await pool.connect();await client.query('BEGIN');await client.query('SET LOCAL ROLE authenticated');
  await client.query("SET LOCAL statement_timeout='15s'");
  await client.query("SELECT set_config('test.uid',$1,true),set_config('test.nivel',$2,true)",[u,token[1]]);
- const q=await client.query(route[0],route[1].map(k=>k==='linhas'?JSON.stringify(body[k]):body[k]));
+ const q=await client.query(route[0],route[1].map(k=>['linhas','p_previa'].includes(k)?JSON.stringify(body[k]):body[k]));
  await client.query('COMMIT');reply(200,q.rows[0].result);
  }catch(err){if(client)await client.query('ROLLBACK').catch(()=>{});reply(err.code==='42501'||/^Sem (acesso|permissão)/.test(err.message)?403:err.message==='Título já apropriado'?409:500,{error:err.message,code:err.code});}finally{client?.release();}
 });
 let browser;
 try{
- const seed=(await pool.query("SELECT * FROM public.test_instalacao_browser_seed")).rows[0];
+ const seed=(await pool.query("SELECT obra_a,obra_b,titulo,dia::text AS dia FROM public.test_instalacao_browser_seed")).rows[0];
  assert.ok(seed);
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
@@ -62,5 +71,41 @@ try{
  const report=JSON.parse(await page.locator('#resultado').textContent());assert.equal(Number(report.servicos_instalacao_centavos),5001);
  assert.equal((await post('estornar',{empresa:e,lote:winner,op:crypto.randomUUID(),motivo:'Estorno de lote concorrente'})).status,200);
  assert.equal(Number((await post('consulta',consulta)).data.centavos),0);
+ // Run actual EWGEST module. Legacy dashboard bootstrap is synthetic, all installation RPCs use PostgreSQL.
+ const actual=await browser.newPage();
+ await actual.route('**/*',r=>r.request().url().startsWith(origin+'/')?r.continue():r.abort());
+ await actual.goto(origin);
+ await actual.evaluate(({e,day})=>{
+ document.body.innerHTML='<main id="financeiroEmpresa" data-endpoint-piloto="1" data-instalacao-piloto="1"><button id="corpRefresh">Atualizar</button><input id="corpInicio" type="date"><input id="corpFim" type="date"><div id="corpStatus"></div><div id="corpConteudo"></div></main>';
+ document.querySelector('#corpInicio').value=day;document.querySelector('#corpFim').value=day;
+ globalThis.currentCompany={id:e};globalThis.currentUser={id:'fixture'};globalThis.session={access_token:'fixture-1'};globalThis.temPermissao=()=>true;globalThis.todayLocal=()=>day;globalThis.ensureSession=async()=>{};
+ globalThis.request=async(url,{body,token})=>{
+ if(url.endsWith('/ew_fin_empresa_consultar_piloto'))return {titulos:[],documentos:[],centros:[],caixa_centros:[],escopo_completo:true,a_pagar_centavos:0,a_receber_centavos:0,vencido_pagar_centavos:0,vencido_receber_centavos:0,entradas_centavos:0,saidas_centavos:0,origens_pendentes:0,documentos_sem_programacao:0,titulos_total:0};
+ const q=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(body)});const d=await q.json();if(!q.ok)throw Error(d.error);return d;
+ };
+ },{e,day:String(seed.dia).slice(0,10)});
+ await actual.addScriptTag({content:fs.readFileSync('assets/financeiro-empresarial.js','utf8')});
+ await actual.evaluate(()=>window.ewFinanceiroEmpresa.abrir());
+ assert.equal(await actual.locator('#corpStatus').textContent(),'Consulta concluída.');
+ await actual.locator('[data-corp-aba="obras"]').click();
+ await actual.locator('#corpInstConsulta').evaluate(f=>f.closest('details').open=true);
+ await actual.click('#corpInstCarregar');
+ await actual.waitForSelector('#instTitulo');
+ await actual.selectOption('#corpInstObra',seed.obra_a);
+ await actual.locator('#corpInstConsulta button[type=submit]').click();
+ await actual.waitForFunction(()=>document.querySelector('#corpInstResultado')?.textContent.includes('Resultado parcial'));
+ await actual.selectOption('#instTitulo',seed.titulo);await actual.selectOption('#instObras',[seed.obra_a,seed.obra_b]);
+ await actual.fill('#instMotivo','Rateio pela interface piloto');
+ await actual.click('#instPrevia');
+ await actual.waitForFunction(()=>document.querySelector('#instPreviaOut')?.querySelector('table'));
+ actual.on('dialog',d=>d.accept());
+ await actual.click('#instConfirmar');
+ await actual.waitForFunction(()=>document.querySelector('#corpInstResultado')?.textContent.includes('Operação confirmada'));
+ assert.equal(Number((await post('consulta',consulta)).data.centavos),2667);
+ const lote=(await pool.query("SELECT id FROM ew_financeiro_interna.instalacao_lotes WHERE titulo_id=$1 AND estornado_em IS NULL",[seed.titulo])).rows[0].id;
+ await actual.selectOption('#instEstorno','lote:'+lote);await actual.fill('#instMotivo','Estorno pela interface piloto');await actual.click('#instEstornar');
+ await actual.waitForFunction(()=>document.querySelector('#corpInstResultado')?.textContent.includes('Operação confirmada'));
+ assert.equal(Number((await post('consulta',consulta)).data.centavos),0);
+ await actual.close();
  console.log('PASS: Chromium + PostgreSQL, oito níveis sintéticos, corrida e estorno');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));await pool.end();}
