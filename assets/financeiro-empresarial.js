@@ -23,10 +23,41 @@ function table(h,rows){return rows.length?'<div class="finTableWrap"><table clas
 const cells=a=>'<tr>'+a.map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>';
 const option=(v,l)=>'<option value="'+esc(v)+'">'+esc(l)+'</option>';
 function kpi(l,v){return '<div class="stat"><div class="label">'+esc(l)+'</div><div class="number" style="font-size:clamp(16px,2vw,23px);overflow-wrap:anywhere">'+esc(v)+'</div></div>';}
+function capacidadeDocumental(r){
+ const d=r?.identidade_documental;
+ if(d===undefined)return null;
+ if(!d||d.versao!==1||d.nfe!==true||!Array.isArray(d.fornecedores)||d.fornecedores.length>5000)throw Error('Capacidade documental inválida.');
+ const ids=new Set();
+ for(const f of d.fornecedores){if(!f||typeof f.id!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(f.id)||typeof f.nome!=='string'||!f.nome.trim()||ids.has(f.id))throw Error('Fornecedor documental inválido.');ids.add(f.id);}
+ return d;
+}
+function identidadeDocumental(d,campos,cap){
+ if(!campos.ativar)return null;
+ if(!cap||d.tipo!=='PAGAR'||d.origem_tipo!=='MANUAL')throw Error('Identidade documental não disponível para esta operação.');
+ const f=cap.fornecedores.find(x=>x.id===campos.fornecedor);
+ const parcela=Number(campos.parcela),tipo=campos.tipo,serie=campos.serie.trim(),chave=campos.chave.trim();
+ if(!f||!['NF','NFS','BOLETO','OUTRO'].includes(tipo)||!Number.isInteger(parcela)||parcela<1||parcela>9999||!d.numero_documento||serie.length>40||/[\x00-\x1f\x7f]/.test(serie)||d.contraparte.trim().toLowerCase()!==f.nome.trim().toLowerCase()||(chave&&(tipo!=='NF'||!/^\d{44}$/.test(chave))))throw Error('Confira fornecedor, documento, série, parcela e chave NF-e.');
+ return {fornecedor_id:f.id,tipo,serie,parcela,...(chave?{chave_nfe:chave}:{})};
+}
+function renderDocumentoIdentificado(cap){
+ if(!cap)return '<p class="hint">Identificação documental protegida ainda indisponível nesta versão do servidor.</p>';
+ return '<div id="corpIdentidade" class="section"><label><input type="checkbox" id="corpIdentAtivar"> Identificar documento e parcela</label><div id="corpIdentCampos" class="finFormRows hidden"><label>Fornecedor cadastrado<select id="corpIdentFornecedor">'+option('','Selecione')+cap.fornecedores.map(f=>option(f.id,f.nome)).join('')+'</select></label><label>Tipo<select id="corpIdentTipo">'+['NF','NFS','BOLETO','OUTRO'].map(x=>option(x,x)).join('')+'</select></label><label>Série<input id="corpIdentSerie" maxlength="40"></label><label>Parcela<input id="corpIdentParcela" type="number" min="1" max="9999" step="1" value="1"></label><label>Chave NF-e (opcional)<input id="corpIdentChave" inputmode="numeric" maxlength="44"></label></div><p class="hint">Use o documento existente de compras quando já estiver cadastrado. Identificação não registra pagamento.</p></div>';
+}
+function atualizarIdentidade(){
+ const box=el('corpIdentidade');if(!box)return;
+ const permitido=el('corpOrigem').value==='MANUAL'&&el('corpTipo').value==='PAGAR'&&can('PAGAR')&&comprasFinanceiro();
+ box.classList.toggle('hidden',!permitido);
+ if(!permitido)el('corpIdentAtivar').checked=false;
+ el('corpIdentAtivar').disabled=!permitido;
+ const ativo=permitido&&el('corpIdentAtivar').checked;
+ el('corpIdentCampos').classList.toggle('hidden',!ativo);
+ for(const x of el('corpIdentCampos').querySelectorAll('input,select'))x.disabled=!ativo;
+}
 function validate(r){
  if(!r||!Array.isArray(r.titulos)||!Array.isArray(r.documentos)||!Array.isArray(r.centros)||!Array.isArray(r.caixa_centros)||typeof r.escopo_completo!=='boolean')throw Error('Consulta incompleta.');
  for(const k of ['a_pagar_centavos','a_receber_centavos','vencido_pagar_centavos','vencido_receber_centavos','entradas_centavos','saidas_centavos','origens_pendentes','documentos_sem_programacao','titulos_total'])cents(r[k]);
  for(const t of r.titulos){if(!['PAGAR','RECEBER'].includes(t.tipo)||!Array.isArray(t.baixas)||cents(t.valor_centavos)!==cents(t.baixado_centavos)+cents(t.saldo_centavos)||!canOrigin(t.origem_tipo))throw Error('Título inconsistente.');}
+ capacidadeDocumental(r);
  return r;
 }
 const dreClasses=Object.freeze({RECEITA_OPERACIONAL:'Receita operacional complementar',OUTRAS_RECEITAS:'Outras receitas',DEDUCOES:'Impostos e deduções sobre receita',CUSTO_MAO_OBRA:'Mão de obra reconhecida no resultado',CUSTO_INDIRETO:'Custos indiretos reconhecidos no resultado',CUSTO_SERVICOS:'Serviços e custos diretos reconhecidos',DESPESA_ADMIN:'Despesas administrativas',DESPESA_COMERCIAL:'Despesas comerciais',DESPESA_FINANCEIRA:'Despesas financeiras',IMPOSTO_LUCRO:'Tributos sobre lucro',FORA_RESULTADO:'Fora do resultado (patrimonial, adiantamento etc.)'});
@@ -120,9 +151,10 @@ function bindRentabilidadeObra(){
  btn.onclick=async()=>{if(!scope||!drePermitido())return;const ctx=scope,out=el('rentResultado'),inicio=el('corpInicio').value,fim=el('corpFim').value;btn.disabled=true;out.textContent='Consultando…';
  const vigente=()=>valid(ctx.n,ctx.id,ctx.uid)&&out.isConnected&&el('corpInicio').value===inicio&&el('corpFim').value===fim;
  try{await ensureSession();if(!vigente())return;const r=await request('/rest/v1/rpc/ew_rentabilidade_obra_consultar',{method:'POST',token:session.access_token,timeoutMs:45000,body:{p_empresa_id:ctx.id,p_inicio:inicio,p_fim:fim}});if(!vigente())return;if(!r||!['obras','titulos','historico'].every(k=>Array.isArray(r[k])))throw Error('Consulta incompleta.');
- const edit=dreEditar(),pct=n=>n==null?'—':n.toLocaleString('pt-BR',{maximumFractionDigits:2})+'%',vals=x=>{const d=resultadoObra(x);return [x.codigo+' · '+x.obra,money(d.fab),money(d.inst),money(d.mat),money(d.ind),money(d.ci),money(d.des),signed(d.resultado),pct(d.margem),String(cents(x.pendencias))];};
+ const conciliacao=conciliacaoIndustrialEstado(r);const divergencias=new Map();if(conciliacao.completo){if(!Array.isArray(r.divergencias_por_obra))throw Error('Detalhe de divergências indisponível.');for(const x of r.divergencias_por_obra){if(typeof x.obra_id!=='string'||divergencias.has(x.obra_id))throw Error('Obra divergente inválida.');divergencias.set(x.obra_id,cents(x.valor_centavos));}if([...divergencias.values()].reduce((a,b)=>a+b,0)!==conciliacao.divergente)throw Error('Divergências por obra não conciliam.');}
+ const edit=dreEditar(),pct=n=>n==null?'—':n.toLocaleString('pt-BR',{maximumFractionDigits:2})+'%',vals=x=>{const d=resultadoObra(x);return [x.codigo+' · '+x.obra,money(d.fab),money(d.inst),money(d.mat),money(d.ind),money(d.ci),money(d.des),signed(d.resultado),pct(d.margem),String(cents(x.pendencias)),conciliacao.completo?money(divergencias.get(x.id)??0):'Não disponível'];};
  const titles=r.titulos.filter(t=>cents(t.valor_centavos)>cents(t.usado));const classeInst=k=>['CUSTO_MAO_OBRA','CUSTO_INDIRETO','CUSTO_SERVICOS'].includes(k);
- out.innerHTML='<p class="hint">Custos industriais sem rateio de fabricação, antes de deduzir instalação: '+esc(money(r.industrial_sem_rateio_bruto))+' · Instalação apropriada: '+esc(money(r.instalacao_apropriada))+' · Rateios em revisão: '+esc(String(cents(r.rateios_pendentes)))+'. Confira custos ainda não atribuídos.</p>'+table(['Obra','Receita fabricação','Receita instalação','Material reconhecido','Fabricação rateada','Custo instalação','Despesas atribuídas','Resultado parcial','Margem parcial','Vínculos em revisão'],r.obras.map(x=>cells(vals(x))))+(edit&&titles.length&&r.obras.length?'<form id="rentForm"><h3>Apropriar título existente</h3><label>Título<select id="rentTitulo" required>'+option('','Selecione')+titles.map(t=>option(t.id,t.descricao+' · '+t.competencia+' · saldo '+money(cents(t.valor_centavos)-cents(t.usado)))).join('')+'</select></label><label>Obra<select id="rentObra" required>'+option('','Selecione')+r.obras.map(o=>option(o.id,o.codigo+' · '+o.obra)).join('')+'</select></label><p id="rentDestino" role="status"></p><label>Valor (R$)<input id="rentValor" inputmode="decimal" required></label><label>Justificativa<input id="rentMotivo" minlength="5" maxlength="400" required></label><button type="submit" class="btn primary">Registrar apropriação</button></form>':'')+'<h3>Histórico de apropriações</h3>'+table(['Obra','Título','Destino','Competência','Valor','Situação','Ação'],r.historico.map(x=>'<tr>'+[r.obras.find(o=>o.id===x.obra_id)?.obra||x.obra_id,x.descricao||'Título indisponível',x.destino,x.competencia,money(x.valor_centavos),x.estornado_em?'Estornada · '+x.estorno_motivo:x.valido?'Ativa':'Revisar'].map(v=>'<td>'+esc(v)+'</td>').join('')+'<td>'+(edit&&temPermissao('financeiro.cancelar_despesas')&&!x.estornado_em?'<button type="button" class="btn secondary" data-rent-estorno="'+esc(x.id)+'">Estornar vínculo</button>':'')+'</td></tr>'));
+ out.innerHTML=renderConciliacaoIndustrial(r)+'<p class="hint">Custos industriais sem rateio de fabricação, antes de deduzir instalação: '+esc(money(r.industrial_sem_rateio_bruto))+' · Instalação apropriada: '+esc(money(r.instalacao_apropriada))+' · Rateios em revisão: '+esc(String(cents(r.rateios_pendentes)))+'. Confira custos ainda não atribuídos.</p>'+table(['Obra','Receita fabricação','Receita instalação','Material reconhecido','Fabricação rateada','Custo instalação','Despesas atribuídas','Resultado parcial','Margem parcial','Vínculos em revisão','Rateio de origem divergente'],r.obras.map(x=>cells(vals(x))))+(edit&&titles.length&&r.obras.length?'<form id="rentForm"><h3>Apropriar título existente</h3><label>Título<select id="rentTitulo" required>'+option('','Selecione')+titles.map(t=>option(t.id,t.descricao+' · '+t.competencia+' · saldo '+money(cents(t.valor_centavos)-cents(t.usado)))).join('')+'</select></label><label>Obra<select id="rentObra" required>'+option('','Selecione')+r.obras.map(o=>option(o.id,o.codigo+' · '+o.obra)).join('')+'</select></label><p id="rentDestino" role="status"></p><label>Valor (R$)<input id="rentValor" inputmode="decimal" required></label><label>Justificativa<input id="rentMotivo" minlength="5" maxlength="400" required></label><button type="submit" class="btn primary">Registrar apropriação</button></form>':'')+'<h3>Histórico de apropriações</h3>'+table(['Obra','Título','Destino','Competência','Valor','Situação','Ação'],r.historico.map(x=>'<tr>'+[r.obras.find(o=>o.id===x.obra_id)?.obra||x.obra_id,x.descricao||'Título indisponível',x.destino,x.competencia,money(x.valor_centavos),x.estornado_em?'Estornada · '+x.estorno_motivo:x.valido?'Ativa':'Revisar'].map(v=>'<td>'+esc(v)+'</td>').join('')+'<td>'+(edit&&temPermissao('financeiro.cancelar_despesas')&&!x.estornado_em?'<button type="button" class="btn secondary" data-rent-estorno="'+esc(x.id)+'">Estornar vínculo</button>':'')+'</td></tr>'));
  if(el('rentForm')){el('rentTitulo').onchange=()=>{const t=titles.find(x=>x.id===el('rentTitulo').value);el('rentDestino').textContent=t?'Destino: '+(classeInst(t.classe)?'Instalação':'Despesa da obra'):'Selecione o título.';};el('rentForm').onsubmit=e=>{e.preventDefault();if(!vigente()||!dreEditar())return;try{const t=titles.find(x=>x.id===el('rentTitulo').value),o=r.obras.find(x=>x.id===el('rentObra').value),v=parseMoney(el('rentValor').value),m=el('rentMotivo').value.trim();if(!t||!o||m.length<5||v>cents(t.valor_centavos)-cents(t.usado))throw Error('Informe título, obra, saldo e justificativa válidos.');void gravar('ew_apropriacao_obra_criar',{p_titulo_id:t.id,p_obra_id:o.id,p_versao:t.versao,p_destino:classeInst(t.classe)?'INSTALACAO':'DESPESA_OBRA',p_valor_centavos:v,p_motivo:m},e.currentTarget.querySelector('button'),'Apropriação registrada.');}catch(err){el('corpStatus').textContent=err.message;}};}
  for(const b of out.querySelectorAll('[data-rent-estorno]'))b.onclick=()=>{if(!vigente()||!dreEditar()||!temPermissao('financeiro.cancelar_despesas'))return;const m=prompt('Justificativa do estorno:')?.trim();if(m&&m.length>=5&&m.length<=400&&confirm('Estornar apenas a atribuição à obra? O lançamento financeiro permanece.'))void gravar('ew_apropriacao_obra_estornar',{p_apropriacao_id:b.dataset.rentEstorno,p_motivo:m},b,'Apropriação estornada.');};
  }catch(e){if(vigente())out.textContent=e.message;}finally{if(btn.isConnected)btn.disabled=false;}
@@ -370,6 +402,19 @@ function renderIndicadores(r){
  table(['Fábrica','Receita fabricação','Área faturada (m²)','Custo reconhecido','Custo parcial/m²','Contribuição parcial','Margem parcial','Kg registrados','Kg históricos','Kg estimados retroativos','Pendências peso'],rows)+'</div>';
  }catch(e){return '<div class="panel section"><h2>Indicadores industriais por fábrica</h2><p class="hint">Dados não conciliados: '+esc(e.message)+'</p></div>';}
 }
+function conciliacaoIndustrialEstado(r){
+ const tem=Object.hasOwn(r,'origens_divergentes_centavos')||Object.hasOwn(r,'vinculos_divergentes');
+ const pend=cents(r.rateios_pendentes),saldo=cents(r.industrial_sem_rateio_bruto??(cents(r.industrial_classificado_centavos)-cents(r.rateado_centavos)));
+ if(!tem)return {completo:false,provisorio:true,pend,saldo,divergente:null,vinculos:null};
+ const divergente=cents(r.origens_divergentes_centavos),vinculos=cents(r.vinculos_divergentes);
+ if(divergente>0&&pend===0)throw Error('Divergências sem rateios pendentes.');
+ if(Object.hasOwn(r,'resultado_provisorio')&&(typeof r.resultado_provisorio!=='boolean'||(!r.resultado_provisorio&&(pend>0||saldo>0||vinculos>0||divergente>0))))throw Error('Estado de conciliação incompatível.');
+ return {completo:true,provisorio:pend>0||saldo>0||vinculos>0||divergente>0||r.resultado_provisorio===true,pend,saldo,divergente,vinculos};
+}
+function renderConciliacaoIndustrial(r){
+ const d=conciliacaoIndustrialEstado(r);
+ return '<div class="panel section" role="status"><h3>Conciliação dos custos industriais</h3><p class="notice">'+(d.completo?(d.provisorio?'Resultado industrial provisório: existem custos ou vínculos a conferir.':'Sem pendências nos indicadores industriais consultados; não equivale a fechamento contábil.'):'Conferência de origens ainda indisponível nesta versão do servidor. Não considere o resultado definitivo.')+' O DRE registrado não deve ser reduzido por falta de atribuição à obra.</p><div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))">'+kpi('Custos ainda não atribuídos',money(d.saldo))+kpi('Rateios em revisão',String(d.pend))+kpi('Rateios com origem divergente',d.divergente===null?'Não disponível':money(d.divergente))+kpi('Vínculos de origem em revisão',d.vinculos===null?'Não disponível':String(d.vinculos))+'</div></div>';
+}
 function renderRateio(r){
  if(!r)return '<div class="section panel"><h2>Custos industriais e rentabilidade</h2><p class="hint">Consulta indisponível neste momento.</p></div>';
  const d=rateioValidar(r),edit=dreEditar(),titles=r.titulos.filter(t=>cents(t.valor_centavos)>cents(t.usado_centavos));
@@ -379,6 +424,7 @@ function renderRateio(r){
  const area=x=>{const n=Number(x);if(!Number.isFinite(n)||n<0)throw Error('Área inválida.');return n.toLocaleString('pt-BR',{maximumFractionDigits:6});};
  return '<div class="section panel"><h2>Custos industriais e rentabilidade</h2><p class="notice">Contribuição parcial de fabricação = receita de fabricação menos material reconhecido e custos industriais rateados. Não é lucro definitivo e não inclui instalação, impostos, despesas gerais nem custos sem atribuição. Rateio não cria despesa: o título já está na DRE.</p>'+
  '<div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))">'+kpi('Custos industriais classificados',money(d.industrial))+kpi('Custos industriais rateados',money(d.rateado))+kpi('Custos industriais a atribuir',money(d.saldo))+kpi('Rateios em conferência',String(d.pend))+kpi('Contribuição parcial de fabricação',signed(d.contribuicao))+'</div>'+
+ renderConciliacaoIndustrial(r)+
  '<h3>Contribuição por fábrica</h3>'+table(headers,r.fabrica.map(x=>cells([x.fabrica||'A atribuir',...vals(x)])))+
  '<h3>Contribuição por obra</h3>'+table(headers,r.obras.map(x=>cells([x.obra+' · '+x.codigo,...vals(x)])))+
  '<h3>Custo reconhecido por código de esquadria</h3><p class="hint">Material e custos industriais apropriados ao resultado no período. O custo por m² faturado é parcial, não custo completo de uma unidade física. Lotes sem identificação permanecem separados.</p>'+
@@ -679,6 +725,7 @@ function render(){
  '<label>Categoria<input id="corpCat" maxlength="80" required list="corpCats" placeholder="Selecione ou digite"><datalist id="corpCats">'+['Folha de pagamento','Energia elétrica','Água','Aluguel','Combustível','Impostos','Manutenção','Serviços','Frete','Outras despesas','Outras receitas'].map(v=>option(v,v)).join('')+'</datalist></label>'+
  '<label>Centro de custo<select id="corpCentro">'+option('GERAL','Geral')+option('ADMINISTRATIVO','Administrativo')+r.centros.map(g=>option(g.id,g.nome)).join('')+'</select></label>'+
  '<label>Competência<input id="corpComp" type="date" required value="'+esc(todayLocal())+'"></label></div>'+
+ (tipos.includes('PAGAR')&&comprasFinanceiro()?renderDocumentoIdentificado(capacidadeDocumental(r)):'')+
  '<label>Valor (R$)<input id="corpValor" inputmode="decimal" required placeholder="0,00"></label><p id="corpOrigemHint" class="hint">Use lançamento manual somente para uma conta sem documento já registrado no EWGEST.</p>'+
  '<button id="corpCriar" type="submit" class="btn primary">Programar conta</button></form></div>':'')+
  '<div class="section panel"><h2>Contas programadas</h2><div class="finFormRows"><label>Tipo<select id="corpFiltroTipo">'+option('','Todas')+option('PAGAR','A pagar')+option('RECEBER','A receber')+'</select></label><label>Situação<select id="corpFiltroSituacao">'+option('ativas','Abertas, parciais e pendentes')+option('','Todas')+option('LIQUIDADO','Liquidadas')+option('CANCELADO','Canceladas')+'</select></label></div>'+
@@ -693,6 +740,7 @@ function render(){
  if(el('corpForm')){
   el('corpOrigem').addEventListener('change',mudarOrigem);
   el('corpForm').addEventListener('submit',criar);
+  if(el('corpIdentidade')){el('corpTipo').addEventListener('change',atualizarIdentidade);el('corpIdentAtivar').addEventListener('change',atualizarIdentidade);el('corpIdentFornecedor').addEventListener('change',()=>{const f=capacidadeDocumental(state)?.fornecedores.find(x=>x.id===el('corpIdentFornecedor').value);if(f)el('corpContra').value=f.nome;});atualizarIdentidade();}
  }
  for(const id of ['corpFiltroTipo','corpFiltroSituacao'])el(id).addEventListener('change',renderTitulos);
  renderTitulos();if(drePermitido()){bindPlanejamentoObras();bindRentabilidadeObra();bindHistoricoM2Obra();bindFluxoProjetado();bindPainelDiretoria();bindConclusaoObras();bindCapitalGiro();}bindAbasFinanceiras();
@@ -702,6 +750,7 @@ function mudarOrigem(){
  el('corpManual').classList.toggle('hidden',!manual);
  for(const x of el('corpManual').querySelectorAll('input,select'))x.disabled=!manual;
  el('corpValor').readOnly=!manual;
+ atualizarIdentidade();
  el('corpValor').value=manual?'':(cents(d.valor_centavos)/100).toFixed(2);
  el('corpOrigemHint').textContent=manual?'Use lançamento manual somente para uma conta sem documento já registrado no EWGEST.':d.descricao+' · documento '+d.numero_documento+' · competência '+d.competencia+'. Vínculo e valor serão validados no servidor.';
 }
@@ -755,8 +804,14 @@ function criar(ev){
   const src=el('corpOrigem').value,d=state.documentos.find(x=>x.origem_tipo+'|'+x.origem_id===src),manual=src==='MANUAL',tipo=manual?el('corpTipo').value:d?.tipo;
   if(!tipo||!can(tipo)||(!manual&&(!d||!canOrigin(d.origem_tipo))))throw Error('Sem permissão ou documento disponível.');
   const dados=manual?{tipo,origem_tipo:'MANUAL',descricao:el('corpDesc').value.trim(),contraparte:el('corpContra').value.trim(),numero_documento:el('corpDoc').value.trim(),categoria:el('corpCat').value.trim(),centro:el('corpCentro').value,competencia:el('corpComp').value,vencimento:el('corpVenc').value,valor_centavos:parseMoney(el('corpValor').value)}:{tipo,origem_tipo:d.origem_tipo,origem_id:d.origem_id,vencimento:el('corpVenc').value,valor_centavos:cents(d.valor_centavos)};
+  let rpc='ew_fin_empresa_criar_titulo';
+  if(el('corpIdentAtivar')?.checked){
+   if(!comprasFinanceiro())throw Error('Sem permissão para identificar fornecedor.');
+   dados.identidade_documental=identidadeDocumental(dados,{ativar:true,fornecedor:el('corpIdentFornecedor').value,tipo:el('corpIdentTipo').value,serie:el('corpIdentSerie').value,parcela:el('corpIdentParcela').value,chave:el('corpIdentChave').value},capacidadeDocumental(state));
+   rpc='ew_fin_empresa_criar_titulo_documental';
+  }
   if(!window.confirm('Programar '+money(dados.valor_centavos)+' para '+dados.vencimento+'? Nenhum pagamento ou recebimento será registrado agora.'))return;
-  void gravar('ew_fin_empresa_criar_titulo',{p_dados:dados},el('corpCriar'),'Conta programada com sucesso.');
+  void gravar(rpc,{p_dados:dados},el('corpCriar'),'Conta programada com sucesso.');
  }catch(e){el('corpStatus').textContent=e.message;}
 }
 function abrirBaixa(id){
