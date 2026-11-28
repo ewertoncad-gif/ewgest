@@ -23,10 +23,41 @@ function table(h,rows){return rows.length?'<div class="finTableWrap"><table clas
 const cells=a=>'<tr>'+a.map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>';
 const option=(v,l)=>'<option value="'+esc(v)+'">'+esc(l)+'</option>';
 function kpi(l,v){return '<div class="stat"><div class="label">'+esc(l)+'</div><div class="number" style="font-size:clamp(16px,2vw,23px);overflow-wrap:anywhere">'+esc(v)+'</div></div>';}
+function capacidadeDocumental(r){
+ const d=r?.identidade_documental;
+ if(d===undefined)return null;
+ if(!d||d.versao!==1||d.nfe!==true||!Array.isArray(d.fornecedores)||d.fornecedores.length>5000)throw Error('Capacidade documental inválida.');
+ const ids=new Set();
+ for(const f of d.fornecedores){if(!f||typeof f.id!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(f.id)||typeof f.nome!=='string'||!f.nome.trim()||ids.has(f.id))throw Error('Fornecedor documental inválido.');ids.add(f.id);}
+ return d;
+}
+function identidadeDocumental(d,campos,cap){
+ if(!campos.ativar)return null;
+ if(!cap||d.tipo!=='PAGAR'||d.origem_tipo!=='MANUAL')throw Error('Identidade documental não disponível para esta operação.');
+ const f=cap.fornecedores.find(x=>x.id===campos.fornecedor);
+ const parcela=Number(campos.parcela),tipo=campos.tipo,serie=campos.serie.trim(),chave=campos.chave.trim();
+ if(!f||!['NF','NFS','BOLETO','OUTRO'].includes(tipo)||!Number.isInteger(parcela)||parcela<1||parcela>9999||!d.numero_documento||serie.length>40||/[\\x00-\\x1f\\x7f]/.test(serie)||d.contraparte.trim().toLowerCase()!==f.nome.trim().toLowerCase()||(chave&&(tipo!=='NF'||!/^\\d{44}$/.test(chave))))throw Error('Confira fornecedor, documento, série, parcela e chave NF-e.');
+ return {fornecedor_id:f.id,tipo,serie,parcela,...(chave?{chave_nfe:chave}:{})};
+}
+function renderDocumentoIdentificado(cap){
+ if(!cap)return '<p class="hint">Identificação documental protegida ainda indisponível nesta versão do servidor.</p>';
+ return '<div id="corpIdentidade" class="section"><label><input type="checkbox" id="corpIdentAtivar"> Identificar documento e parcela</label><div id="corpIdentCampos" class="finFormRows hidden"><label>Fornecedor cadastrado<select id="corpIdentFornecedor">'+option('','Selecione')+cap.fornecedores.map(f=>option(f.id,f.nome)).join('')+'</select></label><label>Tipo<select id="corpIdentTipo">'+['NF','NFS','BOLETO','OUTRO'].map(x=>option(x,x)).join('')+'</select></label><label>Série<input id="corpIdentSerie" maxlength="40"></label><label>Parcela<input id="corpIdentParcela" type="number" min="1" max="9999" step="1" value="1"></label><label>Chave NF-e (opcional)<input id="corpIdentChave" inputmode="numeric" maxlength="44"></label></div><p class="hint">Use o documento existente de compras quando já estiver cadastrado. Identificação não registra pagamento.</p></div>';
+}
+function atualizarIdentidade(){
+ const box=el('corpIdentidade');if(!box)return;
+ const permitido=el('corpOrigem').value==='MANUAL'&&el('corpTipo').value==='PAGAR'&&can('PAGAR')&&comprasFinanceiro();
+ box.classList.toggle('hidden',!permitido);
+ if(!permitido)el('corpIdentAtivar').checked=false;
+ el('corpIdentAtivar').disabled=!permitido;
+ const ativo=permitido&&el('corpIdentAtivar').checked;
+ el('corpIdentCampos').classList.toggle('hidden',!ativo);
+ for(const x of el('corpIdentCampos').querySelectorAll('input,select'))x.disabled=!ativo;
+}
 function validate(r){
  if(!r||!Array.isArray(r.titulos)||!Array.isArray(r.documentos)||!Array.isArray(r.centros)||!Array.isArray(r.caixa_centros)||typeof r.escopo_completo!=='boolean')throw Error('Consulta incompleta.');
  for(const k of ['a_pagar_centavos','a_receber_centavos','vencido_pagar_centavos','vencido_receber_centavos','entradas_centavos','saidas_centavos','origens_pendentes','documentos_sem_programacao','titulos_total'])cents(r[k]);
  for(const t of r.titulos){if(!['PAGAR','RECEBER'].includes(t.tipo)||!Array.isArray(t.baixas)||cents(t.valor_centavos)!==cents(t.baixado_centavos)+cents(t.saldo_centavos)||!canOrigin(t.origem_tipo))throw Error('Título inconsistente.');}
+ capacidadeDocumental(r);
  return r;
 }
 const dreClasses=Object.freeze({RECEITA_OPERACIONAL:'Receita operacional complementar',OUTRAS_RECEITAS:'Outras receitas',DEDUCOES:'Impostos e deduções sobre receita',CUSTO_MAO_OBRA:'Mão de obra reconhecida no resultado',CUSTO_INDIRETO:'Custos indiretos reconhecidos no resultado',CUSTO_SERVICOS:'Serviços e custos diretos reconhecidos',DESPESA_ADMIN:'Despesas administrativas',DESPESA_COMERCIAL:'Despesas comerciais',DESPESA_FINANCEIRA:'Despesas financeiras',IMPOSTO_LUCRO:'Tributos sobre lucro',FORA_RESULTADO:'Fora do resultado (patrimonial, adiantamento etc.)'});
@@ -694,6 +725,7 @@ function render(){
  '<label>Categoria<input id="corpCat" maxlength="80" required list="corpCats" placeholder="Selecione ou digite"><datalist id="corpCats">'+['Folha de pagamento','Energia elétrica','Água','Aluguel','Combustível','Impostos','Manutenção','Serviços','Frete','Outras despesas','Outras receitas'].map(v=>option(v,v)).join('')+'</datalist></label>'+
  '<label>Centro de custo<select id="corpCentro">'+option('GERAL','Geral')+option('ADMINISTRATIVO','Administrativo')+r.centros.map(g=>option(g.id,g.nome)).join('')+'</select></label>'+
  '<label>Competência<input id="corpComp" type="date" required value="'+esc(todayLocal())+'"></label></div>'+
+ (tipos.includes('PAGAR')&&comprasFinanceiro()?renderDocumentoIdentificado(capacidadeDocumental(r)):'')+
  '<label>Valor (R$)<input id="corpValor" inputmode="decimal" required placeholder="0,00"></label><p id="corpOrigemHint" class="hint">Use lançamento manual somente para uma conta sem documento já registrado no EWGEST.</p>'+
  '<button id="corpCriar" type="submit" class="btn primary">Programar conta</button></form></div>':'')+
  '<div class="section panel"><h2>Contas programadas</h2><div class="finFormRows"><label>Tipo<select id="corpFiltroTipo">'+option('','Todas')+option('PAGAR','A pagar')+option('RECEBER','A receber')+'</select></label><label>Situação<select id="corpFiltroSituacao">'+option('ativas','Abertas, parciais e pendentes')+option('','Todas')+option('LIQUIDADO','Liquidadas')+option('CANCELADO','Canceladas')+'</select></label></div>'+
@@ -708,6 +740,7 @@ function render(){
  if(el('corpForm')){
   el('corpOrigem').addEventListener('change',mudarOrigem);
   el('corpForm').addEventListener('submit',criar);
+  if(el('corpIdentidade')){el('corpTipo').addEventListener('change',atualizarIdentidade);el('corpIdentAtivar').addEventListener('change',atualizarIdentidade);el('corpIdentFornecedor').addEventListener('change',()=>{const f=capacidadeDocumental(state)?.fornecedores.find(x=>x.id===el('corpIdentFornecedor').value);if(f)el('corpContra').value=f.nome;});atualizarIdentidade();}
  }
  for(const id of ['corpFiltroTipo','corpFiltroSituacao'])el(id).addEventListener('change',renderTitulos);
  renderTitulos();if(drePermitido()){bindPlanejamentoObras();bindRentabilidadeObra();bindHistoricoM2Obra();bindFluxoProjetado();bindPainelDiretoria();bindConclusaoObras();bindCapitalGiro();}bindAbasFinanceiras();
@@ -717,6 +750,7 @@ function mudarOrigem(){
  el('corpManual').classList.toggle('hidden',!manual);
  for(const x of el('corpManual').querySelectorAll('input,select'))x.disabled=!manual;
  el('corpValor').readOnly=!manual;
+ atualizarIdentidade();
  el('corpValor').value=manual?'':(cents(d.valor_centavos)/100).toFixed(2);
  el('corpOrigemHint').textContent=manual?'Use lançamento manual somente para uma conta sem documento já registrado no EWGEST.':d.descricao+' · documento '+d.numero_documento+' · competência '+d.competencia+'. Vínculo e valor serão validados no servidor.';
 }
@@ -770,8 +804,14 @@ function criar(ev){
   const src=el('corpOrigem').value,d=state.documentos.find(x=>x.origem_tipo+'|'+x.origem_id===src),manual=src==='MANUAL',tipo=manual?el('corpTipo').value:d?.tipo;
   if(!tipo||!can(tipo)||(!manual&&(!d||!canOrigin(d.origem_tipo))))throw Error('Sem permissão ou documento disponível.');
   const dados=manual?{tipo,origem_tipo:'MANUAL',descricao:el('corpDesc').value.trim(),contraparte:el('corpContra').value.trim(),numero_documento:el('corpDoc').value.trim(),categoria:el('corpCat').value.trim(),centro:el('corpCentro').value,competencia:el('corpComp').value,vencimento:el('corpVenc').value,valor_centavos:parseMoney(el('corpValor').value)}:{tipo,origem_tipo:d.origem_tipo,origem_id:d.origem_id,vencimento:el('corpVenc').value,valor_centavos:cents(d.valor_centavos)};
+  let rpc='ew_fin_empresa_criar_titulo';
+  if(el('corpIdentAtivar')?.checked){
+   if(!comprasFinanceiro())throw Error('Sem permissão para identificar fornecedor.');
+   dados.identidade_documental=identidadeDocumental(dados,{ativar:true,fornecedor:el('corpIdentFornecedor').value,tipo:el('corpIdentTipo').value,serie:el('corpIdentSerie').value,parcela:el('corpIdentParcela').value,chave:el('corpIdentChave').value},capacidadeDocumental(state));
+   rpc='ew_fin_empresa_criar_titulo_documental';
+  }
   if(!window.confirm('Programar '+money(dados.valor_centavos)+' para '+dados.vencimento+'? Nenhum pagamento ou recebimento será registrado agora.'))return;
-  void gravar('ew_fin_empresa_criar_titulo',{p_dados:dados},el('corpCriar'),'Conta programada com sucesso.');
+  void gravar(rpc,{p_dados:dados},el('corpCriar'),'Conta programada com sucesso.');
  }catch(e){el('corpStatus').textContent=e.message;}
 }
 function abrirBaixa(id){
