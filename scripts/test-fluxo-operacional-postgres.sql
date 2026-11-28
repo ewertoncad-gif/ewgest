@@ -930,12 +930,18 @@ $function$;
 
 \ir ../database/proposals/20261128_faturamento_flexivel_v462937.sql
 \ir ../database/proposals/20261128_estoque_valorizado_resumo_v462938.sql
+ALTER TABLE ew_financeiro_interna.titulos ADD COLUMN id uuid PRIMARY KEY, ADD COLUMN descricao text, ADD COLUMN galpao_id uuid, ADD UNIQUE(empresa_id,id);
+CREATE FUNCTION ew_financeiro_interna.exigir(p_empresa uuid) RETURNS void LANGUAGE plpgsql SET search_path TO '' AS $$
+BEGIN PERFORM public.ew_exigir_sessao_atual(); IF NOT public.ew_pode(p_empresa,'financeiro.consultar') OR NOT public.ew_pode(p_empresa,'relatorios.financeiros') THEN RAISE EXCEPTION 'Sem acesso'; END IF; END $$;
 \ir ../database/proposals/20261128_resultados_gerenciais_v462940.sql
+\ir ../database/proposals/20261128_dre_classificacao_v462941.sql
+\ir ../database/proposals/20261128_rateio_industrial_v462942.sql
+\ir ../database/proposals/20261128_rateio_lote_v462947.sql
 SET test.uid='00000000-0000-0000-0000-000000000099';
 SET test.perm='yes';
 SET test.fail_custo='no';
 DO $$
-DECLARE e uuid:='00000000-0000-0000-0000-000000000001'; b uuid:=gen_random_uuid(); u uuid:=auth.uid(); o uuid:=gen_random_uuid(); local uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); rev uuid:=gen_random_uuid(); mat uuid:=gen_random_uuid(); l1 uuid:=gen_random_uuid(); l2 uuid:=gen_random_uuid(); m1 uuid:=gen_random_uuid(); m2 uuid:=gen_random_uuid(); it1 uuid:=gen_random_uuid(); it2 uuid:=gen_random_uuid(); f1 uuid:=gen_random_uuid(); f2 uuid:=gen_random_uuid(); tr uuid:=gen_random_uuid(); tr2 uuid:=gen_random_uuid(); tr_op uuid:=gen_random_uuid(); tr_id uuid; ev uuid; ev2 uuid; frag uuid; consumo uuid:=gen_random_uuid(); op uuid:=gen_random_uuid(); lib uuid:=gen_random_uuid(); rom uuid:=gen_random_uuid(); forn uuid:=gen_random_uuid(); sol uuid; cot uuid; ped uuid; rec1 uuid; rec2 uuid; fat uuid; inst uuid; instop uuid:=gen_random_uuid(); fatop uuid:=gen_random_uuid(); est uuid:=gen_random_uuid(); z uuid:=gen_random_uuid(); r jsonb; negado boolean; hoje date:=(clock_timestamp() AT TIME ZONE 'America/Recife')::date; h timestamptz:=clock_timestamp()-interval '1 minute';
+DECLARE e uuid:='00000000-0000-0000-0000-000000000001'; b uuid:=gen_random_uuid(); u uuid:=auth.uid(); o uuid:=gen_random_uuid(); local uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); rev uuid:=gen_random_uuid(); mat uuid:=gen_random_uuid(); l1 uuid:=gen_random_uuid(); l2 uuid:=gen_random_uuid(); m1 uuid:=gen_random_uuid(); m2 uuid:=gen_random_uuid(); it1 uuid:=gen_random_uuid(); it2 uuid:=gen_random_uuid(); f1 uuid:=gen_random_uuid(); f2 uuid:=gen_random_uuid(); tr uuid:=gen_random_uuid(); tr2 uuid:=gen_random_uuid(); tr_op uuid:=gen_random_uuid(); tr_id uuid; ev uuid; ev2 uuid; frag uuid; consumo uuid:=gen_random_uuid(); op uuid:=gen_random_uuid(); lib uuid:=gen_random_uuid(); rom uuid:=gen_random_uuid(); forn uuid:=gen_random_uuid(); sol uuid; cot uuid; ped uuid; rec1 uuid; rec2 uuid; fat uuid; folha uuid:=gen_random_uuid(); energia uuid:=gen_random_uuid(); centro uuid:=gen_random_uuid(); rateio_folha uuid; rateio_energia uuid; op_folha uuid:=gen_random_uuid(); inst uuid; instop uuid:=gen_random_uuid(); fatop uuid:=gen_random_uuid(); est uuid:=gen_random_uuid(); z uuid:=gen_random_uuid(); r jsonb; negado boolean; hoje date:=(clock_timestamp() AT TIME ZONE 'America/Recife')::date; h timestamptz:=clock_timestamp()-interval '1 minute';
 BEGIN
  INSERT INTO public.usuarios_empresas VALUES(u,e),(u,b);
  INSERT INTO public.obras(id,empresa_id,nome,codigo) VALUES(o,e,'Obra sintética homologação','HOMOLOG');
@@ -1009,6 +1015,23 @@ BEGIN
  r:=public.ew_resultados_gerenciais(e,hoje,hoje);
  IF (r->>'fabricacao_centavos')::bigint IS DISTINCT FROM 100000 OR (r->>'instalacao_centavos')::bigint IS DISTINCT FROM 20000 OR (r->>'material_centavos')::bigint IS DISTINCT FROM 20000 THEN RAISE EXCEPTION 'Receita ou custo duplicado: %',r;END IF;
  IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'obras') a WHERE a->>'obra_id'=o::text AND (a->>'faturamento_centavos')::bigint=120000 AND (a->>'material_centavos')::bigint=20000) THEN RAISE EXCEPTION 'Contribuição material da obra não conciliada';END IF;
+ -- Apropriação real dos custos industriais da mesma liberação.
+ PERFORM public.ew_dre_reconhecer_material(e,consumo,fat,gen_random_uuid(),20000,'Material da obra faturada');
+ INSERT INTO ew_financeiro_interna.titulos(id,empresa_id,tipo,origem_tipo,cancelado_em,competencia,categoria,centro_custo,valor_centavos,descricao,galpao_id) VALUES
+ (folha,e,'PAGAR','MANUAL',NULL,hoje,'Salários','AFOGADOS',30000,'Folha industrial sintética',centro),
+ (energia,e,'PAGAR','MANUAL',NULL,hoje,'Energia','GERAL',10000,'Energia industrial sintética',NULL);
+ PERFORM public.ew_dre_classificar_titulo(e,folha,gen_random_uuid(),0,'CUSTO_MAO_OBRA','Folha reconhecida');
+ PERFORM public.ew_dre_classificar_titulo(e,energia,gen_random_uuid(),0,'CUSTO_INDIRETO','Energia reconhecida');
+ r:=public.ew_rateio_industrial_criar(e,folha,lib,1,op_folha,30000,'Mão de obra da liberação');rateio_folha:=(r->>'id')::uuid;
+ r:=public.ew_rateio_industrial_criar(e,folha,lib,1,op_folha,30000,'Mão de obra da liberação');
+ IF r->>'repetido' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Rateio folha não idempotente';END IF;
+ r:=public.ew_rateio_industrial_criar(e,energia,lib,1,gen_random_uuid(),10000,'Energia da liberação');rateio_energia:=(r->>'id')::uuid;
+ r:=public.ew_rateio_industrial_consultar(e,date_trunc('month',hoje)::date,hoje);
+ IF (r->>'rateado_centavos')::bigint IS DISTINCT FROM 40000 OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'itens') x WHERE x->>'codigo'='EA01' AND (x->>'receita_centavos')::bigint=100000 AND (x->>'material_centavos')::bigint=20000 AND (x->>'rateio_centavos')::bigint=40000) THEN RAISE EXCEPTION 'Rentabilidade industrial da obra divergente: %',r;END IF;
+ r:=public.ew_dre_consultar(e,date_trunc('month',hoje)::date,hoje);
+ IF (r->'classes'->>'CUSTO_MAO_OBRA')::bigint IS DISTINCT FROM 30000 OR (r->'classes'->>'CUSTO_INDIRETO')::bigint IS DISTINCT FROM 10000 THEN RAISE EXCEPTION 'Rateio duplicou despesas DRE';END IF;
+ PERFORM public.ew_rateio_industrial_estornar(e,rateio_folha,gen_random_uuid(),'Estorno rateio folha');
+ PERFORM public.ew_rateio_industrial_estornar(e,rateio_energia,gen_random_uuid(),'Estorno rateio energia');
  PERFORM public.ew_cancelar_faturamento_financeiro(e,inst,'Estorno instalação homologação');
  IF NOT EXISTS(SELECT 1 FROM public.ew_obra_faturamentos WHERE id=inst AND cancelado_em IS NOT NULL) THEN RAISE EXCEPTION 'Histórico instalação perdido';END IF;
  PERFORM public.ew_cancelar_faturamento_financeiro(e,fat,'Estorno homologação');
