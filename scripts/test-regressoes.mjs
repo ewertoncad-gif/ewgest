@@ -129,7 +129,7 @@ for(const token of [
  'function saveVariationFamily(event)',
  'tipologia_principal_id,quantidade_modulos',
  'return classificarTipoTipologia(t)===tipo;',
- 'EWGEST • v46.29.71',
+ 'EWGEST • v46.29.72',
  'id="pendingReviewPanel"',
  'id="recognitionOverlay"',
  'id="recognitionApproval"',
@@ -2135,7 +2135,7 @@ const receiptUndoSQL=readFileSync(fileURLToPath(new URL(
 const deliveryClient=readFileSync(fileURLToPath(new URL(
  '../assets/entregas-producao.js',import.meta.url)),'utf8');
 assert.doesNotThrow(()=>new Function(deliveryClient),'Script de entrega à produção precisa ser sintaticamente válido');
-assert.ok(source.includes('v46.29.71')&&
+assert.ok(source.includes('v46.29.72')&&
  source.includes('id="entregasProducaoPanel"')&&
  source.includes('entregas-producao.js?v=20261125c')&&
  source.includes('entregas-producao.css?v=20261121a')&&
@@ -2371,7 +2371,7 @@ assert.ok(
  !receiveScript.includes("'type=\"number\" inputmode=\"decimal\" min=\"0.001\" max=\"1000000\" step=\"0.001\"'"),
  'Campos do recebimento devem iniciar em uma unidade, usar setas de 1 e permitir frações por digitação');
 assert.ok(source.includes('recebimento-manual.js?v=20261126a')&&
- source.includes('EWGEST <strong>· v46.29.71</strong>'),
+ source.includes('EWGEST <strong>· v46.29.72</strong>'),
  'O novo JS de recebimento deve ter cache invalidado na versão 45.9');
 const testarDecimais=(text)=>{
  const n=Number(text);
@@ -3489,7 +3489,7 @@ console.log('OK: filtros de compras e paginação integral de solicitações e c
 console.log('OK: preços conciliados, estoque compatível e simulação exata em 100 distribuições.');
 
 assert.ok(readFileSync(new URL('../assets/financeiro-empresarial.js',import.meta.url),'utf8').includes("p_confirmar:true,p_previa:p.linhas"));
-assert.ok(source.includes('financeiro-empresarial.js?v=20261128af'));
+assert.ok(source.includes('financeiro-empresarial.js?v=20261128ag'));
 
 {
  const code=readFileSync(new URL('../assets/compras-estoque.js',import.meta.url),'utf8');
@@ -3630,3 +3630,5 @@ console.log('OK: setores RH e ferramentas, permissões de navegação, impressã
 {const code=readFileSync(new URL('../assets/financeiro-empresarial.js',import.meta.url),'utf8');new Function(code);assert.ok(code.includes('ew_equilibrio_real_consultar')&&code.includes('ew_comportamento_custo_salvar')&&code.includes('Indisponível — confira cobertura e margem'));}
 
 {const code=readFileSync(new URL('../assets/financeiro-empresarial.js',import.meta.url),'utf8');new Function(code);const calc=new Function('const cents=Number;'+code.slice(code.indexOf('function resultadoObra('),code.indexOf('function renderRentabilidadeObra('))+code.slice(code.indexOf('function planoAnualObra('),code.indexOf('function renderPainelDiretoria('))+';return planoAnualObra;')();const m={versao_fab:1,versao_comp:1,receita_fab:10000,receita_inst:5000,material:2000,industrial:3000,custo_inst:2000,despesas:1000};const d=calc({receita_fabricacao:10000,receita_instalacao:5000,material:2000,industrial:3000,custo_instalacao:2000,despesas:1000,metas:[{...m,mes:'2026-11-01'},{...m,mes:'2026-12-01'},{...m,mes:'2026-10-01',versao_comp:0}]},2026,'2026-11-28');assert.equal(d.anual.completos,2);assert.equal(d.restante.completos,1);assert.equal(d.projetado,30000);assert.equal(d.resultado,14000);}
+
+{const code=readFileSync(new URL('../assets/financeiro-empresarial.js',import.meta.url),'utf8');new Function(code);const calc=new Function('const cents=Number;'+code.slice(code.indexOf('function resultadoObra('),code.indexOf('function renderRentabilidadeObra('))+code.slice(code.indexOf('function conclusaoObra('),code.indexOf('function renderConclusaoObras('))+';return conclusaoObra;')();const x={receita_fabricacao:10000,receita_instalacao:5000,material:2000,industrial:3000,custo_instalacao:2000,despesas:1000,pendencias:0,limite_fab:20000,limite_inst:10000,faturado_fab:10000,faturado_inst:5000,previsao:{data_base:'2026-11-28',conclusao:'2026-12-31',material:1000,industrial:2000,instalacao:3000,despesas:1000}};const d=calc(x,'2026-11-28');assert.equal(d.saldo,15000);assert.equal(d.resultado,15000);assert.equal(calc(x,'2026-11-29').resultado,null);assert.equal(calc({...x,limite_fab:null},'2026-11-28').resultado,null);}
