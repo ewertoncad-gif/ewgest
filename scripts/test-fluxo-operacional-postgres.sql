@@ -3,6 +3,7 @@
 -- Banco descartável exclusivo dos testes. Não executar em produção.
 CREATE ROLE anon NOLOGIN;
 CREATE ROLE authenticated NOLOGIN;
+CREATE ROLE service_role NOLOGIN;
 CREATE SCHEMA auth;
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('test.uid',true),'')::uuid $$;
 CREATE FUNCTION public.ew_exigir_permissao(text) RETURNS void LANGUAGE plpgsql AS $$ BEGIN IF current_setting('test.perm',true) IS DISTINCT FROM 'yes' THEN RAISE EXCEPTION 'Sem permissão'; END IF; END $$;
@@ -37,7 +38,7 @@ CREATE TABLE public.ew_compras_locais_empresa(empresa_id uuid,id uuid,excluido_e
 CREATE TABLE public.ew_fornecedores(id uuid PRIMARY KEY,empresa_id uuid,nome text,ativo boolean);
 CREATE TABLE public.ew_acessorios(id uuid PRIMARY KEY,empresa_id uuid,unidade_item text);
 CREATE TABLE public.ew_materiais_variacoes(id uuid PRIMARY KEY,empresa_id uuid,ativo boolean,tipo text,acessorio_id uuid);
-CREATE TABLE public.ew_locais_fisicos(empresa_id uuid,nome text,ativo boolean);
+CREATE TABLE public.ew_locais_fisicos(empresa_id uuid,nome text,ativo boolean,id uuid DEFAULT gen_random_uuid(),UNIQUE(empresa_id,id));
 CREATE TABLE public.ew_estoques_locais(empresa_id uuid,obra_id uuid,criado_por uuid,excluido_em timestamptz,UNIQUE(empresa_id,obra_id));
 ALTER TABLE public.ew_estoque_obras_movimentos ALTER COLUMN id SET DEFAULT gen_random_uuid(), ALTER COLUMN criado_em SET DEFAULT clock_timestamp(), ADD COLUMN variacao_id uuid,ADD COLUMN comprimento_mm integer,ADD COLUMN unidade text,ADD COLUMN operacao_id uuid,ADD COLUMN observacao text,ADD COLUMN usuario_id uuid;
 CREATE TABLE public.ew_compras_solicitacoes(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),empresa_id uuid NOT NULL,obra_id uuid,local_empresa_id uuid,operacao_id uuid UNIQUE NOT NULL,itens jsonb NOT NULL,observacoes text,criado_por uuid,status text NOT NULL DEFAULT 'ABERTA',agrupada_em uuid,UNIQUE(empresa_id,id));
@@ -937,11 +938,85 @@ BEGIN PERFORM public.ew_exigir_sessao_atual(); IF NOT public.ew_pode(p_empresa,'
 \ir ../database/proposals/20261128_dre_classificacao_v462941.sql
 \ir ../database/proposals/20261128_rateio_industrial_v462942.sql
 \ir ../database/proposals/20261128_rateio_lote_v462947.sql
+CREATE TABLE ew_financeiro_interna.horas_industriais (
+ empresa_id uuid NOT NULL,
+ operacao_id uuid NOT NULL,
+ galpao_id uuid NOT NULL,
+ data_trabalho date NOT NULL,
+ minutos bigint NOT NULL,
+ motivo text NOT NULL,
+ criado_por uuid NOT NULL,
+ criado_em timestamp with time zone NOT NULL DEFAULT now(),
+ estornado_em timestamp with time zone,
+ estornado_por uuid,
+ estorno_operacao_id uuid,
+ estorno_motivo text
+);
+ALTER TABLE ew_financeiro_interna.horas_industriais ADD CONSTRAINT horas_industriais_minutos_check CHECK (((minutos >= 0) AND (minutos <= 10000000)));
+ALTER TABLE ew_financeiro_interna.horas_industriais ADD CONSTRAINT horas_industriais_pkey PRIMARY KEY (empresa_id, operacao_id);
+CREATE UNIQUE INDEX ew_horas_dia_ativo ON ew_financeiro_interna.horas_industriais USING btree (empresa_id, galpao_id, data_trabalho) WHERE (estornado_em IS NULL);
+CREATE UNIQUE INDEX ew_horas_estorno_op ON ew_financeiro_interna.horas_industriais USING btree (empresa_id, estorno_operacao_id) WHERE (estorno_operacao_id IS NOT NULL);
+ALTER TABLE ew_financeiro_interna.horas_industriais ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON ew_financeiro_interna.horas_industriais FROM PUBLIC,anon,authenticated,service_role;
+CREATE OR REPLACE FUNCTION ew_financeiro_interna.exigir_rh(p_empresa uuid, p_flag text)
+ RETURNS void
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+BEGIN
+ PERFORM public.ew_exigir_sessao_atual();
+ IF auth.uid() IS NULL OR NOT public.ew_pode(p_empresa,'rh.consultar') OR NOT public.ew_pode(p_empresa,p_flag) THEN RAISE EXCEPTION 'Sem acesso ao RH.';END IF;
+END $function$;
+REVOKE ALL ON FUNCTION ew_financeiro_interna.exigir_rh(p_empresa uuid, p_flag text) FROM PUBLIC,anon,authenticated,service_role;
+CREATE OR REPLACE FUNCTION public.ew_industrial_estornar_horas(p_empresa_id uuid, p_operacao_id uuid, p_registro_id uuid, p_motivo text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+DECLARE h ew_financeiro_interna.horas_industriais%ROWTYPE;
+BEGIN
+ PERFORM ew_financeiro_interna.exigir_rh(p_empresa_id,'rh.estornar_horas');
+ IF auth.uid() IS NULL OR p_operacao_id IS NULL OR length(btrim(coalesce(p_motivo,''))) NOT BETWEEN 5 AND 300 THEN RAISE EXCEPTION 'Informe justificativa válida.';END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended(p_empresa_id::text||'|HORAS_ESTORNO|'||p_operacao_id::text,0));
+ SELECT * INTO h FROM ew_financeiro_interna.horas_industriais WHERE empresa_id=p_empresa_id AND estorno_operacao_id=p_operacao_id;
+ IF FOUND THEN
+  IF h.operacao_id IS DISTINCT FROM p_registro_id OR h.estorno_motivo IS DISTINCT FROM btrim(p_motivo) THEN RAISE EXCEPTION 'Identificador já utilizado.';END IF;
+  RETURN jsonb_build_object('repetido',true);
+ END IF;
+ UPDATE ew_financeiro_interna.horas_industriais SET estornado_em=now(),estornado_por=auth.uid(),estorno_operacao_id=p_operacao_id,estorno_motivo=btrim(p_motivo) WHERE empresa_id=p_empresa_id AND operacao_id=p_registro_id AND estornado_em IS NULL;
+ IF NOT FOUND THEN RAISE EXCEPTION 'Registro ativo indisponível.';END IF;
+ RETURN jsonb_build_object('repetido',false);
+END $function$;
+REVOKE ALL ON FUNCTION public.ew_industrial_estornar_horas(p_empresa_id uuid, p_operacao_id uuid, p_registro_id uuid, p_motivo text) FROM PUBLIC,anon,authenticated,service_role;
+CREATE OR REPLACE FUNCTION public.ew_industrial_registrar_horas(p_empresa_id uuid, p_operacao_id uuid, p_galpao_id uuid, p_data date, p_minutos bigint, p_motivo text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+DECLARE h ew_financeiro_interna.horas_industriais%ROWTYPE;
+BEGIN
+ PERFORM ew_financeiro_interna.exigir_rh(p_empresa_id,'rh.horas');
+ IF auth.uid() IS NULL OR p_operacao_id IS NULL OR p_data IS NULL OR p_data>(now() AT TIME ZONE 'America/Recife')::date OR p_minutos IS NULL OR p_minutos NOT BETWEEN 0 AND 10000000 OR length(btrim(coalesce(p_motivo,''))) NOT BETWEEN 5 AND 300 THEN RAISE EXCEPTION 'Dados de horas inválidos.';END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended(p_empresa_id::text||'|HORAS|'||p_operacao_id::text,0));
+ SELECT * INTO h FROM ew_financeiro_interna.horas_industriais WHERE empresa_id=p_empresa_id AND operacao_id=p_operacao_id;
+ IF FOUND THEN
+  IF h.galpao_id IS DISTINCT FROM p_galpao_id OR h.data_trabalho IS DISTINCT FROM p_data OR h.minutos IS DISTINCT FROM p_minutos OR h.motivo IS DISTINCT FROM btrim(p_motivo) THEN RAISE EXCEPTION 'Identificador já utilizado.';END IF;
+  RETURN jsonb_build_object('repetido',true);
+ END IF;
+ PERFORM 1 FROM public.ew_locais_fisicos WHERE empresa_id=p_empresa_id AND id=p_galpao_id AND ativo FOR SHARE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'Local ativo indisponível.';END IF;
+ INSERT INTO ew_financeiro_interna.horas_industriais(empresa_id,operacao_id,galpao_id,data_trabalho,minutos,motivo,criado_por) VALUES(p_empresa_id,p_operacao_id,p_galpao_id,p_data,p_minutos,btrim(p_motivo),auth.uid());
+ RETURN jsonb_build_object('repetido',false);
+END $function$;
+REVOKE ALL ON FUNCTION public.ew_industrial_registrar_horas(p_empresa_id uuid, p_operacao_id uuid, p_galpao_id uuid, p_data date, p_minutos bigint, p_motivo text) FROM PUBLIC,anon,authenticated,service_role;
+
 SET test.uid='00000000-0000-0000-0000-000000000099';
 SET test.perm='yes';
 SET test.fail_custo='no';
 DO $$
-DECLARE e uuid:='00000000-0000-0000-0000-000000000001'; b uuid:=gen_random_uuid(); u uuid:=auth.uid(); o uuid:=gen_random_uuid(); local uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); rev uuid:=gen_random_uuid(); mat uuid:=gen_random_uuid(); l1 uuid:=gen_random_uuid(); l2 uuid:=gen_random_uuid(); m1 uuid:=gen_random_uuid(); m2 uuid:=gen_random_uuid(); it1 uuid:=gen_random_uuid(); it2 uuid:=gen_random_uuid(); f1 uuid:=gen_random_uuid(); f2 uuid:=gen_random_uuid(); tr uuid:=gen_random_uuid(); tr2 uuid:=gen_random_uuid(); tr_op uuid:=gen_random_uuid(); tr_id uuid; ev uuid; ev2 uuid; frag uuid; consumo uuid:=gen_random_uuid(); op uuid:=gen_random_uuid(); lib uuid:=gen_random_uuid(); rom uuid:=gen_random_uuid(); forn uuid:=gen_random_uuid(); sol uuid; cot uuid; ped uuid; rec1 uuid; rec2 uuid; fat uuid; folha uuid:=gen_random_uuid(); energia uuid:=gen_random_uuid(); centro uuid:=gen_random_uuid(); rateio_folha uuid; rateio_energia uuid; op_folha uuid:=gen_random_uuid(); inst uuid; instop uuid:=gen_random_uuid(); fatop uuid:=gen_random_uuid(); est uuid:=gen_random_uuid(); z uuid:=gen_random_uuid(); r jsonb; negado boolean; hoje date:=(clock_timestamp() AT TIME ZONE 'America/Recife')::date; h timestamptz:=clock_timestamp()-interval '1 minute';
+DECLARE e uuid:='00000000-0000-0000-0000-000000000001'; b uuid:=gen_random_uuid(); u uuid:=auth.uid(); o uuid:=gen_random_uuid(); local uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); rev uuid:=gen_random_uuid(); mat uuid:=gen_random_uuid(); l1 uuid:=gen_random_uuid(); l2 uuid:=gen_random_uuid(); m1 uuid:=gen_random_uuid(); m2 uuid:=gen_random_uuid(); it1 uuid:=gen_random_uuid(); it2 uuid:=gen_random_uuid(); f1 uuid:=gen_random_uuid(); f2 uuid:=gen_random_uuid(); tr uuid:=gen_random_uuid(); tr2 uuid:=gen_random_uuid(); tr_op uuid:=gen_random_uuid(); tr_id uuid; ev uuid; ev2 uuid; frag uuid; consumo uuid:=gen_random_uuid(); op uuid:=gen_random_uuid(); lib uuid:=gen_random_uuid(); rom uuid:=gen_random_uuid(); forn uuid:=gen_random_uuid(); sol uuid; cot uuid; ped uuid; rec1 uuid; rec2 uuid; fat uuid; folha uuid:=gen_random_uuid(); energia uuid:=gen_random_uuid(); centro uuid:=gen_random_uuid(); horas_op uuid:=gen_random_uuid(); horas_est uuid:=gen_random_uuid(); rateio_folha uuid; rateio_energia uuid; op_folha uuid:=gen_random_uuid(); inst uuid; instop uuid:=gen_random_uuid(); fatop uuid:=gen_random_uuid(); est uuid:=gen_random_uuid(); z uuid:=gen_random_uuid(); r jsonb; negado boolean; hoje date:=(clock_timestamp() AT TIME ZONE 'America/Recife')::date; h timestamptz:=clock_timestamp()-interval '1 minute';
 BEGIN
  INSERT INTO public.usuarios_empresas VALUES(u,e),(u,b);
  INSERT INTO public.obras(id,empresa_id,nome,codigo) VALUES(o,e,'Obra sintética homologação','HOMOLOG');
@@ -953,7 +1028,7 @@ BEGIN
  -- Compra real no mesmo cenário. O espelho de custo ainda é sintético.
  INSERT INTO public.ew_fornecedores VALUES(forn,e,'Fornecedor integrado',true);
  INSERT INTO public.ew_materiais_variacoes VALUES(mat,e,true,'perfil',NULL);
- INSERT INTO public.ew_locais_fisicos VALUES(e,'IMBIRIBEIRA',true),(e,'AFOGADOS',true);
+ INSERT INTO public.ew_locais_fisicos(empresa_id,nome,ativo,id) VALUES(e,'IMBIRIBEIRA',true,gen_random_uuid()),(e,'AFOGADOS',true,centro);
  r:=public.ew_compras_criar_solicitacao(e,NULL,local,jsonb_build_array(jsonb_build_object('chave','A','variacao_id',mat,'quantidade',10,'unidade','BARRA','comprimento_mm',6000)),'Compra integrada',gen_random_uuid());sol:=(r->>'id')::uuid;
  r:=public.ew_compras_criar_cotacao(sol,forn,'[{"chave":"A","preco_unitario_centavos":10000}]',gen_random_uuid());cot:=(r->>'id')::uuid;
  IF (r->>'total_centavos')::bigint IS DISTINCT FROM 100000 THEN RAISE EXCEPTION 'Cotação integrada';END IF;
@@ -1015,6 +1090,11 @@ BEGIN
  r:=public.ew_resultados_gerenciais(e,hoje,hoje);
  IF (r->>'fabricacao_centavos')::bigint IS DISTINCT FROM 100000 OR (r->>'instalacao_centavos')::bigint IS DISTINCT FROM 20000 OR (r->>'material_centavos')::bigint IS DISTINCT FROM 20000 THEN RAISE EXCEPTION 'Receita ou custo duplicado: %',r;END IF;
  IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'obras') a WHERE a->>'obra_id'=o::text AND (a->>'faturamento_centavos')::bigint=120000 AND (a->>'material_centavos')::bigint=20000) THEN RAISE EXCEPTION 'Contribuição material da obra não conciliada';END IF;
+ -- RH registra horas da fábrica, não gera despesa adicional nem atribuição individual por obra.
+ r:=public.ew_industrial_registrar_horas(e,horas_op,centro,hoje,480,'Jornada da fábrica piloto');
+ IF r->>'repetido' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'Registro RH inicial';END IF;
+ r:=public.ew_industrial_registrar_horas(e,horas_op,centro,hoje,480,'Jornada da fábrica piloto');
+ IF r->>'repetido' IS DISTINCT FROM 'true' OR (SELECT sum(minutos) FROM ew_financeiro_interna.horas_industriais WHERE empresa_id=e AND galpao_id=centro AND estornado_em IS NULL) IS DISTINCT FROM 480 THEN RAISE EXCEPTION 'Duplicidade homem-hora';END IF;
  -- Apropriação real dos custos industriais da mesma liberação.
  PERFORM public.ew_dre_reconhecer_material(e,consumo,fat,gen_random_uuid(),20000,'Material da obra faturada');
  INSERT INTO ew_financeiro_interna.titulos(id,empresa_id,tipo,origem_tipo,cancelado_em,competencia,categoria,centro_custo,valor_centavos,descricao,galpao_id) VALUES
@@ -1032,6 +1112,9 @@ BEGIN
  IF (r->'classes'->>'CUSTO_MAO_OBRA')::bigint IS DISTINCT FROM 30000 OR (r->'classes'->>'CUSTO_INDIRETO')::bigint IS DISTINCT FROM 10000 THEN RAISE EXCEPTION 'Rateio duplicou despesas DRE';END IF;
  PERFORM public.ew_rateio_industrial_estornar(e,rateio_folha,gen_random_uuid(),'Estorno rateio folha');
  PERFORM public.ew_rateio_industrial_estornar(e,rateio_energia,gen_random_uuid(),'Estorno rateio energia');
+ PERFORM public.ew_industrial_estornar_horas(e,horas_est,horas_op,'Estorno jornada piloto');
+ r:=public.ew_industrial_estornar_horas(e,horas_est,horas_op,'Estorno jornada piloto');
+ IF r->>'repetido' IS DISTINCT FROM 'true' OR NOT EXISTS(SELECT 1 FROM ew_financeiro_interna.horas_industriais WHERE empresa_id=e AND operacao_id=horas_op AND minutos=480 AND estornado_em IS NOT NULL) THEN RAISE EXCEPTION 'Histórico RH não preservado';END IF;
  PERFORM public.ew_cancelar_faturamento_financeiro(e,inst,'Estorno instalação homologação');
  IF NOT EXISTS(SELECT 1 FROM public.ew_obra_faturamentos WHERE id=inst AND cancelado_em IS NOT NULL) THEN RAISE EXCEPTION 'Histórico instalação perdido';END IF;
  PERFORM public.ew_cancelar_faturamento_financeiro(e,fat,'Estorno homologação');
