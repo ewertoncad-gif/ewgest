@@ -4,6 +4,8 @@ on:
     paths:
       - 'database/test_support/20261128_proposta_homologacao_faturamento_fracionado.sql'
       - 'scripts/test-homologacao-faturamento-fracionado-schema.sql'
+      - 'database/test_support/20261128_proposta_homologacao_cancelamento_financeiro.sql'
+      - 'scripts/test-homologacao-cancelamento-financeiro.sql'
       - '.github/workflows/homologacao-faturamento-fracionado-schema.yml'
 jobs:
   schema:
@@ -27,3 +29,8 @@ jobs:
         env:
           PGPASSWORD: fixture_only
         run: psql -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-faturamento-fracionado-schema.sql
+
+      - name: Cancelamento e consulta por empresa (autorização sintética)
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-cancelamento-financeiro.sql
