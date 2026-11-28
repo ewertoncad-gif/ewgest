@@ -125,3 +125,17 @@ BEGIN
  RETURN jsonb_build_object('dre_registrado',d,'rateado_validado_centavos',r->'rateado_centavos','origens_divergentes_centavos',r->'origens_divergentes_centavos','rateios_pendentes',r->'rateios_pendentes','vinculos_divergentes',r->'vinculos_divergentes','resultado_provisorio',((r->>'rateios_pendentes')::bigint>0 OR (r->>'vinculos_divergentes')::bigint>0 OR (r->>'industrial_classificado_centavos')::bigint>(r->>'rateado_centavos')::bigint));
 END;$fn$;
 REVOKE ALL ON FUNCTION ew_financeiro_interna.dre_conciliacao_industrial(uuid,date,date) FROM PUBLIC,anon,authenticated,service_role;
+
+-- Proposta conservadora: título já identificado como custo de origem industrial não
+-- volta a aceitar rateio automaticamente após desvinculação; exigir nova conciliação.
+CREATE FUNCTION ew_financeiro_interna.guardar_rateio_reconciliacao()
+RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fn$
+BEGIN
+ IF EXISTS(SELECT 1 FROM ew_financeiro_interna.vinculos_origens_industriais v WHERE v.empresa_id=NEW.empresa_id AND v.titulo_id=NEW.titulo_id)
+ AND NOT EXISTS(SELECT 1 FROM ew_financeiro_interna.vinculos_origens_industriais v WHERE v.empresa_id=NEW.empresa_id AND v.titulo_id=NEW.titulo_id AND v.estornado_em IS NULL) THEN
+  RAISE EXCEPTION 'Título industrial desvinculado; reconcilie a origem antes de ratear';
+ END IF;
+ RETURN NEW;
+END;$fn$;
+CREATE TRIGGER guardar_rateio_reconciliacao BEFORE INSERT ON ew_financeiro_interna.rateios_industriais FOR EACH ROW EXECUTE FUNCTION ew_financeiro_interna.guardar_rateio_reconciliacao();
+REVOKE ALL ON FUNCTION ew_financeiro_interna.guardar_rateio_reconciliacao() FROM PUBLIC,anon,authenticated,service_role;
