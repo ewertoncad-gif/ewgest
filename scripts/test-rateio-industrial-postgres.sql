@@ -474,3 +474,11 @@ BEGIN
  IF NOT negado THEN RAISE EXCEPTION 'estorno indevido de devolução com manutenção posterior';END IF;
 END $$;
 SELECT 'OK: estorno de avaria automática, restauração da custódia e bloqueio de dependências' AS resultado;
+
+\ir ../database/proposals/20261128_indicadores_manutencao_v462964.sql
+SET test.tools='yes';
+DO $$ DECLARE e uuid:='00000000-0000-0000-0000-000000000001';r jsonb; BEGIN
+ r:=public.ew_ferramentas_ocorrencias_consultar(e);
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'historico') x WHERE x->>'local' IS NOT NULL AND (x->>'custo_centavos')::bigint=12345) THEN RAISE EXCEPTION 'Local histórico ausente';END IF;
+END $$;
+SELECT 'OK: local histórico da manutenção' AS resultado;
