@@ -61,5 +61,15 @@ jobs:
           psql -XqAt -d ewgest_instalacao_restore_ci -v ON_ERROR_STOP=1 -f scripts/test-homologacao-instalacao-integridade.sql > "$work/depois"
           diff -u "$work/antes" "$work/depois"
           echo "PASS: restauração lógica, históricos e ACL de funções equivalentes"
+  recovery-offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Verificar contrato de recuperação Auth e objetos Storage sintéticos
         run: node scripts/test-homologacao-instalacao-recuperacao-arquivos.mjs --self-test
