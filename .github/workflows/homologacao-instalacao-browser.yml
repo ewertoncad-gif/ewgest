@@ -43,3 +43,18 @@ jobs:
       - run: npm install --no-save --ignore-scripts playwright@1.56.1 pg@8.16.3
       - run: npx playwright install --with-deps chromium
       - run: node scripts/test-homologacao-instalacao-browser.mjs
+      - name: Backup e restauração com conferência de integridade
+        env:
+          PGPASSWORD: fixture_only
+        run: |
+          set -euo pipefail
+          export PGHOST=127.0.0.1 PGUSER=postgres
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          psql -XqAt -d ewgest_instalacao_ci -v ON_ERROR_STOP=1 -f scripts/test-homologacao-instalacao-integridade.sql > "$work/antes"
+          pg_dump -Fc -d ewgest_instalacao_ci -f "$work/backup.dump"
+          createdb ewgest_instalacao_restore_ci
+          pg_restore --exit-on-error -d ewgest_instalacao_restore_ci "$work/backup.dump"
+          psql -XqAt -d ewgest_instalacao_restore_ci -v ON_ERROR_STOP=1 -f scripts/test-homologacao-instalacao-integridade.sql > "$work/depois"
+          diff -u "$work/antes" "$work/depois"
+          echo "PASS: restauração lógica, históricos e ACL de funções equivalentes"

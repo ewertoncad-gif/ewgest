@@ -1,5 +1,6 @@
 \set ON_ERROR_STOP on
 BEGIN;
+DO $ BEGIN IF current_database() IS DISTINCT FROM 'ewgest_instalacao_ci' THEN RAISE EXCEPTION 'Fixture exclusiva do banco descartável ewgest_instalacao_ci';END IF;END $;
 -- Only after the operational fixture, in a separate disposable database.
 SET test.uid='00000000-0000-0000-0000-000000000099';
 SET test.perm='yes';

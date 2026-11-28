@@ -1,0 +1,10 @@
+# Gate de recuperação — PR 219 (somente homologação)
+
+A aprovação do CI não autoriza implantação. O ensaio usa PostgreSQL local descartável, sem dados da GVG, e restaura o dump lógico em outro banco do mesmo serviço. Compara contagens e fingerprints de oito tabelas financeiras, históricos, invariantes e ACL de funções. Não testa Auth, Storage, segredos, disponibilidade regional, restauração em outro servidor ou PITR.
+
+## Gates antes da implantação
+- CI verde no SHA final; revisar logs de concorrência, SQLSTATE 40P01 e tempos.
+- Revisão de proprietário sem login, grants, RLS, flags reais dos oito níveis, isolamento de empresas e revogação de sessão em ambiente de homologação real.
+- Backup completo autorizado, incluindo banco, Auth e Storage; restauração isolada, verificação de anexos, chaves e integridade, RPO/RTO medidos e aceitos.
+- Homologação humana pelos setores RH, almoxarifado, compras, técnico, fabricação, expedição e financeiro, com obra de teste do início ao fim.
+- Plano de reversão aprovado, janela e responsável identificados. PR 186 continua bloqueado. Não executar migrações de produção nem mesclar por aprovação automática.
