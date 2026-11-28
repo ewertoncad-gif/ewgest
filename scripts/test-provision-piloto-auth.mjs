@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {readFile} from 'node:fs/promises';
+const path='scripts/provision-piloto-auth.mjs';
+const check=spawnSync(process.execPath,['--check',path],{encoding:'utf8'});
+assert.equal(check.status,0,check.stderr);
+const wrong=spawnSync(process.execPath,[path],{env:{...process.env,EWGEST_PILOT_PROJECT_REF:'knsmefqcdvxacvdauezu'},encoding:'utf8'});
+assert.notEqual(wrong.status,0);
+assert.match(wrong.stderr,/Somente projeto isolado/);
+const content=await readFile(path,'utf8');
+assert.ok(content.includes('/auth/v1/admin/users')&&content.includes("'wx',0o600")&&!/INSERT INTO auth\\.users/i.test(content.replace(/\\/\\/[^\\n]*/g,'')));
+console.log('PASS: validação estática do provisionador, bloqueio do projeto de produção, sem criação real nesta fixture.');
