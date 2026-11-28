@@ -11,30 +11,20 @@ CREATE TABLE public.ew_niveis_permissoes(empresa_id uuid,nivel smallint,chave te
 CREATE TABLE public.ew_sessoes_unicas(usuario_id uuid PRIMARY KEY,sessao_auth_id uuid);
 CREATE TABLE public.esquadrias(id uuid PRIMARY KEY,empresa_id uuid,quantidade integer,qtd_liberada integer,descricao text);
 CREATE TABLE public.liberacoes_corte(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),esquadria_id uuid,quantidade integer,data_liberacao date,usuario_id uuid,fabrica text,tipo_componente text,cancelado_em timestamptz);
-CREATE OR REPLACE FUNCTION public.ew_exigir_permissao(p_chave text)
- RETURNS void
- LANGUAGE plpgsql
- SECURITY DEFINER
+CREATE OR REPLACE FUNCTION public.ew_sessao_eh_atual()
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
  SET search_path TO ''
 AS $function$
- BEGIN
- IF NOT public.ew_pode_atual(p_chave) THEN
-  RAISE EXCEPTION 'PERMISSAO_NEGADA: acesso % não autorizado para seu nível.',p_chave;
- END IF;
- END;
+ select (select auth.uid()) is not null
+ and nullif((select auth.jwt())->>'session_id','') is not null
+ and exists (
+  select 1 from public.ew_sessoes_unicas s where s.usuario_id=(select auth.uid())
+    and s.sessao_auth_id=((select auth.jwt())->>'session_id')::uuid
+ );
 $function$;
-CREATE OR REPLACE FUNCTION public.ew_exigir_sessao_atual()
- RETURNS void
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO ''
-AS $function$
-begin
- if (select auth.uid()) is null or not public.ew_sessao_eh_atual() then
-   raise exception 'EWGEST_SESSAO_SUBSTITUIDA: esta conta está conectada em outro dispositivo.'
-     using errcode='P0001';
- end if;
-end;$function$;
+
 CREATE OR REPLACE FUNCTION public.ew_pode(p_empresa_id uuid, p_chave text)
  RETURNS boolean
  LANGUAGE sql
@@ -52,6 +42,7 @@ AS $function$
   AND public.ew_sessao_eh_atual()
  );
 $function$;
+
 CREATE OR REPLACE FUNCTION public.ew_pode_atual(p_chave text)
  RETURNS boolean
  LANGUAGE sql
@@ -62,6 +53,33 @@ AS $function$
  WHERE ul.usuario_id=(SELECT auth.uid())
  AND public.ew_pode(ul.empresa_id,p_chave));
 $function$;
+
+CREATE OR REPLACE FUNCTION public.ew_exigir_permissao(p_chave text)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+ BEGIN
+ IF NOT public.ew_pode_atual(p_chave) THEN
+  RAISE EXCEPTION 'PERMISSAO_NEGADA: acesso % não autorizado para seu nível.',p_chave;
+ END IF;
+ END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.ew_exigir_sessao_atual()
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+begin
+ if (select auth.uid()) is null or not public.ew_sessao_eh_atual() then
+   raise exception 'EWGEST_SESSAO_SUBSTITUIDA: esta conta está conectada em outro dispositivo.'
+     using errcode='P0001';
+ end if;
+end;$function$;
+
 CREATE OR REPLACE FUNCTION public.ew_registrar_liberacao_componente(p_esquadria_id uuid, p_quantidade integer, p_data_liberacao date, p_fabrica text, p_componente text)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -120,19 +138,7 @@ begin
   'saldo_marcos',v_e.quantidade-v_frame,'saldo_folhas',v_e.quantidade-v_folhas);
 end;
 $function$;
-CREATE OR REPLACE FUNCTION public.ew_sessao_eh_atual()
- RETURNS boolean
- LANGUAGE sql
- STABLE SECURITY DEFINER
- SET search_path TO ''
-AS $function$
- select (select auth.uid()) is not null
- and nullif((select auth.jwt())->>'session_id','') is not null
- and exists (
-  select 1 from public.ew_sessoes_unicas s where s.usuario_id=(select auth.uid())
-    and s.sessao_auth_id=((select auth.jwt())->>'session_id')::uuid
- );
-$function$;
+
 CREATE OR REPLACE FUNCTION public.registrar_liberacao_corte_fabrica(p_esquadria_id uuid, p_quantidade integer, p_data_liberacao date, p_fabrica text)
  RETURNS jsonb
  LANGUAGE sql
@@ -142,6 +148,7 @@ AS $function$
  select public.ew_registrar_liberacao_componente(
  p_esquadria_id,p_quantidade,p_data_liberacao,p_fabrica,'completo');
 $function$;
+
 INSERT INTO public.ew_niveis_permissoes SELECT '00000000-0000-0000-0000-000000000001'::uuid,v.nivel,v.chave,v.permitido FROM (VALUES
 (1,'auditoria.consultar',true),
 (1,'cadastros.composicao_consultar',true),
