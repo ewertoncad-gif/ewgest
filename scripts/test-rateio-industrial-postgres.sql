@@ -381,3 +381,15 @@ BEGIN
  IF has_function_privilege('anon','public.ew_ferramenta_estornar(uuid,uuid,text,uuid,text)','EXECUTE') THEN RAISE EXCEPTION 'acesso indevido';END IF;
 END $$;
 SELECT 'OK: estornos auditáveis, custódia restaurada e histórico preservado' AS resultado;
+
+\ir ../database/proposals/20261128_conferencia_manutencao_v462959.sql
+SET test.perm='yes';
+SET test.rh='yes';
+DO $$
+DECLARE e uuid:='00000000-0000-0000-0000-000000000001';r jsonb;mes date:=date_trunc('month',now() AT TIME ZONE 'America/Recife')::date;
+BEGIN
+ r:=public.ew_industrial_conferencia_mes(e,mes);
+ IF (SELECT coalesce(sum((x->>'manutencao_informada_centavos')::bigint),0) FROM jsonb_array_elements(r->'fabrica') x)<>12345 THEN RAISE EXCEPTION 'manutenção não consolidada corretamente %',r;END IF;
+ IF (SELECT coalesce(sum((x->>'manutencoes_com_custo')::bigint),0) FROM jsonb_array_elements(r->'fabrica') x)<>1 THEN RAISE EXCEPTION 'contagem duplicada';END IF;
+END $$;
+SELECT 'OK: custos de manutenção informados sem duplicação financeira' AS resultado;

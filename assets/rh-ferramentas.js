@@ -50,18 +50,49 @@ function pendenciasPorFuncionario(entregas){
 const estadosTools={DISPONIVEL:'Disponível',AVARIA:'Avariada',MANUTENCAO_PREVENTIVA:'Manutenção preventiva',MANUTENCAO_CORRETIVA:'Manutenção corretiva',EXTRAVIO:'Extraviada'};
 const estadoLabel=k=>estadosTools[k]||'Indisponível';
 const estornoBtn=(tipo,x)=>!x.estorno_id&&perm('ferramentas.estornar')?'<button type="button" class="btn secondary" data-tool-estorno="'+tipo+'" data-romaneio="'+esc(x.id)+'">Estornar</button>':'';
+/* QR de identificação individual EWGEST. QR Model 2, versão 3-L, byte mode, máscara 0. Sem serviço externo. */
+function ferramentaQrMatrix(id){
+ if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))throw Error('Identificador inválido.');
+ const payload='EWGEST:'+id.toLowerCase(),bits=[];
+ const append=(n,len)=>{for(let i=len-1;i>=0;i--)bits.push((n>>>i)&1);};
+ append(4,4);append(payload.length,8);for(const c of payload)append(c.charCodeAt(0),8);
+ append(0,Math.min(4,440-bits.length));while(bits.length%8)bits.push(0);
+ const data=[];for(let i=0;i<bits.length;i+=8)data.push(bits.slice(i,i+8).reduce((a,b)=>(a<<1)|b,0));
+ for(let p=0;data.length<55;p++)data.push(p%2?0x11:0xec);
+ const mul=(a,b)=>{let z=0;while(b){if(b&1)z^=a;b>>>=1;a<<=1;if(a&0x100)a^=0x11d;}return z;};
+ const div=Array(15).fill(0);div[14]=1;let root=1;
+ for(let i=0;i<15;i++){for(let j=0;j<15;j++){div[j]=mul(div[j],root);if(j<14)div[j]^=div[j+1];}root=mul(root,2);}
+ const ecc=Array(15).fill(0);for(const b of data){const factor=b^ecc.shift();ecc.push(0);for(let j=0;j<15;j++)ecc[j]^=mul(div[j],factor);}
+ const stream=[...data,...ecc].flatMap(b=>Array.from({length:8},(_,i)=>(b>>>(7-i))&1));
+ const n=29,m=Array.from({length:n},()=>Array(n).fill(null)),set=(x,y,v)=>{if(x>=0&&x<n&&y>=0&&y<n)m[y][x]=Boolean(v);};
+ for(let i=0;i<n;i++){set(6,i,i%2===0);set(i,6,i%2===0);}
+ for(const [cx,cy] of [[3,3],[25,3],[3,25]])for(let dy=-4;dy<=4;dy++)for(let dx=-4;dx<=4;dx++){const d=Math.max(Math.abs(dx),Math.abs(dy));set(cx+dx,cy+dy,d!==2&&d!==4);}
+ for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++)set(22+dx,22+dy,Math.max(Math.abs(dx),Math.abs(dy))!==1);
+ const format=0x77c4,bit=i=>(format>>>i)&1;
+ for(let i=0;i<=5;i++)set(8,i,bit(i));set(8,7,bit(6));set(8,8,bit(7));set(7,8,bit(8));
+ for(let i=9;i<15;i++)set(14-i,8,bit(i));for(let i=0;i<8;i++)set(n-1-i,8,bit(i));for(let i=8;i<15;i++)set(8,n-15+i,bit(i));set(8,n-8,true);
+ let k=0;for(let right=n-1;right>=1;right-=2){if(right===6)right=5;const up=((right+1)&2)===0;for(let v=0;v<n;v++){const y=up?n-1-v:v;for(let j=0;j<2;j++){const x=right-j;if(m[y][x]===null)set(x,y,Boolean(stream[k++]||0)!==((x+y)%2===0));}}}
+ return m;
+}
+function ferramentaQrSvg(id){
+ const matrix=ferramentaQrMatrix(id),path=matrix.map((row,y)=>row.map((dark,x)=>dark?'M'+(x+4)+' '+(y+4)+'h1v1h-1z':'').join('')).join('');
+ return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 37 37" role="img" aria-label="QR de identificação da ferramenta" shape-rendering="crispEdges"><rect width="37" height="37" fill="#fff"/><path fill="#000" d="'+path+'"/></svg>';
+}
 function renderTools(r){
  if(!r||!['locais','funcionarios','itens','maletas','entregas','devolucoes'].every(k=>Array.isArray(r[k])))throw Error('Consulta de ferramentas incompleta.');
  const loc=r.locais.map(x=>opt(x.id,x.nome)).join(''),func=r.funcionarios.map(x=>opt(x.id,x.matricula+' · '+x.nome)).join(''),mal=r.itens.filter(x=>x.tipo==='MALETA'),livres=r.itens.filter(x=>!x.entrega_id&&r.estados[x.id]==='DISPONIVEL'),mopts=mal.map(x=>opt(x.id,x.codigo+' · '+x.nome)).join('');
  el('toolConteudo').innerHTML='<p class="hint">Cada componente possui código individual. A maleta não implica saída automática de seu conteúdo; selecione exatamente o que está entregando.</p>'+
  (perm('ferramentas.cadastrar')?form('toolCad','Cadastrar máquina, ferramenta ou componente',select('toolLocal','Local de guarda',loc)+label('toolCodigo','Código individual','text','maxlength="50"')+label('toolNome','Descrição','text','maxlength="150"')+select('toolTipo','Tipo',['MAQUINA','FERRAMENTA','BATERIA','CARREGADOR','MALETA','ACESSORIO'].map(x=>opt(x,x)).join('')),'Cadastrar')+
  (mal.length?form('toolMal','Composição padrão da maleta',select('toolMalId','Maleta',mopts)+'<div id="toolMalItens"></div>','Salvar composição'):''):'')+
- table(['Código','Descrição','Tipo','Local de guarda','Responsável','Estado operacional'],r.itens.map(x=>cells([x.codigo,x.nome,x.tipo,x.local,x.responsavel||'Almoxarifado',estadoLabel(r.estados[x.id])])))+
+ '<div class="section panel"><label>Identificar ferramenta por código ou QR<input id="toolIdentificar" placeholder="Código individual ou EWGEST:identificador"></label><p id="toolIdentStatus" role="status"></p></div><div id="toolCadastroLista">'+table(['Código','Descrição','Tipo','Local de guarda','Responsável','Estado operacional','Etiqueta'],r.itens.map(x=>'<tr data-tool-item="'+esc(x.id)+'">'+[x.codigo,x.nome,x.tipo,x.local,x.responsavel||'Almoxarifado',estadoLabel(r.estados[x.id])].map(v=>'<td>'+esc(v)+'</td>').join('')+'<td><button type="button" class="btn secondary" data-tool-qr="'+esc(x.id)+'">QR Code</button></td></tr>'))+'</div>'+
  (perm('ferramentas.ocorrencias')?form('toolOcorr','Registrar avaria, manutenção ou extravio',select('toolOcItem','Item',r.itens.map(x=>opt(x.id,x.codigo+' · '+x.nome+' · '+estadoLabel(r.estados[x.id]))).join(''))+select('toolOcEstado','Novo estado',Object.entries(estadosTools).map(([k,v])=>opt(k,v)).join(''))+label('toolOcMotivo','Justificativa','text','minlength="5" maxlength="300"')+label('toolOcCusto','Custo efetivo da manutenção (R$)','number','min="0" max="1000000000" step="0.01" value="0"')+'<p class="hint">Custo apenas ao encerrar manutenção; registro informativo, não gera contas a pagar nem altera a DRE.</p>','Registrar ocorrência'):'')+
  '<h2>Histórico de ocorrências</h2>'+table(['Código','Item','Estado','Justificativa','Data','Custo registrado'],r.ocorrencias.map(x=>cells([x.codigo,x.nome,estadoLabel(x.estado),x.motivo,x.criado_em,x.custo_centavos==null?'—':brl(x.custo_centavos)])))+
  (perm('ferramentas.entregar')?form('toolEntrega','Entrega de ferramentas e máquinas',select('toolFunc','Funcionário',func)+label('toolMotivo','Destino / finalidade','text','minlength="5" maxlength="300"')+'<label>Filtrar kit<select id="toolKit">'+opt('','Todos os itens disponíveis')+mopts+'</select></label><p class="hint">Itens já marcados permanecem visíveis ao trocar o filtro.</p><p id="toolSelecionados" role="status" aria-live="polite"></p><div id="toolEntregaItens">'+checkList(livres,'data-tool-entrega')+'</div>','Registrar entrega'):'')+
  '<h2>Pendências por funcionário</h2>'+table(['Matrícula','Funcionário','Romaneios','Quantidade','Itens sob responsabilidade'],pendenciasPorFuncionario(r.entregas).map(g=>cells([g.matricula,g.nome,g.romaneios.join(', '),g.itens.length,g.itens.join(' | ')])))+
  '<h2>Romaneios de entrega</h2>'+table(['Número','Funcionário','Data','Itens pendentes','Situação','Ações'],r.entregas.map(x=>'<tr>'+[x.numero,x.funcionario_nome,x.criado_em,x.pendentes.length+' de '+x.itens.length,x.estorno_id?'Estornado':'Ativo'].map(v=>'<td>'+esc(v)+'</td>').join('')+'<td><button class="btn secondary" type="button" data-tool-print="'+esc(x.id)+'">Imprimir entrega</button> '+(!x.estorno_id&&x.pendentes.length&&perm('ferramentas.devolver')?'<button type="button" class="btn secondary" data-tool-return="'+esc(x.id)+'">Devolver itens</button>':'')+' '+estornoBtn('ENTREGA',x)+'</td></tr>'))+'<div id="toolReturnPane"></div><h2>Romaneios de devolução</h2>'+table(['Número','Entrega original','Data','Itens','Situação','Ação'],r.devolucoes.map(x=>'<tr>'+[x.numero,r.entregas.find(e=>e.id===x.entrega_id)?.numero,x.criado_em,x.itens.length,x.estorno_id?'Estornado':'Ativo'].map(v=>'<td>'+esc(v)+'</td>').join('')+'<td><button type="button" class="btn secondary" data-tool-returnprint="'+esc(x.id)+'">Imprimir devolução</button> '+estornoBtn('DEVOLUCAO',x)+'</td></tr>'))+'<h2>Histórico de estornos</h2>'+table(['Tipo','Romaneio','Justificativa','Data'],(r.estornos||[]).map(x=>cells([x.tipo,(x.tipo==='ENTREGA'?r.entregas:r.devolucoes).find(t=>t.id===x.romaneio_id)?.numero,x.motivo,x.criado_em])));
+ const filtrarIdentificacao=()=>{const raw=val('toolIdentificar'),query=raw.toUpperCase(),id=raw.replace(/^EWGEST:/i,'').toLowerCase();let n=0;for(const row of el('toolCadastroLista').querySelectorAll('[data-tool-item]')){const item=r.itens.find(x=>x.id===row.dataset.toolItem);const ok=!query||item.codigo.toUpperCase().includes(query)||item.id===id;row.hidden=!ok;if(ok)n++;}el('toolIdentStatus').textContent=n+' ferramenta(s) encontrada(s).';};
+ el('toolIdentificar').oninput=filtrarIdentificacao;el('toolIdentificar').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();filtrarIdentificacao();}};
+ for(const b of el('toolCadastroLista').querySelectorAll('[data-tool-qr]'))b.onclick=()=>{const item=r.itens.find(x=>x.id===b.dataset.toolQr);if(!valid(scope)||!item)return;const w=window.open('','_blank');if(!w){status(scope,'Autorize a abertura de janelas para imprimir.');return;}w.opener=null;w.document.write('<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Etiqueta de ferramenta</title><style>body{font:12px Arial}.etiqueta{width:52mm;min-height:38mm;text-align:center;border:1px solid #555;padding:2mm;box-sizing:border-box;overflow-wrap:anywhere}.etiqueta svg{width:30mm;height:30mm}button{margin:10px}@media print{button{display:none}}</style></head><body><div class="etiqueta"><strong>'+esc(item.codigo)+'</strong><div>'+ferramentaQrSvg(item.id)+'</div><div>'+esc(item.nome)+'</div></div><button id="print" type="button">Imprimir etiqueta</button></body></html>');w.document.close();w.document.getElementById('print').onclick=()=>w.print();};
  if(el('toolOcEstado')){
  const atualizaCusto=()=>{const pode=val('toolOcEstado')==='DISPONIVEL'&&['MANUTENCAO_PREVENTIVA','MANUTENCAO_CORRETIVA'].includes(r.estados[val('toolOcItem')]);el('toolOcCusto').disabled=!pode;if(!pode)el('toolOcCusto').value='0';};
  el('toolOcEstado').onchange=atualizaCusto;el('toolOcItem').onchange=atualizaCusto;atualizaCusto();
