@@ -1651,6 +1651,27 @@ BEGIN
 END $fn$;
 REVOKE ALL ON FUNCTION public.ew_instalacao_previa_area(uuid,uuid,uuid[],date,date),public.ew_instalacao_ratear_area(uuid,uuid,uuid,uuid[],date,date,jsonb,text) FROM PUBLIC,anon,authenticated,service_role;
 
+-- Consolidated contribution, not accounting net profit. Uses recognized material and valid allocations.
+CREATE FUNCTION public.ew_rentabilidade_obra_piloto(p_empresa uuid,p_obra uuid,p_inicio date,p_fim date) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $fn$
+DECLARE ind jsonb;ins jsonb;dre jsonb;linha jsonb;fab bigint;inst bigint;mat bigint;industrial bigint;serv bigint;resultado bigint;duplicados bigint;
+BEGIN
+ PERFORM ew_financeiro_interna.exigir_resultado(p_empresa,false,false);
+ IF NOT EXISTS(SELECT 1 FROM public.obras WHERE empresa_id=p_empresa AND id=p_obra) THEN RAISE EXCEPTION 'Obra indisponível';END IF;
+ ind:=public.ew_rateio_industrial_consultar(p_empresa,p_inicio,p_fim);
+ ins:=public.ew_instalacao_consultar(p_empresa,p_obra,p_inicio,p_fim);
+ dre:=public.ew_dre_consultar(p_empresa,p_inicio,p_fim);
+ SELECT j INTO linha FROM jsonb_array_elements(ind->'obras') j WHERE j->>'obra_id'=p_obra::text;
+ fab:=coalesce((linha->>'receita_centavos')::bigint,0);mat:=coalesce((linha->>'material_centavos')::bigint,0);industrial:=coalesce((linha->>'rateio_centavos')::bigint,0);
+ serv:=(ins->>'centavos')::bigint;
+ SELECT coalesce(sum(round(valor_total*100)::bigint),0)::bigint INTO inst FROM public.ew_obra_faturamentos WHERE empresa_id=p_empresa AND obra_id=p_obra AND categoria='instalacao' AND status='emitido' AND cancelado_em IS NULL AND data_faturamento BETWEEN p_inicio AND p_fim;
+ SELECT count(DISTINCT a.titulo_id) INTO duplicados FROM ew_financeiro_interna.instalacao_apropriacoes a JOIN ew_financeiro_interna.rateios_industriais r ON r.empresa_id=a.empresa_id AND r.titulo_id=a.titulo_id AND r.estornado_em IS NULL
+ WHERE a.empresa_id=p_empresa AND a.estornado_em IS NULL AND a.competencia BETWEEN p_inicio AND p_fim AND (a.obra_id=p_obra OR r.obra_id=p_obra);
+ resultado:=CASE WHEN duplicados=0 THEN fab+inst-mat-industrial-serv ELSE NULL END;
+ RETURN jsonb_build_object('obra_id',p_obra,'fabricacao_centavos',fab,'instalacao_centavos',inst,'material_centavos',mat,'industrial_centavos',industrial,'servicos_instalacao_centavos',serv,'resultado_parcial_centavos',resultado,'margem_parcial_percentual',CASE WHEN fab+inst>0 THEN round(resultado::numeric*100/(fab+inst),2) END,
+ 'duplicidades',duplicados,'instalacao_pendentes',ins->'pendentes','rateios_pendentes_empresa',ind->'rateios_pendentes','reconhecimentos_pendentes_empresa',dre->'reconhecimentos_pendentes','manuais_pendentes_empresa',dre->'manuais_pendentes','resultado_parcial',true);
+END $fn$;
+REVOKE ALL ON FUNCTION public.ew_rentabilidade_obra_piloto(uuid,uuid,date,date) FROM PUBLIC,anon,authenticated,service_role;
+
 SET test.uid='00000000-0000-0000-0000-000000000099';
 SET test.perm='yes';
 SET test.fail_custo='no';
@@ -1771,6 +1792,15 @@ BEGIN
  IF NOT negado THEN RAISE EXCEPTION 'Dupla apropriação aceita';END IF;
  r:=public.ew_instalacao_consultar(e,o,date_trunc('month',hoje)::date,hoje);
  IF (r->>'centavos')::bigint IS DISTINCT FROM 8000 OR (r->>'pendentes')::bigint IS DISTINCT FROM 0 THEN RAISE EXCEPTION 'Custo por obra divergente: %',r;END IF;
+ r:=public.ew_rentabilidade_obra_piloto(e,o,hoje,hoje);
+ IF (r->>'fabricacao_centavos')::bigint IS DISTINCT FROM 100000 OR (r->>'instalacao_centavos')::bigint IS DISTINCT FROM 20000 OR (r->>'material_centavos')::bigint IS DISTINCT FROM 20000 OR (r->>'industrial_centavos')::bigint IS DISTINCT FROM 40000 OR (r->>'servicos_instalacao_centavos')::bigint IS DISTINCT FROM 8000 OR (r->>'resultado_parcial_centavos')::bigint IS DISTINCT FROM 52000 OR (r->>'margem_parcial_percentual')::numeric IS DISTINCT FROM 43.33 THEN RAISE EXCEPTION 'Rentabilidade consolidada divergente %',r;END IF;
+ IF has_function_privilege('anon','public.ew_rentabilidade_obra_piloto(uuid,uuid,date,date)','EXECUTE') OR has_function_privilege('authenticated','public.ew_rentabilidade_obra_piloto(uuid,uuid,date,date)','EXECUTE') THEN RAISE EXCEPTION 'Endpoint candidato exposto';END IF;
+ negado:=false;BEGIN PERFORM public.ew_rentabilidade_obra_piloto(e,gen_random_uuid(),hoje,hoje);EXCEPTION WHEN OTHERS THEN negado:=SQLERRM LIKE 'Obra indisponível%';END;
+ IF NOT negado THEN RAISE EXCEPTION 'Consulta de obra inexistente aceita';END IF;
+ PERFORM set_config('test.perm','no',true);
+ negado:=false;BEGIN PERFORM public.ew_rentabilidade_obra_piloto(e,o,hoje,hoje);EXCEPTION WHEN OTHERS THEN negado:=SQLERRM LIKE 'Sem acesso%' OR SQLERRM LIKE 'Sem permissão%';END;
+ PERFORM set_config('test.perm','yes',true);
+ IF NOT negado THEN RAISE EXCEPTION 'Consulta sem flag aceita';END IF;
  PERFORM public.ew_instalacao_estornar(e,aprop_inst,aprop_est,'Estorno da apropriação piloto');
  r:=public.ew_instalacao_estornar(e,aprop_inst,aprop_est,'Estorno da apropriação piloto');
  IF r->>'repetido' IS DISTINCT FROM 'true' OR NOT EXISTS(SELECT 1 FROM ew_financeiro_interna.instalacao_apropriacoes WHERE id=aprop_inst AND estornado_em IS NOT NULL AND valor_centavos=8000) THEN RAISE EXCEPTION 'Histórico de instalação perdido';END IF;
