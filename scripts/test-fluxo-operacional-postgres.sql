@@ -1028,7 +1028,92 @@ CREATE TABLE ew_romnum_interna.pisos(empresa_id uuid,obra_id uuid PRIMARY KEY,pi
 CREATE TABLE ew_romnum_interna.eventos(id uuid DEFAULT gen_random_uuid(),empresa_id uuid,obra_id uuid,usuario_id uuid,evento text,documento_id uuid,numero text,detalhes jsonb,criado_em timestamptz DEFAULT now());
 CREATE SCHEMA ew_expedicao_interna;
 -- Scenario is explicitly legacy, with no configured component revision.
-CREATE FUNCTION ew_expedicao_interna.estado_item(uuid) RETURNS jsonb LANGUAGE sql STABLE AS $fixture$ SELECT NULL::jsonb $fixture$;
+CREATE TABLE ew_expedicao_interna.revisoes(id uuid PRIMARY KEY,empresa_id uuid,tipologia_id uuid,revisao integer,partes jsonb,UNIQUE(empresa_id,tipologia_id,revisao));
+ALTER TABLE public.saidas_producao ADD COLUMN cancelado_por uuid,ADD COLUMN composicao_revisao_id uuid,ADD COLUMN componente_id text,ADD COLUMN equivalente_expedido numeric;
+ALTER TABLE public.saidas_producao ADD COLUMN componente_nome text;
+-- Real catalog functions, not a synthetic implementation.
+CREATE OR REPLACE FUNCTION ew_expedicao_interna.estado_item(p_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO ''
+AS $function$
+DECLARE e public.esquadrias%rowtype; rev ew_expedicao_interna.revisoes%rowtype; vid uuid; ativos int; legados int; nrevs int;
+ nlib bigint; mlib bigint; flib bigint; p jsonb; pid text; pq integer; peso integer;
+ enviados bigint; saldo bigint; total bigint; completas bigint:=NULL; completas_env bigint:=NULL; eq numeric:=0; partes jsonb:='[]'::jsonb;
+BEGIN
+ SELECT * INTO e FROM public.esquadrias WHERE id=p_id;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ SELECT count(*),count(*) FILTER(WHERE composicao_revisao_id IS NULL),count(DISTINCT composicao_revisao_id)
+ INTO ativos,legados,nrevs FROM public.saidas_producao WHERE esquadria_id=e.id AND cancelado_em IS NULL;
+ IF nrevs>1 OR (legados>0 AND nrevs>0) THEN RAISE EXCEPTION 'Histórico incompatível de composições na esquadria %.',e.codigo;END IF;
+ IF legados>0 THEN RETURN NULL; END IF;
+ IF nrevs=1 THEN
+  SELECT composicao_revisao_id INTO vid FROM public.saidas_producao WHERE esquadria_id=e.id AND cancelado_em IS NULL LIMIT 1;
+  SELECT * INTO rev FROM ew_expedicao_interna.revisoes WHERE id=vid AND empresa_id=e.empresa_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Revisão histórica indisponível.'; END IF;
+ ELSE
+  -- Não reinterpretar faturamentos antigos sem saídas ativas.
+  IF EXISTS(SELECT 1 FROM public.ew_obra_faturamentos_itens i JOIN public.ew_obra_faturamentos h ON h.id=i.faturamento_id
+   WHERE i.esquadria_id=e.id AND h.status='emitido') THEN RETURN NULL;END IF;
+  SELECT * INTO rev FROM ew_expedicao_interna.revisoes WHERE empresa_id=e.empresa_id AND tipologia_id=e.tipologia_id ORDER BY revisao DESC LIMIT 1;
+  IF NOT FOUND THEN RETURN NULL;END IF;
+ END IF;
+ SELECT coalesce(sum(quantidade) FILTER(WHERE tipo_componente IN ('completo','marco')),0),
+        coalesce(sum(quantidade) FILTER(WHERE tipo_componente IN ('completo','folhas')),0)
+ INTO mlib,flib FROM public.liberacoes_corte WHERE esquadria_id=e.id AND cancelado_em IS NULL;
+ nlib:=least(mlib,flib,e.quantidade);
+ FOR p IN SELECT value FROM jsonb_array_elements(rev.partes) LOOP
+  pid:=p->>'id'; pq:=(p->>'quantidade')::integer;peso:=(p->>'peso')::integer;
+  total:=nlib*pq;
+  SELECT coalesce(sum(CASE WHEN tipo='completo' THEN quantidade::bigint*pq WHEN tipo='componente' AND componente_id=pid THEN quantidade ELSE 0 END),0)
+   INTO enviados FROM public.saidas_producao WHERE esquadria_id=e.id AND cancelado_em IS NULL AND composicao_revisao_id=rev.id;
+  IF enviados>total THEN RAISE EXCEPTION 'Saldo de componentes inconsistente na esquadria %.',e.codigo;END IF;
+  saldo:=total-enviados;
+  completas:=least(coalesce(completas,saldo/pq),saldo/pq);
+  completas_env:=least(coalesce(completas_env,enviados/pq),enviados/pq);
+  eq:=eq+enviados::numeric*peso/(10000::numeric*pq);
+  partes:=partes||jsonb_build_array(p||jsonb_build_object('saldo',saldo,'enviado',enviados,'total',total));
+ END LOOP;
+ RETURN jsonb_build_object('esquadria_id',e.id,'revisao_id',rev.id,'revisao',rev.revisao,'partes',partes,'liberadas',nlib,
+ 'completas_disponiveis',completas,'completas_enviadas',completas_env,'equivalente_expedido',eq);
+END;$function$
+;
+CREATE OR REPLACE FUNCTION ew_expedicao_interna.registrar_saida(p_id uuid, p_esquadria uuid, p_tipo text, p_qtd integer, p_data date, p_revisao uuid, p_componente text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+DECLARE e public.esquadrias%rowtype; est jsonb; p jsonb; eq numeric; nome text; u uuid:=auth.uid();
+BEGIN
+ SELECT * INTO e FROM public.esquadrias WHERE id=p_esquadria FOR UPDATE;
+ IF NOT FOUND OR u IS NULL OR NOT public.ew_pode(e.empresa_id,'romaneios.emitir') OR NOT EXISTS(
+ SELECT 1 FROM public.romaneios h WHERE h.id::text=pg_catalog.current_setting('ewgest.romaneio_emissao_id',true)
+ AND h.empresa_id=e.empresa_id AND h.obra_id=e.obra_id AND h.criado_por=u AND h.status='emitido'
+ AND h.criado_em=pg_catalog.transaction_timestamp()) THEN RAISE EXCEPTION 'Saída deve pertencer ao romaneio em emissão.';END IF;
+ IF p_id IS NULL OR p_qtd NOT BETWEEN 1 AND 100000 OR p_data IS NULL OR p_data<date '2000-01-01' OR p_data>current_date
+ OR p_revisao IS NULL OR p_tipo NOT IN ('completo','componente') THEN RAISE EXCEPTION 'Saída inválida.';END IF;
+ IF EXISTS(SELECT 1 FROM public.liberacoes_corte l WHERE l.esquadria_id=e.id AND l.cancelado_em IS NULL)
+  AND p_data<(SELECT min(data_liberacao) FROM public.liberacoes_corte WHERE esquadria_id=e.id AND cancelado_em IS NULL)
+ THEN RAISE EXCEPTION 'Data de saída anterior à liberação.';END IF;
+ -- Evita que uma nova revisão seja salva entre conferência e emissão.
+ PERFORM 1 FROM public.tipologias WHERE id=e.tipologia_id AND empresa_id=e.empresa_id FOR SHARE;
+ est:=ew_expedicao_interna.estado_item(e.id);
+ IF est IS NULL OR (est->>'revisao_id')::uuid IS DISTINCT FROM p_revisao THEN RAISE EXCEPTION 'Composição alterada ou incompatível. Atualize o romaneio.';END IF;
+ IF p_tipo='completo' THEN
+  IF p_componente IS NOT NULL OR p_qtd>(est->>'completas_disponiveis')::bigint THEN RAISE EXCEPTION 'Saldo insuficiente de esquadrias completas.'; END IF;
+  eq:=p_qtd; nome:='Esquadria completa';
+ ELSE
+  SELECT value INTO p FROM jsonb_array_elements(est->'partes') WHERE value->>'id'=p_componente;
+  IF p IS NULL OR p_qtd>(p->>'saldo')::bigint THEN RAISE EXCEPTION 'Componente inválido ou saldo insuficiente.';END IF;
+  eq:=p_qtd::numeric*(p->>'peso')::integer/(10000::numeric*(p->>'quantidade')::integer);nome:=p->>'nome';
+ END IF;
+ INSERT INTO public.saidas_producao(id,esquadria_id,tipo,quantidade,data_saida,usuario_id,composicao_revisao_id,componente_id,componente_nome,equivalente_expedido)
+ VALUES(p_id,e.id,p_tipo,p_qtd,p_data,u,p_revisao,p_componente,nome,eq);
+ RETURN jsonb_build_object('equivalente',eq,'nome',nome);
+END;$function$
+;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA ew_expedicao_interna FROM PUBLIC,anon,authenticated,service_role;
 CREATE FUNCTION ew_romnum_interna.codigo(n bigint) RETURNS text LANGUAGE sql IMMUTABLE STRICT SET search_path='' AS $f$
  SELECT 'RM'||lpad(n::text,greatest(3,length(n::text)),'0')
 $f$;
@@ -1321,7 +1406,7 @@ END;$function$;
 REVOKE ALL ON FUNCTION public.emitir_romaneio_com_saidas(uuid,uuid,date,text,text,text,jsonb) FROM PUBLIC,anon,authenticated,service_role;
 
 -- Cancelamento real, definição do catálogo de restauração; apenas CI descartável.
-ALTER TABLE public.saidas_producao ADD COLUMN cancelado_por uuid,ADD COLUMN composicao_revisao_id uuid,ADD COLUMN componente_id text,ADD COLUMN equivalente_expedido numeric;
+
 ALTER TABLE public.romaneios ADD COLUMN cancelado_por uuid,ADD COLUMN motivo_cancelamento text;
 CREATE TABLE public.ew_romaneios_materiais_saidas(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),empresa_id uuid,obra_id uuid,romaneio_id uuid,romaneio_item_id uuid,movimento_id uuid,variacao_id uuid,comprimento_mm integer,unidade text,quantidade numeric,local_estoque text,peso_kg numeric,criado_por uuid,estorno_movimento_id uuid);
 CREATE OR REPLACE FUNCTION public.cancelar_romaneio_com_estorno(p_romaneio_id uuid, p_motivo text)
@@ -1418,7 +1503,7 @@ SET test.uid='00000000-0000-0000-0000-000000000099';
 SET test.perm='yes';
 SET test.fail_custo='no';
 DO $$
-DECLARE e uuid:='00000000-0000-0000-0000-000000000001'; b uuid:=gen_random_uuid(); u uuid:=auth.uid(); o uuid:=gen_random_uuid(); local uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); rev uuid:=gen_random_uuid(); mat uuid:=gen_random_uuid(); l1 uuid:=gen_random_uuid(); l2 uuid:=gen_random_uuid(); m1 uuid:=gen_random_uuid(); m2 uuid:=gen_random_uuid(); it1 uuid:=gen_random_uuid(); it2 uuid:=gen_random_uuid(); f1 uuid:=gen_random_uuid(); f2 uuid:=gen_random_uuid(); tr uuid:=gen_random_uuid(); tr2 uuid:=gen_random_uuid(); tr_op uuid:=gen_random_uuid(); tr_id uuid; ev uuid; ev2 uuid; frag uuid; consumo uuid:=gen_random_uuid(); op uuid:=gen_random_uuid(); lib uuid:=gen_random_uuid(); rom uuid:=gen_random_uuid(); rom_op uuid:=gen_random_uuid(); rom_mat uuid; perfil_mat uuid:=gen_random_uuid(); mov_mat uuid; forn uuid:=gen_random_uuid(); sol uuid; cot uuid; ped uuid; rec1 uuid; rec2 uuid; fat uuid; folha uuid:=gen_random_uuid(); energia uuid:=gen_random_uuid(); custo_inst uuid:=gen_random_uuid(); centro uuid:=gen_random_uuid(); horas_op uuid:=gen_random_uuid(); horas_est uuid:=gen_random_uuid(); rateio_folha uuid; rateio_energia uuid; op_folha uuid:=gen_random_uuid(); inst uuid; instop uuid:=gen_random_uuid(); fatop uuid:=gen_random_uuid(); est uuid:=gen_random_uuid(); z uuid:=gen_random_uuid(); r jsonb; negado boolean; hoje date:=(clock_timestamp() AT TIME ZONE 'America/Recife')::date; h timestamptz:=clock_timestamp()-interval '1 minute';
+DECLARE e uuid:='00000000-0000-0000-0000-000000000001'; b uuid:=gen_random_uuid(); u uuid:=auth.uid(); o uuid:=gen_random_uuid(); local uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); rev uuid:=gen_random_uuid(); mat uuid:=gen_random_uuid(); l1 uuid:=gen_random_uuid(); l2 uuid:=gen_random_uuid(); m1 uuid:=gen_random_uuid(); m2 uuid:=gen_random_uuid(); it1 uuid:=gen_random_uuid(); it2 uuid:=gen_random_uuid(); f1 uuid:=gen_random_uuid(); f2 uuid:=gen_random_uuid(); tr uuid:=gen_random_uuid(); tr2 uuid:=gen_random_uuid(); tr_op uuid:=gen_random_uuid(); tr_id uuid; ev uuid; ev2 uuid; frag uuid; consumo uuid:=gen_random_uuid(); op uuid:=gen_random_uuid(); lib uuid:=gen_random_uuid(); rom uuid:=gen_random_uuid(); rom_op uuid:=gen_random_uuid(); rom_mat uuid; tip_comp uuid:=gen_random_uuid(); rev_comp uuid:=gen_random_uuid(); esqu_comp uuid:=gen_random_uuid(); rom_comp uuid; rom_comp_op uuid:=gen_random_uuid(); perfil_mat uuid:=gen_random_uuid(); mov_mat uuid; forn uuid:=gen_random_uuid(); sol uuid; cot uuid; ped uuid; rec1 uuid; rec2 uuid; fat uuid; folha uuid:=gen_random_uuid(); energia uuid:=gen_random_uuid(); custo_inst uuid:=gen_random_uuid(); centro uuid:=gen_random_uuid(); horas_op uuid:=gen_random_uuid(); horas_est uuid:=gen_random_uuid(); rateio_folha uuid; rateio_energia uuid; op_folha uuid:=gen_random_uuid(); inst uuid; instop uuid:=gen_random_uuid(); fatop uuid:=gen_random_uuid(); est uuid:=gen_random_uuid(); z uuid:=gen_random_uuid(); r jsonb; negado boolean; hoje date:=(clock_timestamp() AT TIME ZONE 'America/Recife')::date; h timestamptz:=clock_timestamp()-interval '1 minute';
 BEGIN
  INSERT INTO public.usuarios_empresas(usuario_id,empresa_id) VALUES(u,e),(u,b);
  INSERT INTO public.usuarios_login VALUES(u,e,'administrador',true,NULL);
@@ -1553,6 +1638,17 @@ BEGIN
  IF r->>'historico_preservado' IS DISTINCT FROM 'true' OR (r->>'saidas_estornadas')::integer IS DISTINCT FROM 1 OR NOT EXISTS(SELECT 1 FROM public.romaneios WHERE id=rom AND numero='RM001' AND status='cancelado' AND cancelado_em IS NOT NULL) OR NOT EXISTS(SELECT 1 FROM public.saidas_producao sp JOIN public.romaneios_itens ri ON ri.saida_producao_id=sp.id WHERE ri.romaneio_id=rom AND sp.cancelado_em IS NOT NULL) OR ew_romnum_interna.proximo(e,o) IS DISTINCT FROM 3 THEN RAISE EXCEPTION 'Cancelamento de expedição não conciliado: %',r;END IF;
  negado:=false;BEGIN PERFORM public.cancelar_romaneio_com_estorno(rom,'Cancelamento repetido piloto');EXCEPTION WHEN OTHERS THEN negado:=SQLERRM LIKE 'Este romaneio já foi cancelado%';END;
  IF NOT negado THEN RAISE EXCEPTION 'Cancelamento duplicado aceito';END IF;
+ -- Same work, second item with a configured composition; no additional financial recognition.
+ INSERT INTO public.tipologias VALUES(tip_comp,e);
+ INSERT INTO public.esquadrias(id,empresa_id,obra_id,codigo,quantidade,largura_mm,altura_mm,tipologia_id) VALUES(esqu_comp,e,o,'EA-COMP',1,1000,1000,tip_comp);
+ INSERT INTO ew_expedicao_interna.revisoes VALUES(rev_comp,e,tip_comp,1,'[{"id":"marco","nome":"Marco","quantidade":1,"peso":4000},{"id":"folha","nome":"Folha","quantidade":2,"peso":6000}]'::jsonb);
+ PERFORM public.registrar_liberacao_corte_fabrica(esqu_comp,1,hoje,'AFOGADOS');
+ r:=public.emitir_romaneio_com_saidas(rom_comp_op,o,hoje,'Motorista teste','ABC1234','Composição piloto',jsonb_build_array(jsonb_build_object('natureza','esquadria','esquadria_id',esqu_comp,'tipo_saida','componente','quantidade',1,'composicao_revisao_id',rev_comp,'componente_id','folha')));rom_comp:=(r->>'id')::uuid;
+ IF r->>'numero' IS DISTINCT FROM 'RM003' OR (ew_expedicao_interna.estado_item(esqu_comp)->>'equivalente_expedido')::numeric IS DISTINCT FROM 0.3 THEN RAISE EXCEPTION 'Composição não conciliada';END IF;
+ negado:=false;BEGIN PERFORM public.emitir_romaneio_com_saidas(gen_random_uuid(),o,hoje,'Motorista teste','ABC1234','Componente excedente',jsonb_build_array(jsonb_build_object('natureza','esquadria','esquadria_id',esqu_comp,'tipo_saida','componente','quantidade',2,'composicao_revisao_id',rev_comp,'componente_id','folha')));EXCEPTION WHEN OTHERS THEN negado:=SQLERRM LIKE 'Componente inválido ou saldo insuficiente%';END;
+ IF NOT negado OR ew_romnum_interna.proximo(e,o) IS DISTINCT FROM 4 THEN RAISE EXCEPTION 'Excesso de componente ou número consumido';END IF;
+ PERFORM public.cancelar_romaneio_com_estorno(rom_comp,'Estorno componente piloto');
+ IF (ew_expedicao_interna.estado_item(esqu_comp)->>'equivalente_expedido')::numeric IS DISTINCT FROM 0 OR (ew_expedicao_interna.estado_item(esqu_comp)->>'completas_disponiveis')::bigint IS DISTINCT FROM 1 OR NOT EXISTS(SELECT 1 FROM public.saidas_producao WHERE esquadria_id=esqu_comp AND composicao_revisao_id=rev_comp AND cancelado_em IS NOT NULL) THEN RAISE EXCEPTION 'Estorno da composição não preservou saldo e histórico';END IF;
  -- Reversão do consumo antes da transferência. Movimentos físicos são simulados.
  PERFORM ew_compras_interna.custo_estornar_evento(e,l1,ev2,est,u);PERFORM ew_compras_interna.custo_estornar_evento(e,l1,ev2,est,u);
  UPDATE ew_compras_interna.custo_consumos_integrados SET estornado_em=now() WHERE empresa_id=e AND movimento_id=consumo;
