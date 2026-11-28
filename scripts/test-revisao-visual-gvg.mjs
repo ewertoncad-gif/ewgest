@@ -4,7 +4,7 @@ import vm from 'node:vm';
 const app=readFileSync('app.html','utf8'),levels=readFileSync('assets/niveis-acesso.js','utf8'),rh=readFileSync('assets/rh-ferramentas.js','utf8'),hub=readFileSync('assets/cadastros-hub.js','utf8');
 for(const id of ['createUserLevel','userEditLevel']){
  const options=app.match(new RegExp('<select id="'+id+'"[^>]*>([\\s\\S]*?)</select>'))[1];
- const rows=[...options.matchAll(/<option value="(\\d+)"[^>]*>(\\d+) — ([^<]+)<\\/option>/g)].map(x=>[Number(x[1]),Number(x[2]),x[3]]);
+ const rows=[...options.matchAll(/<option value="([0-9]+)"[^>]*>([0-9]+) — ([^<]+)<\/option>/g)].map(x=>[Number(x[1]),Number(x[2]),x[3]]);
  assert.deepEqual(rows.map(x=>x[0]),[1,2,3,4,5,8,6,7]);
  assert.deepEqual(rows.map(x=>x[1]),[1,2,3,4,5,6,7,8]);
  assert.equal(rows[5][2],'RH');
