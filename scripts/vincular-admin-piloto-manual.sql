@@ -25,7 +25,8 @@ BEGIN
   THEN RAISE EXCEPTION 'UID ou confirmação Auth não corresponde à conta autorizada'; END IF;
   LOCK TABLE public.usuarios_login, public.usuarios_empresas IN SHARE ROW EXCLUSIVE MODE;
   IF EXISTS(SELECT 1 FROM public.usuarios_login WHERE usuario_id<>v_uid)
-     OR EXISTS(SELECT 1 FROM public.usuarios_empresas WHERE usuario_id<>v_uid)
+     OR EXISTS(SELECT 1 FROM public.usuarios_empresas m JOIN ew_financeiro_interna.piloto_empresas_sinteticas e ON e.empresa_id=m.empresa_id WHERE m.usuario_id<>v_uid)
+     OR EXISTS(SELECT 1 FROM public.usuarios_empresas WHERE usuario_id=v_uid AND empresa_id<>v_empresa)
      OR EXISTS(SELECT 1 FROM auth.users WHERE email LIKE 'ewgest-pilot-%@example.com')
   THEN RAISE EXCEPTION 'Base já contém vínculos ou tentativa de lote; concilie antes de prosseguir'; END IF;
   IF EXISTS(SELECT 1 FROM public.usuarios_login WHERE usuario_id=v_uid)
