@@ -102,12 +102,32 @@ BEGIN
 END;$fn$;
 
 REVOKE ALL ON FUNCTION ew_financeiro_interna.documental_permitido(uuid),ew_financeiro_interna.fin_consulta_documental(uuid,date,date) FROM PUBLIC,anon,authenticated,service_role;
+-- Minimal source relations for the versioned maintenance reader; no write endpoints exposed.
+CREATE TABLE ew_financeiro_interna.ferramentas(empresa_id uuid,id uuid,codigo text,nome text,PRIMARY KEY(empresa_id,id));
+CREATE TABLE ew_financeiro_interna.ferramentas_ocorrencias(empresa_id uuid,id uuid,item_id uuid,local_id uuid,custo_centavos bigint,criado_em timestamptz,PRIMARY KEY(empresa_id,id));
+CREATE TABLE ew_financeiro_interna.manutencao_conciliacoes(empresa_id uuid,id uuid,ocorrencia_id uuid,titulo_id uuid,motivo text,valor_centavos bigint,criado_em timestamptz,estornado_em timestamptz,estorno_motivo text,PRIMARY KEY(empresa_id,id));
+-- No reconciled occurrences in this load scenario; authoritative state is empty.
+CREATE VIEW ew_financeiro_interna.manutencao_vinculos_estado AS SELECT empresa_id,id,'REVISAR'::text estado FROM ew_financeiro_interna.manutencao_conciliacoes;
+ALTER TABLE ew_financeiro_interna.ferramentas ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ew_financeiro_interna.ferramentas_ocorrencias ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ew_financeiro_interna.manutencao_conciliacoes ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON ew_financeiro_interna.ferramentas,ew_financeiro_interna.ferramentas_ocorrencias,ew_financeiro_interna.manutencao_conciliacoes,ew_financeiro_interna.manutencao_vinculos_estado FROM PUBLIC,anon,authenticated,service_role;
+INSERT INTO ew_financeiro_interna.ferramentas VALUES('00000000-0000-0000-0000-000000000001','80000000-0000-0000-0000-000000000001','M-CI','Ferramenta sintética');
+INSERT INTO ew_financeiro_interna.ferramentas_ocorrencias(empresa_id,id,item_id,custo_centavos,criado_em)
+SELECT '00000000-0000-0000-0000-000000000001',gen_random_uuid(),'80000000-0000-0000-0000-000000000001',1,now() FROM generate_series(1,10000);
+CREATE INDEX instalacao_ci_manutencao ON ew_financeiro_interna.ferramentas_ocorrencias(empresa_id,criado_em DESC,id DESC) WHERE custo_centavos>0;
+ANALYZE ew_financeiro_interna.ferramentas_ocorrencias;
+\ir ../database/test_support/20261128_proposta_homologacao_manutencao_paginada.sql
+\ir ../database/test_support/20261128_proposta_homologacao_capacidades_paginacao.sql
+ALTER FUNCTION public.ew_manutencao_conciliar_pagina(uuid,date,integer,integer) SECURITY DEFINER;
+GRANT EXECUTE ON FUNCTION public.ew_manutencao_conciliar_pagina(uuid,date,integer,integer) TO authenticated;
+
 -- Pilot boundary delegates to the actual versioned financial query; no simulated JSON in the browser.
 CREATE FUNCTION public.ew_fin_empresa_consultar_piloto(p_empresa_id uuid,p_inicio date,p_fim date) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $fn$
 BEGIN
  PERFORM public.ew_exigir_sessao_atual();
  IF auth.uid() IS NULL OR NOT coalesce(public.ew_pode(p_empresa_id,'financeiro.consultar'),false) OR NOT coalesce(public.ew_pode(p_empresa_id,'relatorios.financeiros'),false) THEN RAISE EXCEPTION 'Sem acesso' USING ERRCODE='42501';END IF;
- RETURN ew_financeiro_interna.fin_consulta_documental(p_empresa_id,p_inicio,p_fim);
+ RETURN ew_financeiro_interna.fin_consulta_capacidades(p_empresa_id,p_inicio,p_fim);
 END $fn$;
 REVOKE ALL ON FUNCTION public.ew_fin_empresa_consultar(uuid,date,date),public.ew_fin_empresa_consultar_piloto(uuid,date,date) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.ew_fin_empresa_consultar_piloto(uuid,date,date) TO authenticated;

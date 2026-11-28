@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 const pool=new pg.Pool({host:'127.0.0.1',port:5432,database:'ewgest_instalacao_ci',user:'postgres',password:'fixture_only'});
 const e='00000000-0000-0000-0000-000000000001',u='00000000-0000-0000-0000-000000000099';
 const routes={
+ ew_manutencao_conciliar_pagina:['SELECT public.ew_manutencao_conciliar_pagina($1,$2,$3,$4) AS result',['p_empresa_id','p_competencia','p_limite','p_offset']],
  ew_fin_empresa_consultar_piloto:['SELECT public.ew_fin_empresa_consultar_piloto($1,$2,$3) AS result',['p_empresa_id','p_inicio','p_fim']],
  ew_instalacao_catalogo_piloto:['SELECT public.ew_instalacao_catalogo_piloto($1) AS result',['p_empresa']],
  ew_rentabilidade_obra_piloto:['SELECT public.ew_rentabilidade_obra_piloto($1,$2,$3,$4) AS result',['p_empresa','p_obra','p_inicio','p_fim']],
@@ -121,6 +122,14 @@ try{
  await actual.selectOption('#instEstorno','lote:'+lote);await actual.fill('#instMotivo','Estorno pela interface piloto');await actual.click('#instEstornar');
  await actual.waitForFunction(()=>document.querySelector('#corpInstResultado')?.textContent.includes('Operação confirmada'));
  assert.equal(Number((await post('consulta',consulta)).data.centavos),0);
+ await actual.locator('[data-corp-aba="industrial"]').click();
+ await actual.locator('#corpManutMes').evaluate(f=>f.closest('details').open=true);
+ await actual.locator('#corpManutMes button[type=submit]').click();
+ await actual.waitForFunction(()=>document.querySelector('#manutResultado')?.textContent.includes('1–50 de 10000'));
+ await actual.click('#manutProxima');
+ await actual.waitForFunction(()=>document.querySelector('#manutResultado')?.textContent.includes('51–100 de 10000'));
+ await actual.click('#manutAnterior');
+ await actual.waitForFunction(()=>document.querySelector('#manutResultado')?.textContent.includes('1–50 de 10000'));
  await actual.close();
  console.log('PASS: Chromium + PostgreSQL, oito níveis sintéticos, corrida e estorno');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));await pool.end();}
