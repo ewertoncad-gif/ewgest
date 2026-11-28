@@ -14,3 +14,6 @@
 
 ## Dez níveis — candidato
 A proposta altera as três constraints reais, adiciona 09/10 sem flags, permite nomes auditados por empresa e preserva IDs internos. Interface compatível com oito níveis; só habilita nomes/novos níveis após retorno do backend. Edge Function verifica nível provisionado. Ainda é necessário validar provisionamento de novas empresas e revisão de todas as rotinas, antes da publicação. Não aplicada em produção.
+
+## Funções RH — candidato
+Catálogo por empresa, ID estável, nomes únicos sem distinção de caixa, inativação sem excluir, auditoria, seleção obrigatória no cadastro do funcionário e atalho no RH/Cadastros. O texto histórico original permanece. Novas inserções por clientes antigos devem corresponder à função ativa. RPCs candidatas sem grants de produção; a fixture testa catálogo, idempotência após inativação, rejeição de duplicidade, isolamento e histórico. Na interface sem backend habilitado, o cadastro de funcionários fica explicitamente indisponível; não publicar isoladamente antes de integrar a migração.

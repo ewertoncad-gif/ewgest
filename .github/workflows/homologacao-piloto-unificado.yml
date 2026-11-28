@@ -99,6 +99,10 @@ jobs:
         env:
           PGPASSWORD: fixture_only
         run: psql -X -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-piloto-operacional.sql
+      - name: Verificar catálogo RH com funções reais
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -X -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-piloto-rh-funcoes.sql
       - name: Preparar autorização sintética do navegador
         env:
           PGPASSWORD: fixture_only
