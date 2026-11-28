@@ -149,6 +149,34 @@ function bindHistoricoM2Obra(){
  }catch(err){if(vigente())out.textContent=err.message;}finally{if(btn.isConnected)btn.disabled=false;}
  };
 }
+function calcularFluxoProjetado(meses,planos,saldo){
+ if(!Array.isArray(meses)||meses.length!==12||!Array.isArray(planos)||!Number.isSafeInteger(saldo))throw Error('Dados de projeção inválidos.');
+ const mapa=new Map(planos.map(p=>[p.mes,p]));let acum=saldo,real=0,prev=0,meta=0,n=0;
+ const linhas=meses.map(m=>{const er=cents(m.entradas_realizadas),sr=cents(m.saidas_realizadas),ep=cents(m.entradas_previstas),sp=cents(m.saidas_previstas),p=mapa.get(m.mes),r=er-sr,v=ep-sp;real+=r;prev+=v;acum+=r+v;if(p){meta+=cents(p.entradas)-cents(p.saidas);n++;}
+ if(![real,prev,acum,meta].every(Number.isSafeInteger))throw Error('Limite de valores excedido.');
+ return {...m,p,er,sr,ep,sp,r,v,acum,desvio:p?r+v-(cents(p.entradas)-cents(p.saidas)):null};});
+ return {linhas,real,prev,meta,n,acum};
+}
+function renderFluxoProjetado(){
+ return '<details class="panel section"><summary>Fluxo de caixa projetado e planejamento anual</summary><p class="hint">Realizado pelas baixas válidas; previsão pelos saldos a vencer dos títulos ativos. Atrasados e documentos sem programação ficam separados. O saldo de abertura é informado pelo financeiro em 1º de janeiro; não é saldo bancário conciliado. Metas não são somadas à previsão.</p><form id="fluxoForm"><div class="finFormRows"><label>Ano<input id="fluxoAno" type="number" min="2000" max="2100" value="'+esc(todayLocal().slice(0,4))+'" required></label><label>Saldo inicial do ano (R$)<input id="fluxoSaldo" type="number" step="0.01" value="0" required></label></div><button class="btn secondary" type="submit">Consultar projeção</button></form><div id="fluxoResultado" role="status"></div></details>';
+}
+function bindFluxoProjetado(){
+ const form=el('fluxoForm');if(!form)return;let epoch=0;
+ const reset=()=>{epoch++;el('fluxoResultado').replaceChildren();};el('fluxoAno').onchange=reset;el('fluxoSaldo').onchange=reset;
+ form.onsubmit=async ev=>{ev.preventDefault();if(!scope||!drePermitido())return;const ctx=scope,e=++epoch,out=el('fluxoResultado'),btn=form.querySelector('button[type=submit]'),ano=Number(el('fluxoAno').value);btn.disabled=true;out.textContent='Consultando…';
+ const vigente=()=>e===epoch&&valid(ctx.n,ctx.id,ctx.uid)&&out.isConnected;
+ try{const raw=el('fluxoSaldo').value;if(!/^-?\d{1,12}(?:\.\d{1,2})?$/.test(raw))throw Error('Saldo inicial inválido.');const saldo=Math.round(Number(raw)*100);await ensureSession();if(!vigente())return;
+ const args={method:'POST',token:session.access_token,timeoutMs:45000,body:{p_empresa_id:ctx.id,p_ano:ano}};
+ const [r,p]=await Promise.all([request('/rest/v1/rpc/ew_fluxo_projetado',args),request('/rest/v1/rpc/ew_plano_caixa_consultar',args)]);if(!vigente())return;
+ const d=calcularFluxoProjetado(r.meses,p,saldo),edit=dreEditar(),fmt=v=>v==null?'—':signed(v);
+ out.innerHTML='<p class="hint">Data-base '+esc(r.data_base)+' · Receber em atraso: '+esc(money(r.atrasado_receber))+' · Pagar em atraso: '+esc(money(r.atrasado_pagar))+' · Origens pendentes: '+esc(String(r.origens_pendentes))+' · Documentos sem programação: '+esc(String(r.documentos_sem_programacao))+'</p><p>Movimento líquido realizado: <strong>'+fmt(d.real)+'</strong> · Projetado restante: <strong>'+fmt(d.prev)+'</strong> · Saldo final simulado: <strong>'+fmt(d.acum)+'</strong> · Meta líquida de '+d.n+' mês(es): <strong>'+fmt(d.n?d.meta:null)+'</strong></p>'+
+ table(['Mês','Recebido','Pago','A receber','A pagar','Saldo acumulado simulado','Meta entradas','Meta saídas','Desvio líquido projetado','Ação'],d.linhas.map(x=>'<tr>'+[x.mes.slice(0,7),fmt(x.er),fmt(x.sr),fmt(x.ep),fmt(x.sp),fmt(x.acum),fmt(x.p?.entradas),fmt(x.p?.saidas),fmt(x.desvio)].map(v=>'<td>'+esc(v)+'</td>').join('')+'<td>'+(edit?'<button type="button" class="btn secondary" data-fluxo-meta="'+esc(x.mes)+'">'+(x.p?'Revisar':'Definir')+'</button>':'')+'</td></tr>'))+'<div id="fluxoEdicao"></div>';
+ for(const b of out.querySelectorAll('[data-fluxo-meta]'))b.onclick=()=>{if(!vigente()||!dreEditar())return;const x=d.linhas.find(y=>y.mes===b.dataset.fluxoMeta);if(!x)return;const val=n=>n==null?'':(cents(n)/100).toFixed(2);el('fluxoEdicao').innerHTML='<form id="fluxoMetaForm"><h3>Meta '+esc(x.mes.slice(0,7))+'</h3><div class="finFormRows"><label>Entradas (R$)<input id="fluxoMetaE" type="number" min="0" step="0.01" required value="'+val(x.p?.entradas)+'"></label><label>Saídas (R$)<input id="fluxoMetaS" type="number" min="0" step="0.01" required value="'+val(x.p?.saidas)+'"></label><label>Justificativa<input id="fluxoMetaM" minlength="5" maxlength="400" required></label></div><button type="submit" class="btn primary">Salvar meta</button></form>';
+ el('fluxoMetaForm').onsubmit=e=>{e.preventDefault();if(!vigente()||!dreEditar())return;try{const n=id=>/^0+(?:\.0{1,2})?$/.test(el(id).value)?0:parseMoney(el(id).value);void gravar('ew_plano_caixa_salvar',{p_mes:x.mes,p_versao:x.p?.versao||0,p_entradas:n('fluxoMetaE'),p_saidas:n('fluxoMetaS'),p_motivo:el('fluxoMetaM').value.trim()},e.currentTarget.querySelector('button'),'Meta de caixa registrada.');}catch(err){el('corpStatus').textContent=err.message;}};
+ };
+ }catch(err){if(vigente())out.textContent=err.message;}finally{if(btn.isConnected)btn.disabled=false;}
+ };
+}
 function renderDre(r){
  if(!r)return '<div class="section panel"><h2>DRE gerencial</h2><p class="hint">Consulta indisponível neste momento. Atualize para tentar novamente.</p></div>';
  const d=dreCalcular(r),v=d.v;
@@ -503,13 +531,13 @@ function render(){
  '<div class="section panel"><h2>Movimentos de caixa por centro de custo</h2>'+table(['Centro','Recebimentos','Pagamentos'],r.caixa_centros.map(c=>cells([c.centro_custo,money(c.entradas_centavos),money(c.saidas_centavos)])))+
  '<p class="hint">Movimentos pagos/recebidos, não rentabilidade nem custo industrial. Documentos de obra são inicialmente classificados no centro Geral.</p></div>'+
  (comprasFinanceiro()?renderComprasFinanceiro(r.comprasFinanceiro)+renderFretesHistorico(r.fretesHistorico):'')+
- (drePermitido()?'<div id="corpDre">'+renderDre(r.dre)+'</div><div id="corpRateio">'+renderRateio(r.rateio)+'</div>'+renderIndicadores(r.indicadores)+renderCoberturaIndustrial(r)+renderProdutividade(r.produtividade)+renderHoras(r.horas,r.produtividade,r.centros)+renderSimCusto()+renderCadIndustrial(r.cadIndustrial,r.centros)+renderMovIndustrial(r.cadIndustrial,r.movIndustrial,r.centros)+renderConferenciaMes()+renderManutencao()+renderPlanejamentoObras()+renderDreMensal()+renderRentabilidadeObra()+renderHistoricoM2Obra():'');
+ (drePermitido()?'<div id="corpDre">'+renderDre(r.dre)+'</div><div id="corpRateio">'+renderRateio(r.rateio)+'</div>'+renderIndicadores(r.indicadores)+renderCoberturaIndustrial(r)+renderProdutividade(r.produtividade)+renderHoras(r.horas,r.produtividade,r.centros)+renderSimCusto()+renderCadIndustrial(r.cadIndustrial,r.centros)+renderMovIndustrial(r.cadIndustrial,r.movIndustrial,r.centros)+renderConferenciaMes()+renderManutencao()+renderPlanejamentoObras()+renderDreMensal()+renderRentabilidadeObra()+renderHistoricoM2Obra()+renderFluxoProjetado():'');
  if(el('corpForm')){
   el('corpOrigem').addEventListener('change',mudarOrigem);
   el('corpForm').addEventListener('submit',criar);
  }
  for(const id of ['corpFiltroTipo','corpFiltroSituacao'])el(id).addEventListener('change',renderTitulos);
- renderTitulos();if(comprasFinanceiro())bindFrete();if(drePermitido()){bindDre();bindRateio();bindHoras();bindSimCusto();bindCadIndustrial();bindMovIndustrial();bindConferenciaMes();bindManutencao();bindPlanejamentoObras();bindDreMensal();bindRentabilidadeObra();bindHistoricoM2Obra();}bindEstornos();
+ renderTitulos();if(comprasFinanceiro())bindFrete();if(drePermitido()){bindDre();bindRateio();bindHoras();bindSimCusto();bindCadIndustrial();bindMovIndustrial();bindConferenciaMes();bindManutencao();bindPlanejamentoObras();bindDreMensal();bindRentabilidadeObra();bindHistoricoM2Obra();bindFluxoProjetado();}bindEstornos();
 }
 function mudarOrigem(){
  const f=el('corpOrigem').value,manual=f==='MANUAL',d=state.documentos.find(x=>x.origem_tipo+'|'+x.origem_id===f);
