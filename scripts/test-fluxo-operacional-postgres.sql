@@ -1672,6 +1672,17 @@ BEGIN
 END $fn$;
 REVOKE ALL ON FUNCTION public.ew_rentabilidade_obra_piloto(uuid,uuid,date,date) FROM PUBLIC,anon,authenticated,service_role;
 
+-- Authorized pilot catalog, no private table access by the browser.
+CREATE FUNCTION public.ew_instalacao_catalogo_piloto(p_empresa uuid) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $fn$
+BEGIN
+ PERFORM ew_financeiro_interna.exigir_resultado(p_empresa,false,false);
+ RETURN jsonb_build_object('obras',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'nome',nome,'codigo',codigo) ORDER BY nome,id) FROM public.obras WHERE empresa_id=p_empresa AND arquivada_em IS NULL),'[]'::jsonb),
+ 'titulos',coalesce((SELECT jsonb_agg(jsonb_build_object('id',t.id,'descricao',t.descricao,'centavos',t.valor_centavos) ORDER BY t.descricao,t.id) FROM ew_financeiro_interna.titulos t JOIN ew_financeiro_interna.classificacao_atual c ON c.empresa_id=t.empresa_id AND c.titulo_id=t.id WHERE t.empresa_id=p_empresa AND t.tipo='PAGAR' AND t.origem_tipo='MANUAL' AND t.cancelado_em IS NULL AND t.valor_centavos>0 AND c.classe='CUSTO_SERVICOS' AND NOT EXISTS(SELECT 1 FROM ew_financeiro_interna.instalacao_apropriacoes a WHERE a.empresa_id=t.empresa_id AND a.titulo_id=t.id AND a.estornado_em IS NULL) AND NOT EXISTS(SELECT 1 FROM ew_financeiro_interna.rateios_industriais a WHERE a.empresa_id=t.empresa_id AND a.titulo_id=t.id AND a.estornado_em IS NULL)),'[]'::jsonb),
+ 'lotes',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'titulo',titulo_id,'linhas',linhas) ORDER BY criado_em DESC,id) FROM ew_financeiro_interna.instalacao_lotes WHERE empresa_id=p_empresa AND estornado_em IS NULL),'[]'::jsonb),
+ 'individuais',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'obra',obra_id,'titulo',titulo_id,'centavos',valor_centavos) ORDER BY criado_em DESC,id) FROM ew_financeiro_interna.instalacao_apropriacoes WHERE empresa_id=p_empresa AND estornado_em IS NULL AND lote_id IS NULL),'[]'::jsonb));
+END $fn$;
+REVOKE ALL ON FUNCTION public.ew_instalacao_catalogo_piloto(uuid) FROM PUBLIC,anon,authenticated,service_role;
+
 SET test.uid='00000000-0000-0000-0000-000000000099';
 SET test.perm='yes';
 SET test.fail_custo='no';

@@ -19,6 +19,7 @@ CREATE OR REPLACE FUNCTION public.ew_pode(uuid,text) RETURNS boolean LANGUAGE sq
  ELSE false END
 $$;
 GRANT EXECUTE ON FUNCTION public.ew_rentabilidade_obra_piloto(uuid,uuid,date,date),public.ew_instalacao_consultar(uuid,uuid,date,date),public.ew_instalacao_ratear(uuid,uuid,uuid,jsonb,text),public.ew_instalacao_estornar_lote(uuid,uuid,uuid,text) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.ew_instalacao_catalogo_piloto(uuid),public.ew_instalacao_apropriar(uuid,uuid,uuid,uuid,text),public.ew_instalacao_estornar(uuid,uuid,uuid,text),public.ew_instalacao_previa_area(uuid,uuid,uuid[],date,date),public.ew_instalacao_ratear_area(uuid,uuid,uuid,uuid[],date,date,jsonb,text) TO authenticated;
 DO $$ DECLARE f text; r text; BEGIN
  FOREACH f IN ARRAY ARRAY['public.ew_rentabilidade_obra_piloto(uuid,uuid,date,date)','public.ew_instalacao_consultar(uuid,uuid,date,date)','public.ew_instalacao_ratear(uuid,uuid,uuid,jsonb,text)','public.ew_instalacao_estornar_lote(uuid,uuid,uuid,text)'] LOOP
  FOREACH r IN ARRAY ARRAY['anon','service_role'] LOOP

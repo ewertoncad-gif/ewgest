@@ -773,11 +773,35 @@ function render(){
 const instalacaoPiloto=()=>el('financeiroEmpresa')?.dataset.endpointPiloto==='1'&&el('financeiroEmpresa')?.dataset.instalacaoPiloto==='1'&&drePermitido();
 function renderInstalacaoPiloto(){
  if(!instalacaoPiloto())return '';
- return '<details class="panel section"><summary>Instalação e rentabilidade — homologação</summary><p class="hint">Consulta de contribuição parcial, não lucro líquido. Informe o identificador da obra.</p><form id="corpInstConsulta"><label>Obra (UUID)<input id="corpInstObra" required></label><button type="submit" class="btn secondary">Consultar rentabilidade</button></form><div id="corpInstResultado" role="status"></div></details>';
+ return '<details class="panel section"><summary>Instalação e rentabilidade — homologação</summary><p class="hint">Consulta de contribuição parcial, não lucro líquido. Selecione uma obra cadastrada.</p><form id="corpInstConsulta"><button type="button" id="corpInstCarregar" class="btn secondary">Carregar obras e títulos</button><label>Obra<select id="corpInstObra" required disabled><option value="">Carregue as obras</option></select></label><button type="submit" class="btn secondary">Consultar rentabilidade</button></form><div id="corpInstResultado" role="status"></div><div id="corpInstOperacoes"></div></details>';
 }
 function bindInstalacaoPiloto(){
  const form=el('corpInstConsulta');if(!form)return;
  let ticket=0;
+ const carregar=el('corpInstCarregar');
+ carregar.onclick=async()=>{
+ if(!instalacaoPiloto()||!scope)return;
+ const ctx=scope,sel=el('corpInstObra'),out=el('corpInstOperacoes'),status=el('corpInstResultado');
+ const atual=()=>valid(ctx.n,ctx.id,ctx.uid)&&instalacaoPiloto()&&out.isConnected;
+ const rpc=async(name,body)=>{await ensureSession();if(!atual())throw Error('Sessão ou tela alterada.');return request('/rest/v1/rpc/'+name,{method:'POST',token:session.access_token,timeoutMs:45000,body:{p_empresa:ctx.id,...body}});};
+ carregar.disabled=true;sel.disabled=true;out.replaceChildren();
+ try{
+ const c=await rpc('ew_instalacao_catalogo_piloto',{});if(!atual())return;
+ if(!c||!['obras','titulos','lotes','individuais'].every(k=>Array.isArray(c[k])))throw Error('Catálogo inválido.');
+ const opts=c.obras.map(o=>option(o.id,o.codigo+' · '+o.nome)).join('');
+ sel.innerHTML=option('','Selecione')+opts;sel.disabled=false;
+ if(!dreEditar())return;
+ out.innerHTML='<h3>Apropriação de serviços</h3><label>Título<select id="instTitulo">'+option('','Selecione')+c.titulos.map(t=>option(t.id,t.descricao+' · '+money(t.centavos))).join('')+'</select></label><label>Obras (selecione uma ou várias)<select id="instObras" multiple size="5">'+opts+'</select></label><label>Justificativa<input id="instMotivo" maxlength="400"></label><button type="button" id="instPrevia">Gerar prévia por m²</button><button type="button" id="instConfirmar">Confirmar apropriação</button><div id="instPreviaOut"></div><h3>Estornos</h3><select id="instEstorno">'+option('','Selecione')+c.lotes.map(l=>option('lote:'+l.id,'Lote · '+l.id)).join('')+c.individuais.map(a=>option('individual:'+a.id,'Individual · '+money(a.centavos)+' · '+(c.obras.find(o=>o.id===a.obra)?.nome||a.obra))).join('')+'</select><button type="button" id="instEstornar">Estornar vínculo</button>';
+ let previa=null,pendente=null,emCurso=false;
+ const campos=()=>({p_titulo:el('instTitulo').value,p_obras:[...el('instObras').selectedOptions].map(x=>x.value).sort(),p_inicio:ctx.inicio,p_fim:ctx.fim});
+ const motivo=()=>{const m=el('instMotivo').value.trim();if(m.length<5||m.length>400)throw Error('Informe justificativa válida.');return m;};
+ const executar=async fn=>{if(emCurso||!atual()||!dreEditar())return;emCurso=true;try{await fn();}catch(e){if(atual())status.textContent=e.message;}finally{emCurso=false;}};
+ el('instPrevia').onclick=()=>executar(async()=>{const d=campos();if(!d.p_titulo||d.p_obras.length<2)throw Error('Selecione título e pelo menos duas obras.');const r=await rpc('ew_instalacao_previa_area',d);if(!atual())return;previa={d,r};el('instPreviaOut').innerHTML=table(['Obra','Valor'],r.linhas.map(x=>cells([c.obras.find(o=>o.id===x.obra_id)?.nome||x.obra_id,money(x.centavos)])));});
+ const gravarPiloto=async(name,body)=>{const chave=JSON.stringify([name,body]);if(pendente&&pendente.chave!==chave)throw Error('Há operação não confirmada. Confira o histórico antes de alterar os dados.');pendente=pendente||{chave,op:crypto.randomUUID()};await rpc(name,{...body,p_op:pendente.op});pendente=null;if(atual()){await carregar.onclick();status.textContent='Operação confirmada; histórico preservado.';}};
+ el('instConfirmar').onclick=()=>executar(async()=>{const d=campos(),m=motivo();if(!d.p_titulo||!d.p_obras.length)throw Error('Selecione título e obras.');if(d.p_obras.length>1&&(!previa||JSON.stringify(previa.d)!==JSON.stringify(d)))throw Error('Gere a prévia atualizada.');if(!confirm('Confirmar apropriação sem gerar nova despesa?'))return;if(d.p_obras.length===1)await gravarPiloto('ew_instalacao_apropriar',{p_titulo:d.p_titulo,p_obra:d.p_obras[0],p_motivo:m});else await gravarPiloto('ew_instalacao_ratear_area',{...d,p_previa:previa.r,p_motivo:m});});
+ el('instEstornar').onclick=()=>executar(async()=>{if(!temPermissao('financeiro.cancelar_despesas'))throw Error('Sem permissão.');const [tipo,id]=el('instEstorno').value.split(':');if(!id)throw Error('Selecione vínculo.');const m=motivo();if(confirm('Estornar somente a apropriação? A despesa original permanece.'))await gravarPiloto(tipo==='lote'?'ew_instalacao_estornar_lote':'ew_instalacao_estornar',{p_id:id,p_motivo:m});});
+ }catch(e){if(atual())status.textContent=e.message;}finally{if(carregar.isConnected)carregar.disabled=false;}
+ };
  form.addEventListener('submit',async ev=>{
  ev.preventDefault();if(!instalacaoPiloto()||!scope)return;
  const ctx=scope,n=++ticket,obra=el('corpInstObra').value.trim(),out=el('corpInstResultado'),btn=form.querySelector('button');
