@@ -3,11 +3,15 @@ on:
   pull_request:
     paths:
       - 'database/test_support/**'
-      - 'scripts/test-homologacao-piloto-*.sql'
+      - 'scripts/test-homologacao-piloto-*'
+      - 'assets/financeiro-empresarial.js'
       - '.github/workflows/homologacao-piloto-unificado.yml'
+permissions:
+  contents: read
 jobs:
   carga:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:17
@@ -91,3 +95,14 @@ jobs:
         run: |
           psql -X -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-piloto-unificado-setup.sql
           psql -X -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-piloto-acl.sql
+      - name: Preparar autorização sintética do navegador
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -X -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-piloto-browser-grants.sql
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --ignore-scripts playwright@1.56.1 pg@8.16.3
+      - run: npx playwright install --with-deps chromium
+      - name: Executar navegador HTTP PostgreSQL
+        run: node scripts/test-homologacao-piloto-browser-postgres.mjs
