@@ -137,20 +137,25 @@ BEGIN
  IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'obras') x WHERE x->>'id'=o::text AND (x->>'custo_instalacao')::bigint=0) THEN RAISE EXCEPTION 'estorno incorreto';END IF;
  IF has_function_privilege('anon','public.ew_rentabilidade_obra_consultar(uuid,date,date)','EXECUTE') OR has_table_privilege('authenticated','ew_financeiro_interna.apropriacoes_obra','SELECT') THEN RAISE EXCEPTION 'acesso indevido';END IF;
 END $$;
-\ir ../database/proposals/20261128_fechamento_dre_v462969.sql
+SELECT 'OK: apropriação e rentabilidade sem duplicidade' AS resultado;
 SET test.perm='yes';
 DO $$
-DECLARE e uuid:='00000000-0000-0000-0000-000000000001';mes date:=(date_trunc('month',now() AT TIME ZONE 'America/Recife')-interval '1 month')::date;op uuid:=gen_random_uuid();r jsonb;negado boolean;foto jsonb;
+DECLARE e uuid:='00000000-0000-0000-0000-000000000001';mes date:='2026-11-01'::date;op uuid:=gen_random_uuid();r jsonb;negado boolean;foto jsonb;
 BEGIN
+ -- Mês sintético deve estar encerrado para testar a fotografia com receitas reais da fixture.
+ IF mes>=date_trunc('month',now() AT TIME ZONE 'America/Recife')::date THEN
+  mes:=(date_trunc('month',now() AT TIME ZONE 'America/Recife')-interval '1 month')::date;
+  UPDATE public.ew_obra_faturamentos SET data_faturamento=mes+9 WHERE empresa_id=e;
+ END IF;
  PERFORM public.ew_dre_fechamento_salvar(e,op,mes,0,'Consolidação gerencial');
  r:=public.ew_dre_fechamento_salvar(e,op,mes,0,'Consolidação gerencial');
  IF NOT (r->>'repetido')::boolean THEN RAISE EXCEPTION 'duplicidade';END IF;
  r:=public.ew_dre_fechamento_consultar(e,mes);foto:=r->0->'dados';
- IF jsonb_array_length(r)<>1 OR foto->'dre' IS NULL OR foto->'rentabilidade' IS NULL THEN RAISE EXCEPTION 'fotografia incompleta';END IF;
+ IF jsonb_array_length(r)<>1 OR foto->'dre' IS NULL OR foto->'rentabilidade' IS NULL OR (foto->'dre'->>'fabricacao_centavos')::bigint IS DISTINCT FROM 10000::bigint OR (foto->'dre'->>'instalacao_centavos')::bigint IS DISTINCT FROM 5000::bigint THEN RAISE EXCEPTION 'fotografia incompleta';END IF;
  PERFORM public.ew_dre_fechamento_salvar(e,gen_random_uuid(),mes,1,'Revisão gerencial');
  r:=public.ew_dre_fechamento_consultar(e,mes);
  IF jsonb_array_length(r)<>2 OR (r->0->>'versao')::int<>2 OR r->1->'dados' IS DISTINCT FROM foto THEN RAISE EXCEPTION 'histórico perdido';END IF;
- negado:=false;BEGIN PERFORM public.ew_dre_fechamento_salvar(e,gen_random_uuid(),(mes+interval '1 month')::date,0,'Mês ainda aberto');EXCEPTION WHEN OTHERS THEN negado:=true;END;
+ negado:=false;BEGIN PERFORM public.ew_dre_fechamento_salvar(e,gen_random_uuid(),date_trunc('month',now() AT TIME ZONE 'America/Recife')::date,0,'Mês ainda aberto');EXCEPTION WHEN OTHERS THEN negado:=true;END;
  IF NOT negado THEN RAISE EXCEPTION 'mês em curso aceito';END IF;
  IF has_function_privilege('anon','public.ew_dre_fechamento_consultar(uuid,date)','EXECUTE') OR has_table_privilege('authenticated','ew_financeiro_interna.fechamentos_dre','SELECT') THEN RAISE EXCEPTION 'acesso indevido';END IF;
 END $$;
