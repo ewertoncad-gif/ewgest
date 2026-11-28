@@ -588,8 +588,8 @@ CREATE TABLE public.ew_compras_transferencias(id uuid PRIMARY KEY DEFAULT gen_ra
 -- Fronteira de integração de custo simulada: verifica chamadas e rollback,
 -- sem afirmar execução do motor de custo. O motor tem teste separado.
 CREATE TABLE ew_compras_interna.test_chamadas(empresa_id uuid,fluxo text,transferencia_id uuid,acao text);
-CREATE FUNCTION ew_compras_interna.custo_primeira_transferencia(uuid,text,uuid) RETURNS boolean LANGUAGE plpgsql AS $ BEGIN IF current_setting('test.fail_custo',true)='yes' THEN RAISE EXCEPTION 'Falha simulada de custo';END IF;INSERT INTO ew_compras_interna.test_chamadas VALUES($1,$2,$3,'TRANSFERIR');RETURN false;END $;
-CREATE FUNCTION ew_compras_interna.custo_estornar_se_integrada(uuid,text,uuid,uuid) RETURNS boolean LANGUAGE plpgsql AS $ BEGIN IF current_setting('test.fail_custo',true)='yes' THEN RAISE EXCEPTION 'Falha simulada de custo';END IF;INSERT INTO ew_compras_interna.test_chamadas VALUES($1,$2,$3,'ESTORNAR');RETURN false;END $;
+CREATE FUNCTION ew_compras_interna.custo_primeira_transferencia(uuid,text,uuid) RETURNS boolean LANGUAGE plpgsql AS $fixture$ BEGIN IF current_setting('test.fail_custo',true)='yes' THEN RAISE EXCEPTION 'Falha simulada de custo';END IF;INSERT INTO ew_compras_interna.test_chamadas VALUES($1,$2,$3,'TRANSFERIR');RETURN false;END $fixture$;
+CREATE FUNCTION ew_compras_interna.custo_estornar_se_integrada(uuid,text,uuid,uuid) RETURNS boolean LANGUAGE plpgsql AS $fixture$ BEGIN IF current_setting('test.fail_custo',true)='yes' THEN RAISE EXCEPTION 'Falha simulada de custo';END IF;INSERT INTO ew_compras_interna.test_chamadas VALUES($1,$2,$3,'ESTORNAR');RETURN false;END $fixture$;
 CREATE OR REPLACE FUNCTION public.ew_compras_estornar_transferencia(p_transferencia_id uuid, p_motivo text, p_operacao_id uuid)
  RETURNS jsonb
  LANGUAGE plpgsql
