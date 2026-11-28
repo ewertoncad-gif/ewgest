@@ -1,0 +1,33 @@
+name: Verificar preflight de custos e recuperação sintética
+on:
+  pull_request:
+    paths:
+      - 'scripts/homologacao-conciliacao-custos-preflight.sql'
+      - 'scripts/test-preflight-custos-*'
+      - '.github/workflows/homologacao-preflight-custos.yml'
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: ewgest_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ewgest_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar cliente PostgreSQL compatível
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-17
+      - name: Testar conciliação e restauração da amostra
+        env:
+          PGPASSWORD: fixture_only
+        run: bash scripts/test-preflight-custos-recuperacao.sh
