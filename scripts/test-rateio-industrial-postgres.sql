@@ -330,3 +330,29 @@ BEGIN
 END $$;
 SET test.perm='yes';
 SELECT 'OK: RH independente, kit parcial, custódia única, devolução parcial e permissões' AS resultado;
+
+\ir ../database/proposals/20261128_ferramentas_ocorrencias_v462957.sql
+SET test.tools='yes';
+DO $$
+DECLARE e uuid:='00000000-0000-0000-0000-000000000001';f uuid;b uuid;emp uuid;g uuid;op uuid:=gen_random_uuid();r jsonb;negado boolean;
+BEGIN
+ SELECT id INTO f FROM ew_financeiro_interna.ferramentas WHERE empresa_id=e AND codigo='FUR-1';
+ SELECT id INTO b FROM ew_financeiro_interna.ferramentas WHERE empresa_id=e AND codigo='BAT-1';
+ SELECT id INTO emp FROM ew_financeiro_interna.funcionarios_industriais WHERE empresa_id=e AND matricula='F002';
+ PERFORM public.ew_ferramenta_ocorrencia(e,op,f,'MANUTENCAO_PREVENTIVA','Revisão programada',0);
+ r:=public.ew_ferramenta_ocorrencia(e,op,f,'MANUTENCAO_PREVENTIVA','Revisão programada',0);
+ IF NOT (r->>'repetido')::boolean THEN RAISE EXCEPTION 'ocorrência duplicada';END IF;
+ negado:=false;BEGIN PERFORM public.ew_ferramenta_entregar(e,gen_random_uuid(),emp,ARRAY[f],'Entrega bloqueada');EXCEPTION WHEN OTHERS THEN negado:=SQLERRM LIKE 'Ferramenta bloqueada%';END;
+ IF NOT negado THEN RAISE EXCEPTION 'entregou ferramenta em manutenção';END IF;
+ PERFORM public.ew_ferramenta_ocorrencia(e,gen_random_uuid(),f,'DISPONIVEL','Manutenção concluída',12345);
+ PERFORM public.ew_ferramenta_entregar(e,gen_random_uuid(),emp,ARRAY[f],'Entrega após revisão');
+ PERFORM public.ew_ferramenta_ocorrencia(e,gen_random_uuid(),b,'EXTRAVIO','Bateria não localizada',0);
+ negado:=false;BEGIN PERFORM public.ew_ferramenta_ocorrencia(e,gen_random_uuid(),b,'DISPONIVEL','Liberação indevida',0);EXCEPTION WHEN OTHERS THEN negado:=SQLERRM LIKE 'Registre a devolução%';END;
+ IF NOT negado THEN RAISE EXCEPTION 'liberou extravio sem devolução';END IF;
+ r:=public.ew_ferramentas_ocorrencias_consultar(e);
+ IF r->'estados'->>f::text<>'DISPONIVEL' OR r->'estados'->>b::text<>'EXTRAVIO' OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'historico') x WHERE (x->>'custo_centavos')::bigint=12345) THEN RAISE EXCEPTION 'histórico incorreto';END IF;
+ IF has_table_privilege('authenticated','ew_financeiro_interna.ferramentas_ocorrencias','SELECT') OR has_function_privilege('anon','public.ew_ferramenta_ocorrencia(uuid,uuid,uuid,text,text,bigint)','EXECUTE') THEN RAISE EXCEPTION 'acesso direto indevido';END IF;
+ SET LOCAL test.tools='no';negado:=false;BEGIN PERFORM public.ew_ferramentas_ocorrencias_consultar(e);EXCEPTION WHEN OTHERS THEN negado:=SQLERRM LIKE 'Sem acesso às ferramentas%';END;
+ IF NOT negado THEN RAISE EXCEPTION 'consulta sem permissão';END IF;
+END $$;
+SELECT 'OK: manutenção, extravio, custódia, custos e permissões' AS resultado;
