@@ -1,0 +1,17 @@
+# Sincronização financeira da homologação — tarefa #189
+
+Inventário de 28/11/2026, por leitura dos catálogos. Das 14 funções selecionadas anteriormente, somente a emissão de faturamento existe na homologação (definição divergente). As outras 13 não são independentes. Há ainda 26 tabelas e três views no esquema privado financeiro (inventário a conferir por tipo), além de funções auxiliares. Não transportar dados reais.
+
+| Bloco | Dependência / função a habilitar |
+|---|---|
+| 1 — base privada | titulos, baixas; nenhuma RPC pública |
+| 2 — origem e autorização | documentos_origem, exigir, origem_conferir, exigir_resultado; verificar flags de despesas e compras, sem sobrescrever níveis |
+| 3 — faturamento | PR #190, configuração legada de folhas, RPC de emissão e cancelamento, gatilhos e lastro PR #191 |
+| 4 — resultados | resultados_gerenciais, consumo_comprovado, classificacoes_resultado/classificacao_atual, reconhecimento_material; DRE consultar/classificar/reconhecer/estornar |
+| 5 — rateio | rateios_industriais, rateios_lotes, peso_liberacao, conservação de custos; quatro RPCs de rateio |
+| 6 — rentabilidade | apropriacoes_obra, conciliadas com os títulos, DRE e rateio |
+| 7 — fechamento | fechamentos_dre e duas RPCs de fechamento, somente após validação dos anteriores |
+
+A base proposta extrai a estrutura de títulos e baixas da v46.29.39, conferida nas colunas, constraints e índices vigentes de produção. Diferenças deliberadas: revogação explícita de acesso direto de service_role e demais papéis de API; motivos de cancelamento e estorno explicitamente NOT NULL na condição do CHECK, pois UNKNOWN não rejeita uma linha em PostgreSQL. Não há alteração de flags, funções públicas, dados, ou operação do PR #186.
+
+Teste em PostgreSQL descartável: vínculos entre empresas, origem ativa duplicada, centavos, motivos e RLS/privilégios. Não testa baixa superior ao saldo ou cancelamento de título com baixa ativa por RPC, nem DRE. Aplicação exige verificação de dependências, autorização, backup/restauração e teste de integração. Recuperação: rollback da transação antes de commit; após commit, não remover esquema se houver dados/dependências; restaurar snapshot validado ou migração reversa revisada. Nenhuma alteração em Supabase foi executada.
