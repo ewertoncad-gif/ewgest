@@ -1,0 +1,16 @@
+name: Verificar integridade estática do ensaio de romaneios
+on:
+  pull_request:
+    paths:
+      - 'database/test_support/20261128_*numeracao_romaneios.sql'
+      - 'scripts/test-integridade-ensaio-romaneios.mjs'
+      - '.github/workflows/homologacao-romaneios-estatica.yml'
+jobs:
+  integridade:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node scripts/test-integridade-ensaio-romaneios.mjs
