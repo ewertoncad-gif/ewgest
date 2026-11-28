@@ -857,6 +857,77 @@ begin
  return jsonb_build_object('id',v_novo_id,'repetida',false,
    'saldo_origem',v_saldo-p_quantidade,'quantidade',p_quantidade);
 end;$function$;
+ALTER TABLE public.esquadrias ADD COLUMN qtd_liberada integer DEFAULT 0, ADD COLUMN descricao text DEFAULT 'Janela completa';
+ALTER TABLE public.liberacoes_corte ALTER COLUMN id SET DEFAULT gen_random_uuid(), ADD COLUMN quantidade integer, ADD COLUMN data_liberacao date, ADD COLUMN usuario_id uuid, ADD COLUMN tipo_componente text;
+CREATE OR REPLACE FUNCTION public.ew_registrar_liberacao_componente(p_esquadria_id uuid, p_quantidade integer, p_data_liberacao date, p_fabrica text, p_componente text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare v_uid uuid:=auth.uid();v_e public.esquadrias%rowtype;
+ v_tipo text:=lower(btrim(coalesce(p_componente,'')));
+ v_fabrica text:=upper(btrim(coalesce(p_fabrica,'')));
+ v_c integer;v_m integer;v_f integer;v_frame integer;v_folhas integer;
+ v_id uuid;
+begin
+ PERFORM public.ew_exigir_permissao('liberacoes.criar');
+ perform public.ew_exigir_sessao_atual();
+ if v_uid is null then raise exception 'Entre no sistema para registrar uma liberação.';end if;
+ if p_quantidade is null or p_quantidade<1 or p_quantidade>100000
+ then raise exception 'Informe quantidade inteira e positiva.';end if;
+ if p_data_liberacao is null or p_data_liberacao>current_date or p_data_liberacao<date '2000-01-01'
+ then raise exception 'Data de liberação inválida.';end if;
+ if v_tipo<>'completo'
+ then raise exception 'A liberação deve ser da esquadria completa.';end if;
+ if v_fabrica<>'' and v_fabrica not in ('AFOGADOS','IMBIRIBEIRA')
+ then raise exception 'Fábrica inválida.';end if;
+ select * into v_e from public.esquadrias where id=p_esquadria_id for update;
+ if not found then raise exception 'Esquadria não encontrada.';end if;
+ if not exists(select 1 from public.usuarios_empresas ue where ue.usuario_id=v_uid
+   and ue.empresa_id=v_e.empresa_id and public.ew_pode(v_e.empresa_id,'liberacoes.criar'))
+ then raise exception 'Usuário não autorizado para liberar esta esquadria.';end if;
+ if v_tipo<>'completo' and
+    (v_e.descricao !~* '[0-9]{1,2}[[:space:]-]*FOLHA' or
+     v_e.descricao ~* 'MAXIM[[:space:]-]*AR')
+ then raise exception 'Esta esquadria deve ser liberada como conjunto completo.';end if;
+ select coalesce(sum(quantidade) filter(where tipo_componente='completo'),0)::integer,
+        coalesce(sum(quantidade) filter(where tipo_componente='marco'),0)::integer,
+        coalesce(sum(quantidade) filter(where tipo_componente='folhas'),0)::integer
+   into v_c,v_m,v_f from public.liberacoes_corte
+  where esquadria_id=p_esquadria_id and cancelado_em is null;
+ v_frame:=v_c+v_m+(case when v_tipo in ('completo','marco') then p_quantidade else 0 end);
+ v_folhas:=v_c+v_f+(case when v_tipo in ('completo','folhas') then p_quantidade else 0 end);
+ if v_frame>v_e.quantidade or v_folhas>v_e.quantidade then
+   raise exception 'Quantidade excede o saldo desta parte. Marcos disponíveis: %, conjuntos de folhas disponíveis: %.',
+   v_e.quantidade-v_c-v_m,v_e.quantidade-v_c-v_f;
+ end if;
+ insert into public.liberacoes_corte
+  (esquadria_id,quantidade,data_liberacao,usuario_id,fabrica,tipo_componente)
+ values(p_esquadria_id,p_quantidade,p_data_liberacao,v_uid,
+        nullif(v_fabrica,''),v_tipo)
+ returning id into v_id;
+ -- qtd_liberada permanece inteira: conta unidades com pelo menos uma parte liberada.
+ -- Para a AREA liberada usa-se 100% completo, 50% marco e 50% folhas.
+ update public.esquadrias set qtd_liberada=greatest(v_frame,v_folhas)
+ where id=p_esquadria_id;
+ return jsonb_build_object('registro_id',v_id,'quantidade_liberada',p_quantidade,
+  'tipo_componente',v_tipo,'fabrica',nullif(v_fabrica,''),
+  'marcos_liberados',v_frame,'conjuntos_folhas_liberados',v_folhas,
+  'saldo_marcos',v_e.quantidade-v_frame,'saldo_folhas',v_e.quantidade-v_folhas);
+end;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.registrar_liberacao_corte_fabrica(p_esquadria_id uuid, p_quantidade integer, p_data_liberacao date, p_fabrica text)
+ RETURNS jsonb
+ LANGUAGE sql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+ select public.ew_registrar_liberacao_componente(
+ p_esquadria_id,p_quantidade,p_data_liberacao,p_fabrica,'completo');
+$function$;
+
 \ir ../database/proposals/20261128_faturamento_flexivel_v462937.sql
 \ir ../database/proposals/20261128_estoque_valorizado_resumo_v462938.sql
 \ir ../database/proposals/20261128_resultados_gerenciais_v462940.sql
@@ -868,7 +939,7 @@ DECLARE e uuid:='00000000-0000-0000-0000-000000000001'; b uuid:=gen_random_uuid(
 BEGIN
  INSERT INTO public.usuarios_empresas VALUES(u,e),(u,b);
  INSERT INTO public.obras(id,empresa_id,nome,codigo) VALUES(o,e,'Obra sintética homologação','HOMOLOG');
- INSERT INTO public.esquadrias VALUES(s,e,o,'EA01',1,1000,1000);
+ INSERT INTO public.esquadrias(id,empresa_id,obra_id,codigo,quantidade,largura_mm,altura_mm) VALUES(s,e,o,'EA01',1,1000,1000);
  INSERT INTO public.ew_compras_locais_empresa VALUES(e,local,NULL,true);
  INSERT INTO public.ew_obra_orcamento VALUES(e,o,1000,200);
  INSERT INTO public.ew_precificacao_revisoes VALUES(rev,e,o,'aprovada',1,100000,20000);
@@ -912,7 +983,10 @@ BEGIN
  r:=public.ew_estoque_valorizado_resumo(e);IF (r->>'total_centavos')::bigint IS DISTINCT FROM 100000 THEN RAISE EXCEPTION 'Transferência alterou valor: %',r;END IF;
  SELECT fragmento_id INTO STRICT frag FROM ew_compras_interna.custo_saldos_fragmentos WHERE empresa_id=e AND lote_id=l1 AND tipo='OBRA';
  ev2:=ew_compras_interna.custo_mover_fragmento(e,l1,frag,op,1,2,'PRODUCAO',o,'AFOGADOS',u);
- INSERT INTO public.liberacoes_corte VALUES(lib,s,NULL,'AFOGADOS');
+ negado:=false;BEGIN PERFORM public.ew_registrar_liberacao_componente(s,1,hoje,'AFOGADOS','marco');EXCEPTION WHEN OTHERS THEN negado:=SQLERRM LIKE 'A liberação deve ser%';END;IF NOT negado THEN RAISE EXCEPTION 'Liberação parcial indevida';END IF;
+ r:=public.registrar_liberacao_corte_fabrica(s,1,hoje,'AFOGADOS');lib:=(r->>'registro_id')::uuid;
+ IF r->>'tipo_componente' IS DISTINCT FROM 'completo' OR (SELECT qtd_liberada FROM public.esquadrias WHERE id=s) IS DISTINCT FROM 1 THEN RAISE EXCEPTION 'Liberação completa não confirmada';END IF;
+ negado:=false;BEGIN PERFORM public.registrar_liberacao_corte_fabrica(s,1,hoje,'AFOGADOS');EXCEPTION WHEN OTHERS THEN negado:=SQLERRM LIKE 'Quantidade excede%';END;IF NOT negado THEN RAISE EXCEPTION 'Liberação excedente aceita';END IF;
  INSERT INTO public.ew_estoque_obras_movimentos(id,empresa_id,obra_id,origem,quantidade_delta,liberacao_id,lote_id,local_estoque,estorno_de_id,criado_em,variacao_id,comprimento_mm,unidade) VALUES(consumo,e,o,'PLANO_CORTE',-2,lib,NULL,'AFOGADOS',NULL,clock_timestamp(),mat,6000,'BARRA');
  INSERT INTO ew_compras_interna.custo_movimentos_fisicos VALUES(e,consumo,'OBRA',o,'AFOGADOS','TECNICO',mat,6000,'BARRA',-2,'PLANO_CORTE',NULL);
  INSERT INTO ew_compras_interna.custo_movimentos_reconhecidos VALUES(e,consumo,false);
