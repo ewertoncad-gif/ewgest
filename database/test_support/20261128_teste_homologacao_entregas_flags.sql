@@ -8,6 +8,7 @@ BEGIN
  INSERT INTO public.usuarios_empresas(empresa_id,usuario_id,perfil,nivel_acesso) VALUES(e,u,'almoxarife',4);
  INSERT INTO public.usuarios_login(usuario_id,empresa_id,perfil,nivel_acesso,ativo,login,nome) VALUES(u,e,'almoxarife',4,true,'teste-'||u,'Teste sintético');
  INSERT INTO public.ew_sessoes_unicas(usuario_id,sessao_auth_id) VALUES(u,s);
+ INSERT INTO public.ew_niveis_acesso(empresa_id,nivel,nome) VALUES(e,4,'Almoxarife teste') ON CONFLICT(empresa_id,nivel) DO NOTHING;
  INSERT INTO public.ew_niveis_permissoes(empresa_id,nivel,chave,permitido) VALUES(e,4,'estoque.consultar',true),(e,4,'estoque.baixar',true) ON CONFLICT(empresa_id,nivel,chave) DO UPDATE SET permitido=excluded.permitido;
  INSERT INTO public.obras(id,empresa_id,codigo,nome) VALUES(o,e,'HOM-'||o,'Obra sintética');
  PERFORM set_config('request.jwt.claim.sub',u::text,true);
