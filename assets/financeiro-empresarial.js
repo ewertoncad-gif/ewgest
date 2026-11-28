@@ -128,6 +128,27 @@ function bindRentabilidadeObra(){
  }catch(e){if(vigente())out.textContent=e.message;}finally{if(btn.isConnected)btn.disabled=false;}
  };
 }
+function indicadoresM2Obra(x){
+ const d=resultadoObra(x),area=v=>{const n=Number(v);return v!=null&&Number.isFinite(n)&&n>0?n:null;},fa=area(x.area_fabricacao),ia=area(x.area_instalacao);
+ return {fa,ia,receitaFab:fa===null?null:d.fab/fa,custoFab:fa===null?null:(d.mat+d.ind)/fa,receitaInst:ia===null?null:d.inst/ia,custoInst:ia===null?null:d.ci/ia};
+}
+function renderHistoricoM2Obra(){
+ const m=todayLocal().slice(0,7);
+ return '<details class="panel section"><summary>Evolução histórica de custos e receitas por m²</summary><p class="hint">Área faturada, não área produzida: somente documentos com itens, valores e áreas conciliados. Fabricação e instalação são apuradas separadamente. Custos são parciais; competências anteriores refletem os lançamentos válidos na data da consulta, inclusive estornos e reclassificações. Não é fotografia imutável de fechamento.</p><form id="historicoM2Form"><div class="finFormRows"><label>De<input type="month" id="m2Inicio" value="'+esc(m)+'" max="'+esc(m)+'" required></label><label>Até<input type="month" id="m2Fim" value="'+esc(m)+'" max="'+esc(m)+'" required></label></div><button type="submit" class="btn secondary">Consultar até seis meses</button></form><div id="m2Resultado" role="status"></div></details>';
+}
+function bindHistoricoM2Obra(){
+ const form=el('historicoM2Form');if(!form)return;let epoch=0;
+ const reset=()=>{epoch++;el('m2Resultado').replaceChildren();};el('m2Inicio').onchange=reset;el('m2Fim').onchange=reset;
+ form.onsubmit=async ev=>{ev.preventDefault();if(!scope||!drePermitido())return;const ctx=scope,e=++epoch,out=el('m2Resultado'),btn=form.querySelector('button[type=submit]');btn.disabled=true;out.textContent='Consultando…';
+ const vigente=()=>e===epoch&&valid(ctx.n,ctx.id,ctx.uid)&&out.isConnected;
+ try{if(el('m2Fim').value>todayLocal().slice(0,7))throw Error('Competência futura.');const meses=mesesDre(el('m2Inicio').value,el('m2Fim').value),rows=[];await ensureSession();
+ for(const m of meses){if(!vigente())return;const r=await request('/rest/v1/rpc/ew_custo_m2_obra_mes',{method:'POST',token:session.access_token,timeoutMs:45000,body:{p_empresa_id:ctx.id,p_competencia:m.inicio}});if(!vigente())return;if(!r||!Array.isArray(r.obras))throw Error('Resposta incompleta.');for(const x of r.obras)rows.push({...x,mes:m.mes});}
+ const obras=[...new Map(rows.map(x=>[x.id,x.codigo+' · '+x.obra])).entries()],area=v=>v==null?'—':v.toLocaleString('pt-BR',{maximumFractionDigits:3}),fmt=v=>v==null?'—':signed(v);
+ out.innerHTML='<label>Filtrar obra<select id="m2Obra">'+option('','Todas')+obras.map(([id,n])=>option(id,n)).join('')+'</select></label><div id="m2Tabela"></div>';
+ const render=()=>{const id=el('m2Obra').value;el('m2Tabela').innerHTML=table(['Competência','Obra','m² fabricação','Receita fab./m²','Custo fab./m² parcial','m² instalação','Receita inst./m²','Custo inst./m² parcial','Docs fab. pendentes','Docs inst. pendentes'],rows.filter(x=>!id||x.id===id).map(x=>{const d=indicadoresM2Obra(x);return cells([x.mes,x.codigo+' · '+x.obra,area(d.fa),fmt(d.receitaFab),fmt(d.custoFab),area(d.ia),fmt(d.receitaInst),fmt(d.custoInst),String(x.fab_pendencias_area),String(x.inst_pendencias_area)]);}));};el('m2Obra').onchange=render;render();
+ }catch(err){if(vigente())out.textContent=err.message;}finally{if(btn.isConnected)btn.disabled=false;}
+ };
+}
 function renderDre(r){
  if(!r)return '<div class="section panel"><h2>DRE gerencial</h2><p class="hint">Consulta indisponível neste momento. Atualize para tentar novamente.</p></div>';
  const d=dreCalcular(r),v=d.v;
@@ -482,13 +503,13 @@ function render(){
  '<div class="section panel"><h2>Movimentos de caixa por centro de custo</h2>'+table(['Centro','Recebimentos','Pagamentos'],r.caixa_centros.map(c=>cells([c.centro_custo,money(c.entradas_centavos),money(c.saidas_centavos)])))+
  '<p class="hint">Movimentos pagos/recebidos, não rentabilidade nem custo industrial. Documentos de obra são inicialmente classificados no centro Geral.</p></div>'+
  (comprasFinanceiro()?renderComprasFinanceiro(r.comprasFinanceiro)+renderFretesHistorico(r.fretesHistorico):'')+
- (drePermitido()?'<div id="corpDre">'+renderDre(r.dre)+'</div><div id="corpRateio">'+renderRateio(r.rateio)+'</div>'+renderIndicadores(r.indicadores)+renderCoberturaIndustrial(r)+renderProdutividade(r.produtividade)+renderHoras(r.horas,r.produtividade,r.centros)+renderSimCusto()+renderCadIndustrial(r.cadIndustrial,r.centros)+renderMovIndustrial(r.cadIndustrial,r.movIndustrial,r.centros)+renderConferenciaMes()+renderManutencao()+renderPlanejamentoObras()+renderDreMensal()+renderRentabilidadeObra():'');
+ (drePermitido()?'<div id="corpDre">'+renderDre(r.dre)+'</div><div id="corpRateio">'+renderRateio(r.rateio)+'</div>'+renderIndicadores(r.indicadores)+renderCoberturaIndustrial(r)+renderProdutividade(r.produtividade)+renderHoras(r.horas,r.produtividade,r.centros)+renderSimCusto()+renderCadIndustrial(r.cadIndustrial,r.centros)+renderMovIndustrial(r.cadIndustrial,r.movIndustrial,r.centros)+renderConferenciaMes()+renderManutencao()+renderPlanejamentoObras()+renderDreMensal()+renderRentabilidadeObra()+renderHistoricoM2Obra():'');
  if(el('corpForm')){
   el('corpOrigem').addEventListener('change',mudarOrigem);
   el('corpForm').addEventListener('submit',criar);
  }
  for(const id of ['corpFiltroTipo','corpFiltroSituacao'])el(id).addEventListener('change',renderTitulos);
- renderTitulos();if(comprasFinanceiro())bindFrete();if(drePermitido()){bindDre();bindRateio();bindHoras();bindSimCusto();bindCadIndustrial();bindMovIndustrial();bindConferenciaMes();bindManutencao();bindPlanejamentoObras();bindDreMensal();bindRentabilidadeObra();}bindEstornos();
+ renderTitulos();if(comprasFinanceiro())bindFrete();if(drePermitido()){bindDre();bindRateio();bindHoras();bindSimCusto();bindCadIndustrial();bindMovIndustrial();bindConferenciaMes();bindManutencao();bindPlanejamentoObras();bindDreMensal();bindRentabilidadeObra();bindHistoricoM2Obra();}bindEstornos();
 }
 function mudarOrigem(){
  const f=el('corpOrigem').value,manual=f==='MANUAL',d=state.documentos.find(x=>x.origem_tipo+'|'+x.origem_id===f);

@@ -536,3 +536,22 @@ BEGIN
  IF has_function_privilege('anon','public.ew_rentabilidade_obra_consultar(uuid,date,date)','EXECUTE') OR has_table_privilege('authenticated','ew_financeiro_interna.apropriacoes_obra','SELECT') THEN RAISE EXCEPTION 'acesso indevido';END IF;
 END $$;
 SELECT 'OK: apropriação de instalação e despesas, estorno e DRE sem duplicidade' AS resultado;
+
+\ir ../database/proposals/20261128_historico_m2_obra_v462967.sql
+SET test.perm='yes';
+DO $$
+DECLARE e uuid:='00000000-0000-0000-0000-000000000001';o uuid;f uuid;a uuid;r jsonb;negado boolean;
+BEGIN
+ SELECT id INTO o FROM public.obras WHERE empresa_id=e AND codigo='A';
+ SELECT id INTO f FROM public.ew_obra_faturamentos WHERE empresa_id=e AND obra_id=o AND numero_documento='INST-001';
+ SELECT id INTO a FROM public.esquadrias WHERE empresa_id=e AND obra_id=o AND codigo='EA';
+ r:=public.ew_custo_m2_obra_mes(e,'2026-11-01');
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'obras') x WHERE x->>'id'=o::text AND (x->>'area_fabricacao')::numeric=1 AND x->>'area_instalacao' IS NULL AND (x->>'inst_pendencias_area')::int=1) THEN RAISE EXCEPTION 'área sem evidência aceita %',r;END IF;
+ INSERT INTO public.ew_obra_faturamentos_itens VALUES(f,e,a,1,50,1);
+ r:=public.ew_custo_m2_obra_mes(e,'2026-11-01');
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'obras') x WHERE x->>'id'=o::text AND (x->>'area_instalacao')::numeric=1 AND (x->>'inst_pendencias_area')::int=0) THEN RAISE EXCEPTION 'área conciliada ausente %',r;END IF;
+ IF has_function_privilege('anon','public.ew_custo_m2_obra_mes(uuid,date)','EXECUTE') THEN RAISE EXCEPTION 'acesso anônimo';END IF;
+ negado:=false;BEGIN PERFORM public.ew_custo_m2_obra_mes(gen_random_uuid(),'2026-11-01');EXCEPTION WHEN OTHERS THEN negado:=true;END;
+ IF NOT negado THEN RAISE EXCEPTION 'acesso cruzado';END IF;
+END $$;
+SELECT 'OK: histórico por m², áreas conciliadas e isolamento' AS resultado;
