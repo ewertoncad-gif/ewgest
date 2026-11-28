@@ -46,6 +46,24 @@ function dreCalcular(r){
  return {v,fab,inst,mat,receita,liquida,custos,bruto,parcial,p,total,pend,disp};
 }
 const signed=n=>(n/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+function renderManutencao(){
+ return '<details class="panel section"><summary>Conciliação de manutenção com o financeiro</summary><p class="hint">Vincule o custo informado no almoxarifado a uma conta existente, classificada como custo indireto ou serviço direto, da mesma fábrica e competência. Não cria pagamento, título ou novo custo na DRE.</p><form id="corpManutMes"><label>Competência<input id="manutMes" type="month" value="'+esc(todayLocal().slice(0,7))+'" max="'+esc(todayLocal().slice(0,7))+'" required></label><button type="submit" class="btn secondary">Conferir manutenção</button></form><div id="manutResultado" role="status"></div></details>';
+}
+function bindManutencao(){
+ const form=el('corpManutMes');if(!form)return;
+ form.onsubmit=async ev=>{ev.preventDefault();if(!drePermitido()||!scope)return;const ctx=scope,mes=el('manutMes').value,out=el('manutResultado'),btn=form.querySelector('button[type=submit]');if(!mes||mes>todayLocal().slice(0,7))return;
+ btn.disabled=true;out.textContent='Consultando…';
+ try{await ensureSession();if(!valid(ctx.n,ctx.id,ctx.uid))return;
+ const r=await request('/rest/v1/rpc/ew_manutencao_conciliar_consultar',{method:'POST',token:session.access_token,timeoutMs:45000,body:{p_empresa_id:ctx.id,p_competencia:mes+'-01'}});
+ if(!valid(ctx.n,ctx.id,ctx.uid)||!out.isConnected||el('manutMes').value!==mes)return;if(!r||!['ocorrencias','titulos','historico'].every(k=>Array.isArray(r[k]))||cents(r.total_centavos)!==cents(r.conciliado_centavos)+cents(r.pendente_centavos))throw Error('Resposta de conciliação inválida.');
+ const edit=dreEditar(),estornar=edit&&temPermissao('financeiro.cancelar_despesas');
+ out.innerHTML='<div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))">'+kpi('Manutenção informada',money(r.total_centavos))+kpi('Conciliada com título',money(r.conciliado_centavos))+kpi('A conferir / revisar',money(r.pendente_centavos))+'</div>'+
+ table(['Item','Local','Custo','Situação','Título','Ação'],r.ocorrencias.map(x=>'<tr>'+[x.codigo+' · '+x.nome,x.local||'A atribuir',money(x.custo_centavos),x.situacao,x.titulo||'—'].map(v=>'<td>'+esc(v)+'</td>').join('')+'<td>'+(x.conciliacao_id&&estornar?'<button type="button" class="btn secondary" data-manut-estorno="'+esc(x.conciliacao_id)+'">Estornar vínculo</button>':!x.conciliacao_id&&edit?'<button type="button" class="btn secondary" data-manut-vincular="'+esc(x.id)+'">Vincular</button>':'')+'</td></tr>'))+'<div id="manutVinculo"></div><h3>Histórico de vínculos</h3>'+table(['Item','Título','Valor','Justificativa','Situação'],r.historico.map(x=>cells([r.ocorrencias.find(o=>o.id===x.ocorrencia_id)?.codigo||x.ocorrencia_id,r.titulos.find(t=>t.id===x.titulo_id)?.descricao||x.titulo_id,money(x.valor_centavos),x.motivo,x.estornado_em?'Estornado · '+x.estorno_motivo:'Ativo'])));
+ for(const b of out.querySelectorAll('[data-manut-vincular]'))b.onclick=()=>{if(!valid(ctx.n,ctx.id,ctx.uid)||!dreEditar())return;const o=r.ocorrencias.find(x=>x.id===b.dataset.manutVincular);if(!o)return;const ts=r.titulos.filter(t=>t.local_id===o.local_id&&cents(t.saldo_centavos)>=cents(o.custo_centavos));const p=el('manutVinculo');p.innerHTML=ts.length?'<form id="manutVincularForm"><h3>'+esc(o.codigo+' · '+o.nome)+'</h3><label>Título compatível<select id="manutTitulo" required>'+option('','Selecione')+ts.map(t=>option(t.id,t.descricao+' · saldo '+money(t.saldo_centavos))).join('')+'</select></label><label>Justificativa<input id="manutMotivo" required minlength="5" maxlength="400"></label><button type="submit" class="btn primary">Confirmar vínculo de '+esc(money(o.custo_centavos))+'</button></form>':'<p class="hint">Nenhum título classificado disponível com saldo e fábrica compatíveis. Cadastre/classifique o documento real no financeiro primeiro.</p>';if(el('manutVincularForm'))el('manutVincularForm').onsubmit=e=>{e.preventDefault();if(!valid(ctx.n,ctx.id,ctx.uid)||!dreEditar())return;const tid=el('manutTitulo').value,m=el('manutMotivo').value.trim();if(ts.some(t=>t.id===tid)&&m.length>=5)void gravar('ew_manutencao_conciliar',{p_ocorrencia_id:o.id,p_titulo_id:tid,p_motivo:m},e.currentTarget.querySelector('button'),'Vínculo de manutenção registrado.');};};
+ for(const b of out.querySelectorAll('[data-manut-estorno]'))b.onclick=()=>{if(!valid(ctx.n,ctx.id,ctx.uid)||!dreEditar()||!temPermissao('financeiro.cancelar_despesas'))return;const m=window.prompt('Justificativa do estorno do vínculo:')?.trim();if(m&&m.length>=5&&m.length<=400&&window.confirm('Estornar somente o vínculo? O título e a DRE não serão alterados.'))void gravar('ew_manutencao_estornar_conciliacao',{p_conciliacao_id:b.dataset.manutEstorno,p_motivo:m},b,'Vínculo estornado.');};
+ }catch(e){if(out.isConnected)out.textContent=e.message;}finally{if(btn.isConnected)btn.disabled=false;}
+ };el('manutMes').onchange=()=>el('manutResultado').replaceChildren();
+}
 function renderDre(r){
  if(!r)return '<div class="section panel"><h2>DRE gerencial</h2><p class="hint">Consulta indisponível neste momento. Atualize para tentar novamente.</p></div>';
  const d=dreCalcular(r),v=d.v;
@@ -58,7 +76,7 @@ function renderDre(r){
  const reconhecimentos=r.reconhecimentos.map(x=>'<tr><td>'+esc(x.competencia)+'</td><td>'+esc(x.fabrica||'A atribuir')+'</td><td>'+esc(money(x.valor_centavos))+'</td><td>'+esc(x.valido?'Reconhecido':'Origem pendente')+'</td><td>'+esc(x.motivo)+'</td><td>'+(temPermissao('financeiro.cancelar_despesas')?'<button type="button" class="btn secondary" data-dre-reverse="'+esc(x.id)+'">Estornar</button>':'')+'</td></tr>');
  return '<div class="section panel"><h2>DRE gerencial · competência</h2>'+
  '<p class="notice">Apuração parcial. Não é lucro líquido definitivo: ainda depende do encerramento contábil, custos e receitas não registrados, tributos e conciliação. Compras e caixa não entram automaticamente; materiais somente após reconhecimento vinculado ao faturamento. O período considera a competência, não a data de pagamento.</p>'+
- '<div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))">'+kpi('Receita registrada',signed(d.receita))+kpi('Resultado parcial classificado',signed(d.parcial))+kpi('Contas a classificar',String(d.p))+kpi('Reconhecimentos em conferência',String(d.pend))+'</div>'+
+ '<div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))">'+kpi('Receita registrada',signed(d.receita))+kpi('Resultado parcial classificado',signed(d.parcial))+kpi('Margem bruta parcial',d.liquida>0?(100*d.bruto/d.liquida).toLocaleString('pt-BR',{maximumFractionDigits:2})+'%':'—')+kpi('Margem do resultado parcial',d.liquida>0?(100*d.parcial/d.liquida).toLocaleString('pt-BR',{maximumFractionDigits:2})+'%':'—')+kpi('Contas a classificar',String(d.p))+kpi('Reconhecimentos em conferência',String(d.pend))+'</div>'+
  table(['Demonstração','Valor (R$)'],rows.map(([l,n])=>cells([l,signed(n)])))+
  '<h3>Classificação de contas manuais</h3><p class="hint">Classifique uma única vez por competência. Use Fora do resultado para valores patrimoniais e adiantamentos. Não inclua novamente documentos de obra ou compras já registrados. Custos de produção entram somente quando reconhecidos no resultado.</p>'+
  (d.total>r.manuais.length?'<p class="hint">Mostrando 500 contas. Reduza o período para localizar outras.</p>':'')+
@@ -400,13 +418,13 @@ function render(){
  '<div class="section panel"><h2>Movimentos de caixa por centro de custo</h2>'+table(['Centro','Recebimentos','Pagamentos'],r.caixa_centros.map(c=>cells([c.centro_custo,money(c.entradas_centavos),money(c.saidas_centavos)])))+
  '<p class="hint">Movimentos pagos/recebidos, não rentabilidade nem custo industrial. Documentos de obra são inicialmente classificados no centro Geral.</p></div>'+
  (comprasFinanceiro()?renderComprasFinanceiro(r.comprasFinanceiro)+renderFretesHistorico(r.fretesHistorico):'')+
- (drePermitido()?'<div id="corpDre">'+renderDre(r.dre)+'</div><div id="corpRateio">'+renderRateio(r.rateio)+'</div>'+renderIndicadores(r.indicadores)+renderCoberturaIndustrial(r)+renderProdutividade(r.produtividade)+renderHoras(r.horas,r.produtividade,r.centros)+renderSimCusto()+renderCadIndustrial(r.cadIndustrial,r.centros)+renderMovIndustrial(r.cadIndustrial,r.movIndustrial,r.centros)+renderConferenciaMes():'');
+ (drePermitido()?'<div id="corpDre">'+renderDre(r.dre)+'</div><div id="corpRateio">'+renderRateio(r.rateio)+'</div>'+renderIndicadores(r.indicadores)+renderCoberturaIndustrial(r)+renderProdutividade(r.produtividade)+renderHoras(r.horas,r.produtividade,r.centros)+renderSimCusto()+renderCadIndustrial(r.cadIndustrial,r.centros)+renderMovIndustrial(r.cadIndustrial,r.movIndustrial,r.centros)+renderConferenciaMes()+renderManutencao():'');
  if(el('corpForm')){
   el('corpOrigem').addEventListener('change',mudarOrigem);
   el('corpForm').addEventListener('submit',criar);
  }
  for(const id of ['corpFiltroTipo','corpFiltroSituacao'])el(id).addEventListener('change',renderTitulos);
- renderTitulos();if(comprasFinanceiro())bindFrete();if(drePermitido()){bindDre();bindRateio();bindHoras();bindSimCusto();bindCadIndustrial();bindMovIndustrial();bindConferenciaMes();}bindEstornos();
+ renderTitulos();if(comprasFinanceiro())bindFrete();if(drePermitido()){bindDre();bindRateio();bindHoras();bindSimCusto();bindCadIndustrial();bindMovIndustrial();bindConferenciaMes();bindManutencao();}bindEstornos();
 }
 function mudarOrigem(){
  const f=el('corpOrigem').value,manual=f==='MANUAL',d=state.documentos.find(x=>x.origem_tipo+'|'+x.origem_id===f);
