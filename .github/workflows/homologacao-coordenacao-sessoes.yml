@@ -4,6 +4,8 @@ on:
     paths:
       - 'database/test_support/20261128_proposta_homologacao_coordenacao_sessoes.sql'
       - 'scripts/test-homologacao-coordenacao-sessoes*'
+      - 'database/test_support/20261128_proposta_homologacao_diario_sessoes_integrados.sql'
+      - 'scripts/test-homologacao-diario-sessoes-integrados.sql'
       - '.github/workflows/homologacao-coordenacao-sessoes.yml'
 jobs:
   sessoes:
@@ -29,6 +31,11 @@ jobs:
         with:
           ref: 1aeba9c04fc9e1a106c1dc83096a6ea36dba98a2
           path: deps195
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: e634ad398340466777838c1e3495e5b88debb671
+          path: deps196
           persist-credentials: false
       - name: Validar sessões e concorrência em PostgreSQL descartável
         env:
