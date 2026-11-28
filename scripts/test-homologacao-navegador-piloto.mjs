@@ -31,6 +31,7 @@ try {
   await page.evaluate(()=>window.ewFinanceiroEmpresa.abrir());
   assert.equal(await page.locator('#corpStatus').textContent(),'Consulta concluída.');
   assert.equal(await page.evaluate(()=>calls[0].url),'/rest/v1/rpc/ew_fin_empresa_consultar_piloto');
+  await page.locator('[data-corp-aba="industrial"]').click();
   await page.locator('#corpManutMes').evaluate(form=>{for(let p=form.parentElement;p;p=p.parentElement){if(p.tagName==='DETAILS')p.open=true;p.classList.remove('hidden');}});
   await page.locator('#corpManutMes button[type=submit]').click();
   await page.locator('#manutProxima').waitFor();
