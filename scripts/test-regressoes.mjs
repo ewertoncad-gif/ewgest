@@ -129,7 +129,7 @@ for(const token of [
  'function saveVariationFamily(event)',
  'tipologia_principal_id,quantidade_modulos',
  'return classificarTipoTipologia(t)===tipo;',
- 'EWGEST • v46.29.63',
+ 'EWGEST • v46.29.64',
  'id="pendingReviewPanel"',
  'id="recognitionOverlay"',
  'id="recognitionApproval"',
@@ -2135,7 +2135,7 @@ const receiptUndoSQL=readFileSync(fileURLToPath(new URL(
 const deliveryClient=readFileSync(fileURLToPath(new URL(
  '../assets/entregas-producao.js',import.meta.url)),'utf8');
 assert.doesNotThrow(()=>new Function(deliveryClient),'Script de entrega à produção precisa ser sintaticamente válido');
-assert.ok(source.includes('v46.29.63')&&
+assert.ok(source.includes('v46.29.64')&&
  source.includes('id="entregasProducaoPanel"')&&
  source.includes('entregas-producao.js?v=20261125c')&&
  source.includes('entregas-producao.css?v=20261121a')&&
@@ -2371,7 +2371,7 @@ assert.ok(
  !receiveScript.includes("'type=\"number\" inputmode=\"decimal\" min=\"0.001\" max=\"1000000\" step=\"0.001\"'"),
  'Campos do recebimento devem iniciar em uma unidade, usar setas de 1 e permitir frações por digitação');
 assert.ok(source.includes('recebimento-manual.js?v=20261126a')&&
- source.includes('EWGEST <strong>· v46.29.63</strong>'),
+ source.includes('EWGEST <strong>· v46.29.64</strong>'),
  'O novo JS de recebimento deve ter cache invalidado na versão 45.9');
 const testarDecimais=(text)=>{
  const n=Number(text);
@@ -3582,7 +3582,7 @@ console.log('OK: integração de movimentações industriais e conferência mens
 {
  const code=readFileSync(new URL('../assets/rh-ferramentas.js',import.meta.url),'utf8');new Function(code);
  assert.ok(source.includes("if(view==='rhPage')return temPermissao('rh.consultar')")&&source.includes("if(view==='toolsPage')return temPermissao('ferramentas.consultar')"));
- assert.ok(source.includes('rh-ferramentas.js?v=20261128x'));
+ assert.ok(source.includes('rh-ferramentas.js?v=20261128y'));
  assert.ok(code.includes('ew_rh_consultar')&&code.includes('ew_ferramenta_entregar')&&code.includes('ew_ferramenta_devolver')&&code.includes('ew_ferramenta_compor_maleta'));
  assert.ok(code.includes('Assinatura do funcionário — recebimento')&&code.includes('Assinatura do almoxarife — recebimento da devolução'));
  assert.ok(code.includes('x.pendentes.includes(i.id)'));
@@ -3614,3 +3614,5 @@ console.log('OK: setores RH e ferramentas, permissões de navegação, impressã
 {const code=readFileSync(new URL('../assets/niveis-acesso.js',import.meta.url),'utf8');new Function(code);const fn=new Function(code.slice(code.indexOf('function ordenarNiveis('),code.indexOf('let catalogo='))+';return ordenarNiveis;')();const rows=[8,7,6,5,4,3,2,1].map(n=>({nivel:n,flags:{teste:n===8}}));assert.deepEqual(fn(rows).map(x=>x.nivel),[1,2,3,4,5,8,6,7]);assert.equal(fn(rows)[5],rows[0]);for(const id of ['createUserLevel','userEditLevel']){const start=source.indexOf('id="'+id+'"');const html=source.slice(start,source.indexOf('</select>',start));assert.deepEqual([...html.matchAll(/<option value="(\d+)"/g)].map(m=>Number(m[1])),[1,2,3,4,5,8,6,7]);}}
 
 {const code=readFileSync(new URL('../assets/rh-ferramentas.js',import.meta.url),'utf8');new Function(code);const fn=new Function(code.slice(code.indexOf('function localizarCodigo('),code.indexOf('function selecionarPorCodigo('))+';return localizarCodigo;')();const a={id:'12345678-1234-1234-1234-123456789abc',codigo:'BAT-01'},b={id:'22222222-2222-2222-2222-222222222222',codigo:'BAT-010'};assert.equal(fn([a,b],'BAT-01'),a);assert.equal(fn([a,b],'BAT-0'),null);assert.equal(fn([a,b],'EWGEST:'+b.id),b);assert.equal(fn([a],'EWGEST:'+b.id),null);assert.ok(code.includes("bindLeituraOperacao('toolEntrega',livres")&&code.includes("bindLeituraOperacao('toolReturn',x.itens.filter")&&code.includes('if(box.checked)return'));}
+
+{const code=readFileSync(new URL('../assets/rh-ferramentas.js',import.meta.url),'utf8');new Function(code);const fn=new Function(code.slice(code.indexOf('function indicadoresManutencao('),code.indexOf('function renderManutencaoIndicadores('))+';return indicadoresManutencao;')();const itens=[{id:'a',codigo:'A',nome:'Furadeira',local:'AFOGADOS',entrega_id:'r'},{id:'b',codigo:'B',nome:'Máquina',local:'IMBIRIBEIRA'}];const d=fn(itens,{a:'AVARIA',b:'DISPONIVEL'},[{item_id:'a',local:'IMBIRIBEIRA',estado:'AVARIA',criado_em:'2026-11-10T12:00:00Z',estornado:true,custo_centavos:0},{item_id:'a',local:'IMBIRIBEIRA',estado:'DISPONIVEL',criado_em:'2026-11-10T12:00:00Z',custo_centavos:12000},{item_id:'a',local:'AFOGADOS',estado:'AVARIA',criado_em:'2026-11-10T01:00:00Z',custo_centavos:null}],'2026-11-01','2026-11-30');assert.equal(d.itens[0].custodia,1);assert.equal(d.itens[0].avariadas,1);assert.equal(d.itens[0].avarias,1);assert.equal(d.itens[0].custoVisivel,false);assert.equal(d.locais.find(x=>x.nome==='IMBIRIBEIRA').custo,12000);assert.equal(d.locais.find(x=>x.nome==='IMBIRIBEIRA').avarias,0);}
