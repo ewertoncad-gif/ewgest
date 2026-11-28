@@ -3489,7 +3489,7 @@ console.log('OK: filtros de compras e paginação integral de solicitações e c
 console.log('OK: preços conciliados, estoque compatível e simulação exata em 100 distribuições.');
 
 assert.ok(readFileSync(new URL('../assets/financeiro-empresarial.js',import.meta.url),'utf8').includes("p_confirmar:true,p_previa:p.linhas"));
-assert.ok(source.includes('financeiro-empresarial.js?v=20261128o'));
+assert.ok(source.includes('financeiro-empresarial.js?v=20261128t'));
 
 {
  const code=readFileSync(new URL('../assets/compras-estoque.js',import.meta.url),'utf8');
@@ -3604,3 +3604,5 @@ console.log('OK: setores RH e ferramentas, permissões de navegação, impressã
 {const code=readFileSync(new URL('../assets/rh-ferramentas.js',import.meta.url),'utf8');new Function(code);assert.ok(code.includes('ew_ferramenta_estornar')&&code.includes('Histórico de estornos')&&code.includes('ESTORNADO — '));}
 
 {const code=readFileSync(new URL('../assets/rh-ferramentas.js',import.meta.url),'utf8');new Function(code);const start=code.indexOf('function ferramentaQrMatrix('),end=code.indexOf('function renderTools(');const qr=new Function(code.slice(start,end)+';return ferramentaQrMatrix;')();const matrix=qr('12345678-1234-1234-1234-123456789abc').map(row=>row.map(Number).join('')).join('\n');assert.equal(matrix,"11111110001000011001101111111\n10000010010000111001101000001\n10111010100100100010101011101\n10111010010010011001101011101\n10111010010010011001101011101\n10000010001110110001101000001\n11111110101010101010101111111\n00000000100101111111100000000\n11101111100011100111111000100\n00100101110110100110001100010\n11110110001110100000111111111\n10111100011011000101111000001\n10111111001101100110001101111\n01110101101100100000001101010\n10001011001000101000011011011\n00011100101101100110001000001\n00100111111011000110001101111\n00011100101111000110001100000\n10111110001110100010100100111\n01111001010011110110010101000\n10000011111101000110111111011\n00000000111101000110100011110\n11111110111001100111101010011\n10000010101101011101100011001\n10111010111011011110111111000\n10111010000111000110010011011\n10111010101111101110100011101\n10000010100011111110101111010\n11111110111110100110111011011");assert.throws(()=>qr('invalid'));assert.ok(code.includes('toolIdentificar')&&code.includes('ferramentaQrSvg(item.id)'));}
+
+{const code=readFileSync(new URL('../assets/financeiro-empresarial.js',import.meta.url),'utf8');new Function(code);assert.ok(code.includes('Manutenção informada (não conciliada)')&&code.includes('money(x.manutencao_informada_centavos)'));}
