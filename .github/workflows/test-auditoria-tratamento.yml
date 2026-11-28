@@ -1,0 +1,26 @@
+name: Verificar tratamento de divergências
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  tratamentos:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validar tratamento, idempotência e autorização
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f scripts/test-auditoria-tratamento-postgres.sql
