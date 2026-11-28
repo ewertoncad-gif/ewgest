@@ -2921,7 +2921,8 @@ async function userApi(payload,authenticated=true) {
 }
 let sessaoUnicaUltima=0,sessaoUnicaTimer=null,sessaoUnicaChecando=null;
 const SESSAO_SUBSTITUIDA='Sua conta foi acessada em outro dispositivo. Esta sessão foi encerrada.';
-function sessaoUnicaParar(){if(sessaoUnicaTimer!==null){clearInterval(sessaoUnicaTimer);sessaoUnicaTimer=null;}sessaoUnicaUltima=0;sessaoUnicaChecando=null;}
+let panelSessionEpoch=0;
+function sessaoUnicaParar(){panelSessionEpoch++;if(sessaoUnicaTimer!==null){clearInterval(sessaoUnicaTimer);sessaoUnicaTimer=null;}sessaoUnicaUltima=0;sessaoUnicaChecando=null;}
 async function sessaoUnicaRPC(acao){
  if(!session?.access_token)throw new Error('É necessário entrar novamente.');
  return request('/rest/v1/rpc/ew_controlar_sessao_unica',{method:'POST',token:session.access_token,body:{p_acao:acao},timeoutMs:12000});
@@ -2972,23 +2973,43 @@ function saveSession(data){
 async function ensureSession(){
  if(!session)throw new Error('Sua sessão expirou. Entre novamente.');
  if(Number(session.expires_at)<Math.floor(Date.now()/1000)+60){
+  const epoch=panelSessionEpoch,previous=session;
   const data=await request('/auth/v1/token?grant_type=refresh_token',{method:'POST',body:{refresh_token:session.refresh_token}});
+  if(epoch!==panelSessionEpoch||session!==previous)throw new Error('Sessão alterada durante a renovação.');
   saveSession(data);
  }
  if(!await sessaoUnicaValidar())throw new Error(SESSAO_SUBSTITUIDA);
  return session;
 }
-async function loadPanel(){
+// Serializa atualizações e impede que uma consulta da sessão anterior reabra o painel.
+let panelLoadQueue=Promise.resolve();
+function loadPanel(){
+  const epoch=panelSessionEpoch;
+  const run=panelLoadQueue.then(()=>loadPanelForSession(epoch));
+  panelLoadQueue=run.catch(()=>{});
+  return run;
+}
+async function loadPanelForSession(epoch){
+  const active=()=>{if(!session||epoch!==panelSessionEpoch)throw new Error('Sessão alterada durante a atualização.');};
+  active();
   await ensureSession();
-  currentUser = session.user || await request('/auth/v1/user',{token:session.access_token});
-  const rel=await apiGet('usuarios_empresas',{select:'empresa_id,perfil,nivel_acesso',usuario_id:'eq.'+currentUser.id});
+  active();
+  const panelToken=session.access_token;
+  const panelRequest=async(path,options={})=>{
+    active();
+    const value=await request(path,{...options,token:panelToken});
+    active();return value;
+  };
+  const panelGet=(table,params)=>panelRequest('/rest/v1/'+table+'?'+new URLSearchParams(params).toString());
+  currentUser = session.user || await panelRequest('/auth/v1/user',{token:session.access_token});
+  const rel=await panelGet('usuarios_empresas',{select:'empresa_id,perfil,nivel_acesso',usuario_id:'eq.'+currentUser.id});
   if(!rel?.length)throw new Error('Seu usuário não está vinculado a uma empresa. Confira o cadastro no Supabase.');
   const ids=rel.map(r=>r.empresa_id);
-  const comps=await apiGet('empresas',{select:'id,nome',id:'in.('+ids.join(',')+')'});
+  const comps=await panelGet('empresas',{select:'id,nome',id:'in.('+ids.join(',')+')'});
   if(!comps?.length)throw new Error('Nenhuma empresa autorizada foi encontrada para seu usuário.');
   currentCompany=comps.find(e=>e.nome==='GVG ESQUADRIAS')||comps[0];
   membership=rel.find(r=>r.empresa_id===currentCompany.id);
-  const acesso=await request('/rest/v1/rpc/ew_meu_nivel',{
+  const acesso=await panelRequest('/rest/v1/rpc/ew_meu_nivel',{
     method:'POST',token:session.access_token,body:{p_empresa_id:currentCompany.id}});
   currentAccessLevel=Number(acesso?.nivel)||8;
   currentAccessFlags=acesso?.flags||Object.create(null);accessReady=true;
@@ -3049,14 +3070,14 @@ async function loadPanel(){
   node('openManufacturers').classList.toggle('hidden',!temPermissao('cadastros.consultar'));
   node('openUsers').classList.toggle('hidden',!temPermissao('usuarios.gerenciar'));
   const [w,e,tips]=await Promise.all([
-    apiGet('obras',{select:'id,empresa_id,codigo,nome,cliente,situacao,prazo_previsto,cadastro_manual',empresa_id:'eq.'+currentCompany.id,arquivada_em:'is.null',order:'nome.asc'}),
-    apiGet('esquadrias',{select:'id,empresa_id,obra_id,codigo,descricao,localizacao,largura_mm,altura_mm,quantidade,qtd_liberada,qtd_fabricada,tipologia_id,rotulo_tipologia_relatorio,quantidade_modulos,modulacao_id',empresa_id:'eq.'+currentCompany.id}),
+    panelGet('obras',{select:'id,empresa_id,codigo,nome,cliente,situacao,prazo_previsto,cadastro_manual',empresa_id:'eq.'+currentCompany.id,arquivada_em:'is.null',order:'nome.asc'}),
+    panelGet('esquadrias',{select:'id,empresa_id,obra_id,codigo,descricao,localizacao,largura_mm,altura_mm,quantidade,qtd_liberada,qtd_fabricada,tipologia_id,rotulo_tipologia_relatorio,quantidade_modulos,modulacao_id',empresa_id:'eq.'+currentCompany.id}),
     somenteRomaneios?Promise.resolve([]):
-      apiGet('tipologias',{select:'id,codigo,descricao,provisoria,fabricante,tipologia_principal_id,quantidade_modulos',empresa_id:'eq.'+currentCompany.id})
+      panelGet('tipologias',{select:'id,codigo,descricao,provisoria,fabricante,tipologia_principal_id,quantidade_modulos',empresa_id:'eq.'+currentCompany.id})
   ]);
   works=w||[];elements=(e||[]).filter(item=>works.some(w=>w.id===item.obra_id));typologyCatalog=tips||[];
   try{
-    typologyAbbreviations=await apiGet('tipologias_abreviacoes',{
+    typologyAbbreviations=await panelGet('tipologias_abreviacoes',{
       select:'tipologia_id,descricao_base,atualizado_em',
       empresa_id:'eq.'+currentCompany.id,limit:'1000'
     })||[];
@@ -3067,24 +3088,24 @@ async function loadPanel(){
   manufacturerCatalog=[];manufacturerLoadError='';
   if(canAdministrate()){
     try{
-      manufacturerCatalog=await apiGet('fabricantes',{
+      manufacturerCatalog=await panelGet('fabricantes',{
         select:'id,empresa_id,nome',empresa_id:'eq.'+currentCompany.id,order:'nome.asc'
       });
     }catch(err){manufacturerLoadError=err.message;manufacturerCatalog=[];}
   }
   // Códigos das variações também são usados por técnico e consulta; só o ADM pode editá-los.
   if(!somenteRomaneios)try{
-    modulationCatalog=await apiGet('tipologias_modulacoes',{
+    modulationCatalog=await panelGet('tipologias_modulacoes',{
       select:'id,empresa_id,tipologia_principal_id,codigo_interno,descricao,quantidade_modulos,tipologia_legada_id,numero_variacao',
       empresa_id:'eq.'+currentCompany.id,order:'numero_variacao.asc'
     });
   }catch(e){modulationCatalog=[];throw new Error('Não foi possível carregar as variações técnicas: '+e.message);}
   if(canAdministrate()){
     try{
-      typologyOrigins=await apiGet('tipologias_origens',{select:'tipologia_id,codigo_origem,descricao_origem,ativo,tipo_chave_origem',empresa_id:'eq.'+currentCompany.id});
+      typologyOrigins=await panelGet('tipologias_origens',{select:'tipologia_id,codigo_origem,descricao_origem,ativo,tipo_chave_origem',empresa_id:'eq.'+currentCompany.id});
       typologyOriginReady=true;
       try {
-        typologyCroquis=await apiGet('tipologias_croquis',{
+        typologyCroquis=await panelGet('tipologias_croquis',{
           select:'tipologia_id,imagem_base64,origem,codigo_esquadria_referencia,tamanho_bytes',
           order:'atualizado_em.desc'
         });
@@ -3098,15 +3119,15 @@ async function loadPanel(){
   // Consultas independentes: mantêm os tratamentos de erro e aguardam todas antes de abrir o painel.
   const panelReads=await Promise.allSettled([
     (async()=>{
-      releaseHistory=await apiGet('liberacoes_corte',{select:'esquadria_id,quantidade,data_liberacao,fabrica,tipo_componente',cancelado_em:'is.null',order:'data_liberacao.desc'});
+      releaseHistory=await panelGet('liberacoes_corte',{select:'esquadria_id,quantidade,data_liberacao,fabrica,tipo_componente',cancelado_em:'is.null',order:'data_liberacao.desc'});
     })(),
     (async()=>{
       try{
           const podeComposicao=temPermissao('obras.consultar')||temPermissao('romaneios.consultar')||temPermissao('romaneios.emitir')||temPermissao('financeiro.consultar');
           const [config,history,estados]=await Promise.all([
-            apiGet('esquadrias_saida_config',{select:'esquadria_id,folhas_por_unidade'}),
-            apiGet('saidas_producao',{select:'id,esquadria_id,tipo,quantidade,data_saida,composicao_revisao_id,componente_id,componente_nome,equivalente_expedido',cancelado_em:'is.null',order:'data_saida.desc',limit:'1000'}),
-            podeComposicao?request('/rest/v1/rpc/ew_composicoes_obra',{method:'POST',token:session.access_token,body:{p_empresa_id:currentCompany.id,p_obra_id:null}}):[]
+            panelGet('esquadrias_saida_config',{select:'esquadria_id,folhas_por_unidade'}),
+            panelGet('saidas_producao',{select:'id,esquadria_id,tipo,quantidade,data_saida,composicao_revisao_id,componente_id,componente_nome,equivalente_expedido',cancelado_em:'is.null',order:'data_saida.desc',limit:'1000'}),
+            podeComposicao?panelRequest('/rest/v1/rpc/ew_composicoes_obra',{method:'POST',token:session.access_token,body:{p_empresa_id:currentCompany.id,p_obra_id:null}}):[]
           ]);
           if(!Array.isArray(estados))throw Error('Composições de expedição indisponíveis.');
           expedicaoAtivaMap=new Map(estados.map(x=>[x.esquadria_id,x]));
@@ -3116,9 +3137,9 @@ async function loadPanel(){
     (async()=>{
       try{
           const [headers,lines]=await Promise.all([
-            apiGet('romaneios',{select:'id,obra_id,numero,data_saida,motorista,placa,observacoes,criado_em,status,cancelado_em,motivo_cancelamento',
+            panelGet('romaneios',{select:'id,obra_id,numero,data_saida,motorista,placa,observacoes,criado_em,status,cancelado_em,motivo_cancelamento',
               empresa_id:'eq.'+currentCompany.id,order:'data_saida.desc',limit:'1000'}),
-            apiGet('romaneios_itens',{select:'id,romaneio_id,sequencia,natureza,esquadria_id,saida_producao_id,codigo,localizacao,descricao,descricao_impressao_definida,medida,quantidade,unidade,area_m2,fabrica,prazo_liberacao_saida_dias,tipo_saida,composicao_revisao_id,componente_id,componente_nome,equivalente_expedido',order:'sequencia.asc',limit:'3000'})
+            panelGet('romaneios_itens',{select:'id,romaneio_id,sequencia,natureza,esquadria_id,saida_producao_id,codigo,localizacao,descricao,descricao_impressao_definida,medida,quantidade,unidade,area_m2,fabrica,prazo_liberacao_saida_dias,tipo_saida,composicao_revisao_id,componente_id,componente_nome,equivalente_expedido',order:'sequencia.asc',limit:'3000'})
           ]);
           romaneios=headers||[];romaneioItens=lines||[];romaneioLoadError='';
         }catch(err){romaneios=[];romaneioItens=[];romaneioLoadError=err.message;}
@@ -3126,8 +3147,8 @@ async function loadPanel(){
     (async()=>{
       try{
           const [motoristas,veiculos]=await Promise.all([
-            apiGet('romaneios_motoristas',{select:'id,nome,ativo',empresa_id:'eq.'+currentCompany.id,ativo:'eq.true',order:'nome.asc'}),
-            apiGet('romaneios_veiculos',{select:'id,placa,ativo',empresa_id:'eq.'+currentCompany.id,ativo:'eq.true',order:'placa.asc'})
+            panelGet('romaneios_motoristas',{select:'id,nome,ativo',empresa_id:'eq.'+currentCompany.id,ativo:'eq.true',order:'nome.asc'}),
+            panelGet('romaneios_veiculos',{select:'id,placa,ativo',empresa_id:'eq.'+currentCompany.id,ativo:'eq.true',order:'placa.asc'})
           ]);
           romaneioMotoristas=motoristas||[];romaneioVeiculos=veiculos||[];romaneioTransportError='';
         }catch(err){romaneioMotoristas=[];romaneioVeiculos=[];romaneioTransportError=err.message;}
@@ -3136,14 +3157,16 @@ async function loadPanel(){
   // Mesmo em caso de falha, aguarda os grupos para evitar escritas tardias no estado.
   for(const result of panelReads)if(result.status==='rejected')throw result.reason;
 
+  active();
   node('heading').textContent=currentCompany.nome;
   let displayLogin=currentUser.email||'Usuário';
   try{
-    const myAccounts=await apiGet('usuarios_login',{
+    const myAccounts=await panelGet('usuarios_login',{
       select:'nome,login,ativo',usuario_id:'eq.'+currentUser.id
     });
     if(myAccounts?.[0])displayLogin=myAccounts[0].nome+' · '+myAccounts[0].login;
   }catch(e){}
+  active();
   node('userline').textContent=displayLogin+' · '+membership.perfil;
   node('panelError').textContent='';
   if(somenteRomaneios){
