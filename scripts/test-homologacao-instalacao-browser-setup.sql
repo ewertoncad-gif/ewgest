@@ -249,10 +249,120 @@ GRANT EXECUTE ON FUNCTION public.ew_manutencao_conciliar(uuid,uuid,uuid,uuid,tex
 INSERT INTO ew_financeiro_interna.ferramentas VALUES('00000000-0000-0000-0000-000000000001','80000000-0000-0000-0000-000000000001','M-CI','Ferramenta sintética');
 INSERT INTO ew_financeiro_interna.ferramentas_ocorrencias(empresa_id,id,item_id,custo_centavos,criado_em)
 SELECT '00000000-0000-0000-0000-000000000001',gen_random_uuid(),'80000000-0000-0000-0000-000000000001',1,now() FROM generate_series(1,10000);
+-- Payroll-only source projection in this disposable fixture. Real versioned linkage functions below.
+CREATE TABLE ew_financeiro_interna.folhas_industriais(empresa_id uuid,id uuid,galpao_id uuid,competencia date,salarios bigint,encargos bigint,beneficios bigint,estornado_em timestamptz,PRIMARY KEY(empresa_id,id));
+CREATE VIEW ew_financeiro_interna.origens_industriais_conferencia WITH (security_invoker=true) AS
+ SELECT empresa_id,'FOLHA'::text tipo,id origem_id,galpao_id,competencia,(salarios+encargos+beneficios)::bigint valor_centavos,estornado_em IS NULL ativa,'CUSTO_MAO_OBRA'::text classe FROM ew_financeiro_interna.folhas_industriais;
+CREATE TABLE ew_financeiro_interna.vinculos_origens_industriais(
+ empresa_id uuid NOT NULL, id uuid NOT NULL, tipo text NOT NULL CHECK(tipo IN ('FOLHA','MANUTENCAO')),
+ origem_id uuid NOT NULL,titulo_id uuid NOT NULL,galpao_id uuid NOT NULL,competencia date NOT NULL CHECK(extract(day from competencia)=1),
+ valor_centavos bigint NOT NULL CHECK(valor_centavos>0),classe text NOT NULL,classe_versao integer NOT NULL,
+ motivo text NOT NULL CHECK(length(motivo) BETWEEN 5 AND 300),criado_por uuid NOT NULL,criado_em timestamptz NOT NULL DEFAULT now(),
+ estorno_id uuid,estornado_por uuid,estornado_em timestamptz,estorno_motivo text,
+ PRIMARY KEY(empresa_id,id),
+ FOREIGN KEY(empresa_id,titulo_id) REFERENCES ew_financeiro_interna.titulos(empresa_id,id),
+ CHECK((tipo='FOLHA' AND classe='CUSTO_MAO_OBRA') OR (tipo='MANUTENCAO' AND classe='CUSTO_INDIRETO')),
+ CHECK((estorno_id IS NULL AND estornado_por IS NULL AND estornado_em IS NULL AND estorno_motivo IS NULL) OR
+ (estorno_id IS NOT NULL AND estornado_por IS NOT NULL AND estornado_em IS NOT NULL AND estorno_motivo IS NOT NULL AND length(estorno_motivo) BETWEEN 5 AND 300))
+);
+CREATE UNIQUE INDEX vinculo_industrial_origem_ativa ON ew_financeiro_interna.vinculos_origens_industriais(empresa_id,tipo,origem_id) WHERE estornado_em IS NULL;
+CREATE UNIQUE INDEX vinculo_industrial_titulo_ativo ON ew_financeiro_interna.vinculos_origens_industriais(empresa_id,titulo_id) WHERE estornado_em IS NULL;
+CREATE UNIQUE INDEX vinculo_industrial_estorno_unico ON ew_financeiro_interna.vinculos_origens_industriais(empresa_id,estorno_id) WHERE estorno_id IS NOT NULL;
+ALTER TABLE ew_financeiro_interna.vinculos_origens_industriais ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON ew_financeiro_interna.vinculos_origens_industriais,ew_financeiro_interna.origens_industriais_conferencia FROM PUBLIC,anon,authenticated,service_role;
+
+ALTER TABLE ew_financeiro_interna.vinculos_origens_industriais ADD CONSTRAINT piloto_somente_folha CHECK(tipo='FOLHA');
+CREATE OR REPLACE FUNCTION ew_financeiro_interna.exigir_pessoal(e uuid,editar boolean) RETURNS void LANGUAGE plpgsql SET search_path='' AS $fn$
+BEGIN PERFORM ew_financeiro_interna.exigir_resultado(e,editar,false);IF NOT coalesce(public.ew_pode(e,'rh.consultar'),false) OR (editar AND NOT coalesce(public.ew_pode(e,'rh.editar'),false)) THEN RAISE EXCEPTION 'Sem permissão RH';END IF;END $fn$;
+CREATE FUNCTION ew_financeiro_interna.vinculo_industrial_criar(e uuid,op uuid,tipo_origem text,origem uuid,titulo uuid,justificativa text)
+RETURNS text LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fn$
+DECLARE v ew_financeiro_interna.vinculos_origens_industriais%ROWTYPE; s record; t ew_financeiro_interna.titulos%ROWTYPE; c record;
+BEGIN
+ PERFORM ew_financeiro_interna.exigir_pessoal(e,true);
+ IF auth.uid() IS NULL OR op IS NULL OR origem IS NULL OR titulo IS NULL OR tipo_origem IS NULL OR tipo_origem NOT IN ('FOLHA','MANUTENCAO') OR length(btrim(coalesce(justificativa,''))) NOT BETWEEN 5 AND 300 THEN RAISE EXCEPTION 'Vínculo inválido ou origem sem política definida';END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended(e::text||'|VINCULO_INDUSTRIAL',0));
+ SELECT * INTO v FROM ew_financeiro_interna.vinculos_origens_industriais WHERE empresa_id=e AND id=op;
+ IF FOUND THEN
+  IF (v.tipo,v.origem_id,v.titulo_id,v.motivo) IS DISTINCT FROM (tipo_origem,origem,titulo,btrim(justificativa)) THEN RAISE EXCEPTION 'Operação reutilizada';END IF;
+  RETURN 'REPETIDO';
+ END IF;
+ IF tipo_origem='FOLHA' THEN
+  PERFORM 1 FROM ew_financeiro_interna.folhas_industriais WHERE empresa_id=e AND id=origem FOR UPDATE;
+ ELSE
+  PERFORM 1 FROM ew_financeiro_interna.ferramentas_ocorrencias WHERE empresa_id=e AND id=origem FOR UPDATE;
+ END IF;
+ IF NOT FOUND THEN RAISE EXCEPTION 'Origem indisponível';END IF;
+ SELECT * INTO t FROM ew_financeiro_interna.titulos WHERE empresa_id=e AND id=titulo FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'Título indisponível';END IF;
+ SELECT * INTO s FROM ew_financeiro_interna.origens_industriais_conferencia WHERE empresa_id=e AND tipo=tipo_origem AND origem_id=origem AND ativa;
+ IF NOT FOUND OR s.valor_centavos<=0 THEN RAISE EXCEPTION 'Origem sem valor ativo';END IF;
+ SELECT * INTO c FROM ew_financeiro_interna.classificacao_atual WHERE empresa_id=e AND titulo_id=titulo;
+ IF NOT FOUND OR t.cancelado_em IS NOT NULL OR t.tipo IS DISTINCT FROM 'PAGAR' OR t.origem_tipo IS DISTINCT FROM 'MANUAL'
+ OR t.valor_centavos IS DISTINCT FROM s.valor_centavos OR t.galpao_id IS DISTINCT FROM s.galpao_id OR date_trunc('month',t.competencia)::date IS DISTINCT FROM s.competencia OR c.classe IS DISTINCT FROM s.classe
+ THEN RAISE EXCEPTION 'Título não corresponde integralmente à origem';END IF;
+ INSERT INTO ew_financeiro_interna.vinculos_origens_industriais(empresa_id,id,tipo,origem_id,titulo_id,galpao_id,competencia,valor_centavos,classe,classe_versao,motivo,criado_por)
+ VALUES(e,op,tipo_origem,origem,titulo,s.galpao_id,s.competencia,s.valor_centavos,s.classe,c.versao,btrim(justificativa),auth.uid());
+ RETURN 'VINCULADO';
+END;$fn$;
+
+CREATE FUNCTION ew_financeiro_interna.vinculo_industrial_estornar(e uuid,op uuid,vinculo uuid,justificativa text)
+RETURNS text LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fn$
+DECLARE v ew_financeiro_interna.vinculos_origens_industriais%ROWTYPE;
+BEGIN
+ PERFORM ew_financeiro_interna.exigir_pessoal(e,true);
+ IF public.ew_pode(e,'financeiro.cancelar_despesas') IS DISTINCT FROM true OR op IS NULL OR vinculo IS NULL OR length(btrim(coalesce(justificativa,''))) NOT BETWEEN 5 AND 300 THEN RAISE EXCEPTION 'Estorno não autorizado';END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended(e::text||'|VINCULO_INDUSTRIAL',0));
+ SELECT * INTO v FROM ew_financeiro_interna.vinculos_origens_industriais WHERE empresa_id=e AND estorno_id=op;
+ IF FOUND THEN
+  IF v.id IS DISTINCT FROM vinculo OR v.estorno_motivo IS DISTINCT FROM btrim(justificativa) THEN RAISE EXCEPTION 'Operação reutilizada';END IF;
+  RETURN 'REPETIDO';
+ END IF;
+ SELECT * INTO v FROM ew_financeiro_interna.vinculos_origens_industriais WHERE empresa_id=e AND id=vinculo AND estornado_em IS NULL FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'Vínculo ativo indisponível';END IF;
+ PERFORM 1 FROM ew_financeiro_interna.titulos WHERE empresa_id=e AND id=v.titulo_id FOR UPDATE;
+ IF EXISTS(SELECT 1 FROM ew_financeiro_interna.rateios_industriais WHERE empresa_id=e AND titulo_id=v.titulo_id AND estornado_em IS NULL)
+ OR EXISTS(SELECT 1 FROM ew_financeiro_interna.instalacao_apropriacoes WHERE empresa_id=e AND titulo_id=v.titulo_id AND estornado_em IS NULL) THEN RAISE EXCEPTION 'Estorne primeiro os rateios e apropriações ativos';END IF;
+ UPDATE ew_financeiro_interna.vinculos_origens_industriais SET estorno_id=op,estornado_por=auth.uid(),estornado_em=now(),estorno_motivo=btrim(justificativa) WHERE empresa_id=e AND id=vinculo;
+ RETURN 'ESTORNADO';
+END;$fn$;
+
+CREATE VIEW ew_financeiro_interna.vinculos_industriais_estado WITH (security_invoker=true) AS
+ SELECT v.*,CASE WHEN v.estornado_em IS NOT NULL THEN 'ESTORNADO'
+ WHEN s.origem_id IS NULL OR NOT s.ativa THEN 'ORIGEM_INATIVA'
+ WHEN t.id IS NULL OR t.cancelado_em IS NOT NULL THEN 'TITULO_INATIVO'
+ WHEN s.valor_centavos IS DISTINCT FROM v.valor_centavos OR s.galpao_id IS DISTINCT FROM v.galpao_id OR s.competencia IS DISTINCT FROM v.competencia
+ OR t.valor_centavos IS DISTINCT FROM v.valor_centavos OR t.galpao_id IS DISTINCT FROM v.galpao_id OR date_trunc('month',t.competencia)::date IS DISTINCT FROM v.competencia OR t.tipo IS DISTINCT FROM 'PAGAR' OR t.origem_tipo IS DISTINCT FROM 'MANUAL' OR c.classe IS DISTINCT FROM v.classe OR c.versao IS DISTINCT FROM v.classe_versao THEN 'DIVERGENTE'
+ ELSE 'CONCILIADO' END estado
+ FROM ew_financeiro_interna.vinculos_origens_industriais v
+ LEFT JOIN ew_financeiro_interna.origens_industriais_conferencia s ON s.empresa_id=v.empresa_id AND s.tipo=v.tipo AND s.origem_id=v.origem_id
+ LEFT JOIN ew_financeiro_interna.titulos t ON t.empresa_id=v.empresa_id AND t.id=v.titulo_id
+ LEFT JOIN ew_financeiro_interna.classificacao_atual c ON c.empresa_id=v.empresa_id AND c.titulo_id=v.titulo_id;
+
+ALTER TABLE ew_financeiro_interna.folhas_industriais ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON ew_financeiro_interna.folhas_industriais,ew_financeiro_interna.vinculos_industriais_estado FROM PUBLIC,anon,authenticated,service_role;
+REVOKE ALL ON FUNCTION ew_financeiro_interna.exigir_pessoal(uuid,boolean),ew_financeiro_interna.vinculo_industrial_criar(uuid,uuid,text,uuid,uuid,text),ew_financeiro_interna.vinculo_industrial_estornar(uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated,service_role;
+CREATE FUNCTION public.ew_folha_vincular_piloto(e uuid,op uuid,origem uuid,titulo uuid,motivo text) RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path='' AS $fn$
+ SELECT jsonb_build_object('estado',ew_financeiro_interna.vinculo_industrial_criar(e,op,'FOLHA',origem,titulo,motivo))
+$fn$;
+CREATE FUNCTION public.ew_folha_estornar_piloto(e uuid,op uuid,vinculo uuid,motivo text) RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path='' AS $fn$
+ SELECT jsonb_build_object('estado',ew_financeiro_interna.vinculo_industrial_estornar(e,op,vinculo,motivo))
+$fn$;
+REVOKE ALL ON FUNCTION public.ew_folha_vincular_piloto(uuid,uuid,uuid,uuid,text),public.ew_folha_estornar_piloto(uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.ew_folha_vincular_piloto(uuid,uuid,uuid,uuid,text),public.ew_folha_estornar_piloto(uuid,uuid,uuid,text) TO authenticated;
+CREATE FUNCTION ew_financeiro_interna.piloto_guardar_folha() RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $fn$
+BEGIN
+ PERFORM 1 FROM ew_financeiro_interna.titulos WHERE empresa_id=NEW.empresa_id AND id=NEW.titulo_id FOR UPDATE;
+ IF EXISTS(SELECT 1 FROM ew_financeiro_interna.manutencao_conciliacoes WHERE empresa_id=NEW.empresa_id AND titulo_id=NEW.titulo_id AND estornado_em IS NULL) OR EXISTS(SELECT 1 FROM ew_financeiro_interna.instalacao_apropriacoes WHERE empresa_id=NEW.empresa_id AND titulo_id=NEW.titulo_id AND estornado_em IS NULL) OR EXISTS(SELECT 1 FROM ew_financeiro_interna.rateios_industriais WHERE empresa_id=NEW.empresa_id AND titulo_id=NEW.titulo_id AND estornado_em IS NULL) THEN RAISE EXCEPTION 'Estorne primeiro os vínculos e custos existentes';END IF;
+ RETURN NEW;
+END $fn$;
+CREATE TRIGGER piloto_folha BEFORE INSERT ON ew_financeiro_interna.vinculos_origens_industriais FOR EACH ROW EXECUTE FUNCTION ew_financeiro_interna.piloto_guardar_folha();
+REVOKE ALL ON FUNCTION ew_financeiro_interna.piloto_guardar_folha() FROM PUBLIC,anon,authenticated,service_role;
 -- Shared title lock serializes competing cost destinations.
 CREATE FUNCTION ew_financeiro_interna.piloto_guardar_destino_custo() RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $fn$
 BEGIN
  PERFORM 1 FROM ew_financeiro_interna.titulos WHERE empresa_id=NEW.empresa_id AND id=NEW.titulo_id FOR UPDATE;
+ IF EXISTS(SELECT 1 FROM ew_financeiro_interna.vinculos_industriais_estado WHERE empresa_id=NEW.empresa_id AND titulo_id=NEW.titulo_id AND estornado_em IS NULL AND (estado<>'CONCILIADO' OR TG_TABLE_NAME='instalacao_apropriacoes')) THEN RAISE EXCEPTION 'Vínculo de folha incompatível com o destino';END IF;
+ IF EXISTS(SELECT 1 FROM ew_financeiro_interna.vinculos_origens_industriais WHERE empresa_id=NEW.empresa_id AND titulo_id=NEW.titulo_id AND estornado_em IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM ew_financeiro_interna.vinculos_origens_industriais WHERE empresa_id=NEW.empresa_id AND titulo_id=NEW.titulo_id AND estornado_em IS NULL) THEN RAISE EXCEPTION 'Folha desvinculada; reconcilie antes de ratear';END IF;
  IF TG_TABLE_NAME='instalacao_apropriacoes' THEN
  IF EXISTS(SELECT 1 FROM ew_financeiro_interna.rateios_industriais WHERE empresa_id=NEW.empresa_id AND titulo_id=NEW.titulo_id AND estornado_em IS NULL) THEN RAISE EXCEPTION 'Título já rateado na fabricação';END IF;
  ELSE
@@ -269,6 +379,7 @@ REVOKE ALL ON FUNCTION ew_financeiro_interna.piloto_guardar_destino_custo() FROM
 CREATE FUNCTION ew_financeiro_interna.piloto_guardar_nova_manutencao() RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $fn$
 BEGIN
  PERFORM 1 FROM ew_financeiro_interna.titulos WHERE empresa_id=NEW.empresa_id AND id=NEW.titulo_id FOR UPDATE;
+ IF EXISTS(SELECT 1 FROM ew_financeiro_interna.vinculos_origens_industriais WHERE empresa_id=NEW.empresa_id AND titulo_id=NEW.titulo_id AND estornado_em IS NULL) THEN RAISE EXCEPTION 'Título já vinculado à folha';END IF;
  IF EXISTS(SELECT 1 FROM ew_financeiro_interna.rateios_industriais WHERE empresa_id=NEW.empresa_id AND titulo_id=NEW.titulo_id AND estornado_em IS NULL) OR EXISTS(SELECT 1 FROM ew_financeiro_interna.instalacao_apropriacoes WHERE empresa_id=NEW.empresa_id AND titulo_id=NEW.titulo_id AND estornado_em IS NULL) THEN RAISE EXCEPTION 'Estorne primeiro os custos apropriados';END IF;
  RETURN NEW;
 END $fn$;
@@ -279,6 +390,9 @@ INSERT INTO public.ew_locais_fisicos(empresa_id,id,nome,ativo) VALUES('00000000-
 UPDATE ew_financeiro_interna.ferramentas_ocorrencias SET local_id='80000000-0000-0000-0000-000000000002' WHERE item_id='80000000-0000-0000-0000-000000000001';
 INSERT INTO ew_financeiro_interna.titulos(id,empresa_id,tipo,origem_tipo,competencia,categoria,centro_custo,valor_centavos,descricao,galpao_id) VALUES('80000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000001','PAGAR','MANUAL',(now() AT TIME ZONE 'America/Recife')::date,'Manutenção','Fábrica manutenção CI',1000,'Manutenção navegador','80000000-0000-0000-0000-000000000002');
 SELECT public.ew_dre_classificar_titulo('00000000-0000-0000-0000-000000000001','80000000-0000-0000-0000-000000000003',gen_random_uuid(),0,'CUSTO_SERVICOS','Classificação manutenção navegador');
+INSERT INTO ew_financeiro_interna.folhas_industriais VALUES('00000000-0000-0000-0000-000000000001','80000000-0000-0000-0000-000000000004','80000000-0000-0000-0000-000000000002',date_trunc('month',now() AT TIME ZONE 'America/Recife')::date,7000,2000,1000,NULL);
+INSERT INTO ew_financeiro_interna.titulos(id,empresa_id,tipo,origem_tipo,competencia,categoria,centro_custo,valor_centavos,descricao,galpao_id) VALUES('80000000-0000-0000-0000-000000000005','00000000-0000-0000-0000-000000000001','PAGAR','MANUAL',(now() AT TIME ZONE 'America/Recife')::date,'Folha','Fábrica manutenção CI',10000,'Folha navegador','80000000-0000-0000-0000-000000000002');
+SELECT public.ew_dre_classificar_titulo('00000000-0000-0000-0000-000000000001','80000000-0000-0000-0000-000000000005',gen_random_uuid(),0,'CUSTO_MAO_OBRA','Classificação folha navegador');
 CREATE INDEX instalacao_ci_manutencao ON ew_financeiro_interna.ferramentas_ocorrencias(empresa_id,criado_em DESC,id DESC) WHERE custo_centavos>0;
 ANALYZE ew_financeiro_interna.ferramentas_ocorrencias;
 \ir ../database/test_support/20261128_proposta_homologacao_manutencao_paginada.sql
@@ -300,6 +414,7 @@ CREATE OR REPLACE FUNCTION public.ew_pode(uuid,text) RETURNS boolean LANGUAGE sq
  SELECT $1='00000000-0000-0000-0000-000000000001'::uuid AND auth.uid()='00000000-0000-0000-0000-000000000099'::uuid AND CASE
  WHEN $2 IN ('financeiro.consultar','relatorios.financeiros') THEN current_setting('test.nivel',true) IN ('1','2','5','6')
  WHEN $2 IN ('compras.consultar','compras.consultar_valores','estoque.consultar') THEN current_setting('test.nivel',true) IN ('1','2','5')
+ WHEN $2 IN ('rh.consultar','rh.editar') THEN current_setting('test.nivel',true) IN ('1','2')
  WHEN $2 IN ('financeiro.despesas','financeiro.faturar','financeiro.cancelar_despesas') THEN current_setting('test.nivel',true) IN ('1','2','5')
  ELSE false END
 $$;

@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 const pool=new pg.Pool({host:'127.0.0.1',port:5432,database:'ewgest_instalacao_ci',user:'postgres',password:'fixture_only'});
 const e='00000000-0000-0000-0000-000000000001',u='00000000-0000-0000-0000-000000000099';
 const routes={
+ ew_folha_vincular_piloto:['SELECT public.ew_folha_vincular_piloto($1,$2,$3,$4,$5) AS result',['e','op','origem','titulo','motivo']],
+ ew_folha_estornar_piloto:['SELECT public.ew_folha_estornar_piloto($1,$2,$3,$4) AS result',['e','op','vinculo','motivo']],
  ew_manutencao_conciliar:['SELECT public.ew_manutencao_conciliar($1,$2,$3,$4,$5) AS result',['p_empresa_id','p_operacao_id','p_ocorrencia_id','p_titulo_id','p_motivo']],
  ew_manutencao_estornar_conciliacao:['SELECT public.ew_manutencao_estornar_conciliacao($1,$2,$3,$4) AS result',['p_empresa_id','p_operacao_id','p_conciliacao_id','p_motivo']],
  ew_manutencao_conciliar_pagina:['SELECT public.ew_manutencao_conciliar_pagina($1,$2,$3,$4) AS result',['p_empresa_id','p_competencia','p_limite','p_offset']],
@@ -159,6 +161,17 @@ try{
  assert.ok(final.data.historico.some(h=>h.id===vinculo&&h.estornado_em));
  const desvinculado=await post('ew_instalacao_apropriar',{p_empresa:e,p_titulo:manut.p_titulo_id,p_obra:seed.obra_a,p_op:crypto.randomUUID(),p_motivo:'Tentativa sem reconciliação'});
  assert.notEqual(desvinculado.status,200);assert.equal(desvinculado.data.error,'Título de manutenção desvinculado; reconcilie antes de ratear');
+ // Payroll authority: concurrent distinct operations for the same source, permission and idempotent reversal.
+ const folha={e,origem:'80000000-0000-0000-0000-000000000004',titulo:'80000000-0000-0000-0000-000000000005',motivo:'Vínculo de folha piloto'};
+ const fops=[crypto.randomUUID(),crypto.randomUUID()];
+ assert.equal((await post('ew_folha_vincular_piloto',{...folha,op:crypto.randomUUID()},5)).status,403);
+ const fr=await Promise.all(fops.map(op=>post('ew_folha_vincular_piloto',{...folha,op})));
+ assert.equal(fr.filter(q=>q.status===200).length,1,JSON.stringify(fr));
+ const fv=fops[fr.findIndex(q=>q.status===200)];
+ assert.equal((await post('ew_folha_vincular_piloto',{...folha,op:fv})).data.estado,'REPETIDO');
+ const fe={e,op:crypto.randomUUID(),vinculo:fv,motivo:'Estorno de folha piloto'};
+ assert.equal((await post('ew_folha_estornar_piloto',fe)).data.estado,'ESTORNADO');
+ assert.equal((await post('ew_folha_estornar_piloto',fe)).data.estado,'REPETIDO');
  await actual.close();
  console.log('PASS: Chromium + PostgreSQL, oito níveis sintéticos, corrida e estorno');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));await pool.end();}
