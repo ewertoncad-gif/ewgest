@@ -64,6 +64,50 @@ function bindManutencao(){
  }catch(e){if(out.isConnected)out.textContent=e.message;}finally{if(btn.isConnected)btn.disabled=false;}
  };el('manutMes').onchange=()=>el('manutResultado').replaceChildren();
 }
+function planejamentoObra(x){
+ const rec=cents(x.real_receita),mat=cents(x.real_material),ind=cents(x.real_industrial),real=rec-mat-ind,tem=Number(x.versao)>0;
+ if(!tem)return {rec,mat,ind,real,prev:null,desvio:null,margem:rec>0?100*real/rec:null};
+ const pr=cents(x.prev_receita),pm=cents(x.prev_material),pi=cents(x.prev_industrial),prev=pr-pm-pi;
+ return {rec,mat,ind,real,pr,pm,pi,prev,desvio:real-prev,margem:rec>0?100*real/rec:null};
+}
+function renderPlanejamentoObras(){
+ return '<details class="panel section"><summary>Previsto x realizado por obra · fabricação</summary><p class="hint">Metas mensais de receita, material e custos industriais são informadas pelo financeiro e têm histórico de versões. Não alteram contrato, compras ou DRE. Realizado parcial considera receita de fabricação, material reconhecido e rateios válidos; não inclui instalação, custos sem atribuição, impostos ou despesas gerais.</p><form id="corpMetasMes"><label>Competência<input id="metaMes" type="month" value="'+esc(todayLocal().slice(0,7))+'" required></label><button type="submit" class="btn secondary">Consultar metas</button></form><div id="metaResultado" role="status"></div></details>';
+}
+function bindPlanejamentoObras(){
+ const form=el('corpMetasMes');if(!form)return;
+ form.onsubmit=async ev=>{ev.preventDefault();if(!drePermitido()||!scope)return;const ctx=scope,mes=el('metaMes').value,out=el('metaResultado'),btn=form.querySelector('button[type=submit]');if(!mes)return;btn.disabled=true;out.textContent='Consultando…';
+ try{await ensureSession();if(!valid(ctx.n,ctx.id,ctx.uid))return;
+ const r=await request('/rest/v1/rpc/ew_meta_custo_obra_consultar',{method:'POST',token:session.access_token,timeoutMs:45000,body:{p_empresa_id:ctx.id,p_competencia:mes+'-01'}});
+ if(!valid(ctx.n,ctx.id,ctx.uid)||!out.isConnected||el('metaMes').value!==mes)return;if(!r||!Array.isArray(r.obras))throw Error('Resposta inválida.');
+ const edit=dreEditar(),fmt=n=>n==null?'—':signed(n),pct=n=>n==null?'—':n.toLocaleString('pt-BR',{maximumFractionDigits:2})+'%';
+ out.innerHTML='<p class="hint">Custos industriais sem rateio: '+esc(money(r.industrial_sem_rateio_centavos))+' · Rateios em revisão: '+esc(String(cents(r.rateios_pendentes)))+'. Sem meta cadastrada, não é calculado desvio.</p>'+table(['Obra','Receita prevista','Receita realizada','Material previsto','Material reconhecido','Industrial previsto','Industrial rateado','Contribuição prevista','Contribuição parcial','Desvio contribuição','Margem parcial','Ação'],r.obras.map(x=>{const d=planejamentoObra(x);return '<tr>'+[x.codigo+' · '+x.obra,fmt(d.pr),fmt(d.rec),fmt(d.pm),fmt(d.mat),fmt(d.pi),fmt(d.ind),fmt(d.prev),fmt(d.real),fmt(d.desvio),pct(d.margem)].map(v=>'<td>'+esc(v)+'</td>').join('')+'<td>'+(edit?'<button type="button" class="btn secondary" data-meta-obra="'+esc(x.id)+'">'+(x.versao?'Revisar meta':'Definir meta')+'</button>':'')+'</td></tr>';}))+'<div id="metaEdicao"></div>';
+ for(const b of out.querySelectorAll('[data-meta-obra]'))b.onclick=()=>{if(!valid(ctx.n,ctx.id,ctx.uid)||!dreEditar())return;const x=r.obras.find(o=>o.id===b.dataset.metaObra);if(!x)return;
+ const v=n=>n==null?'':(cents(n)/100).toFixed(2),p=el('metaEdicao');p.innerHTML='<form id="metaForm"><h3>'+esc(x.codigo+' · '+x.obra)+' — '+esc(mes)+'</h3><div class="finFormRows"><label>Receita prevista (R$)<input id="metaReceita" type="number" min="0" step="0.01" value="'+v(x.prev_receita)+'" required></label><label>Material previsto (R$)<input id="metaMaterial" type="number" min="0" step="0.01" value="'+v(x.prev_material)+'" required></label><label>Custo industrial previsto (R$)<input id="metaIndustrial" type="number" min="0" step="0.01" value="'+v(x.prev_industrial)+'" required></label><label>Justificativa<input id="metaMotivo" minlength="5" maxlength="400" required></label></div><button type="submit" class="btn primary">Salvar versão da meta</button></form>';
+ el('metaForm').onsubmit=e=>{e.preventDefault();if(!valid(ctx.n,ctx.id,ctx.uid)||!dreEditar()||el('metaMes').value!==mes)return;try{const n=id=>{const v=el(id).value;if(/^0+(?:\.0{1,2})?$/.test(v))return 0;return parseMoney(v);},m=el('metaMotivo').value.trim();if(m.length<5)return;void gravar('ew_meta_custo_obra_salvar',{p_obra_id:x.id,p_competencia:mes+'-01',p_versao:Number(x.versao),p_receita_centavos:n('metaReceita'),p_material_centavos:n('metaMaterial'),p_industrial_centavos:n('metaIndustrial'),p_motivo:m},e.currentTarget.querySelector('button'),'Meta mensal registrada.');}catch(err){el('corpStatus').textContent=err.message;}};
+ };
+ }catch(e){if(out.isConnected)out.textContent=e.message;}finally{if(btn.isConnected)btn.disabled=false;}
+ };el('metaMes').onchange=()=>el('metaResultado').replaceChildren();
+}
+function renderDreMensal(){
+ return '<details class="section panel"><summary>DRE gerencial mensal e acumulada</summary><p class="hint">Apuração parcial, por competência, a partir da mesma DRE. Selecione até seis meses completos ou em andamento. O acumulado soma receitas e custos, não médias de margens. Não é fechamento contábil.</p><form id="dreMesForm"><div class="finFormRows"><label>De<input id="dreMesInicio" type="month" value="'+esc(todayLocal().slice(0,7))+'" required></label><label>Até<input id="dreMesFim" type="month" value="'+esc(todayLocal().slice(0,7))+'" max="'+esc(todayLocal().slice(0,7))+'" required></label></div><button type="submit" class="btn secondary">Consultar evolução</button></form><div id="dreMesResultado" role="status"></div></details>';
+}
+function mesesDre(inicio,fim){
+ if(!/^\d{4}-\d{2}$/.test(inicio)||!/^\d{4}-\d{2}$/.test(fim)||inicio>fim)throw Error('Período inválido.');
+ const arr=[];let [y,m]=inicio.split('-').map(Number);if(m<1||m>12)throw Error('Mês inválido.');
+ while(true){const mes=String(y).padStart(4,'0')+'-'+String(m).padStart(2,'0');if(mes>fim)break;if(arr.length>=6)throw Error('Escolha até seis meses.');const ultimo=new Date(Date.UTC(y,m,0)).getUTCDate();arr.push({mes,inicio:mes+'-01',fim:mes+'-'+String(ultimo).padStart(2,'0')});if(++m>12){m=1;y++;}}
+ return arr;
+}
+function bindDreMensal(){
+ const form=el('dreMesForm');if(!form)return;let epoch=0;
+ const reset=()=>{epoch++;el('dreMesResultado').replaceChildren();};el('dreMesInicio').onchange=reset;el('dreMesFim').onchange=reset;
+ form.onsubmit=async ev=>{ev.preventDefault();if(!scope||!drePermitido())return;const ctx=scope,e=++epoch,out=el('dreMesResultado'),btn=form.querySelector('button[type=submit]');btn.disabled=true;out.textContent='Consultando…';
+ try{const fim=el('dreMesFim').value;if(fim>todayLocal().slice(0,7))throw Error('Competência futura.');const meses=mesesDre(el('dreMesInicio').value,fim),linhas=[],total={receita:0,liquida:0,custos:0,bruto:0,parcial:0,p:0,pend:0};await ensureSession();
+ for(const mes of meses){if(e!==epoch||!valid(ctx.n,ctx.id,ctx.uid)||!out.isConnected)return;const r=await request('/rest/v1/rpc/ew_dre_consultar',{method:'POST',token:session.access_token,timeoutMs:45000,body:{p_empresa_id:ctx.id,p_inicio:mes.inicio,p_fim:mes.fim}});if(e!==epoch||!valid(ctx.n,ctx.id,ctx.uid)||!out.isConnected)return;const d=dreCalcular(r);linhas.push({mes:mes.mes,...d});for(const k of Object.keys(total))total[k]+=d[k];}
+ const row=(label,d)=>cells([label,signed(d.receita),signed(d.liquida),money(d.custos),signed(d.bruto),signed(d.parcial),d.liquida>0?(100*d.parcial/d.liquida).toLocaleString('pt-BR',{maximumFractionDigits:2})+'%':'—',String(d.p),String(d.pend)]);
+ out.innerHTML=table(['Competência','Receita bruta','Receita líquida parcial','Custos reconhecidos','Resultado bruto parcial','Resultado classificado parcial','Margem parcial','Títulos a classificar','Reconhecimentos em revisão'],[...linhas.map(d=>row(d.mes,d)),row('Acumulado',total)]);
+ }catch(err){if(e===epoch&&out.isConnected)out.textContent=err.message;}finally{if(btn.isConnected)btn.disabled=false;}
+ };
+}
 function renderDre(r){
  if(!r)return '<div class="section panel"><h2>DRE gerencial</h2><p class="hint">Consulta indisponível neste momento. Atualize para tentar novamente.</p></div>';
  const d=dreCalcular(r),v=d.v;
@@ -418,13 +462,13 @@ function render(){
  '<div class="section panel"><h2>Movimentos de caixa por centro de custo</h2>'+table(['Centro','Recebimentos','Pagamentos'],r.caixa_centros.map(c=>cells([c.centro_custo,money(c.entradas_centavos),money(c.saidas_centavos)])))+
  '<p class="hint">Movimentos pagos/recebidos, não rentabilidade nem custo industrial. Documentos de obra são inicialmente classificados no centro Geral.</p></div>'+
  (comprasFinanceiro()?renderComprasFinanceiro(r.comprasFinanceiro)+renderFretesHistorico(r.fretesHistorico):'')+
- (drePermitido()?'<div id="corpDre">'+renderDre(r.dre)+'</div><div id="corpRateio">'+renderRateio(r.rateio)+'</div>'+renderIndicadores(r.indicadores)+renderCoberturaIndustrial(r)+renderProdutividade(r.produtividade)+renderHoras(r.horas,r.produtividade,r.centros)+renderSimCusto()+renderCadIndustrial(r.cadIndustrial,r.centros)+renderMovIndustrial(r.cadIndustrial,r.movIndustrial,r.centros)+renderConferenciaMes()+renderManutencao():'');
+ (drePermitido()?'<div id="corpDre">'+renderDre(r.dre)+'</div><div id="corpRateio">'+renderRateio(r.rateio)+'</div>'+renderIndicadores(r.indicadores)+renderCoberturaIndustrial(r)+renderProdutividade(r.produtividade)+renderHoras(r.horas,r.produtividade,r.centros)+renderSimCusto()+renderCadIndustrial(r.cadIndustrial,r.centros)+renderMovIndustrial(r.cadIndustrial,r.movIndustrial,r.centros)+renderConferenciaMes()+renderManutencao()+renderPlanejamentoObras()+renderDreMensal():'');
  if(el('corpForm')){
   el('corpOrigem').addEventListener('change',mudarOrigem);
   el('corpForm').addEventListener('submit',criar);
  }
  for(const id of ['corpFiltroTipo','corpFiltroSituacao'])el(id).addEventListener('change',renderTitulos);
- renderTitulos();if(comprasFinanceiro())bindFrete();if(drePermitido()){bindDre();bindRateio();bindHoras();bindSimCusto();bindCadIndustrial();bindMovIndustrial();bindConferenciaMes();bindManutencao();}bindEstornos();
+ renderTitulos();if(comprasFinanceiro())bindFrete();if(drePermitido()){bindDre();bindRateio();bindHoras();bindSimCusto();bindCadIndustrial();bindMovIndustrial();bindConferenciaMes();bindManutencao();bindPlanejamentoObras();bindDreMensal();}bindEstornos();
 }
 function mudarOrigem(){
  const f=el('corpOrigem').value,manual=f==='MANUAL',d=state.documentos.find(x=>x.origem_tipo+'|'+x.origem_id===f);
