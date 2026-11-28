@@ -6,7 +6,7 @@ CREATE ROLE authenticated NOLOGIN;
 CREATE ROLE service_role NOLOGIN;
 CREATE SCHEMA ew_compras_interna;
 CREATE TABLE public.obras(id uuid PRIMARY KEY,empresa_id uuid NOT NULL,arquivada_em timestamptz,UNIQUE(empresa_id,id));
-CREATE TABLE public.ew_estoque_obras_movimentos(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),empresa_id uuid NOT NULL,obra_id uuid NOT NULL,quantidade_delta numeric,FOREIGN KEY(empresa_id,obra_id) REFERENCES public.obras(empresa_id,id));
+CREATE TABLE public.ew_estoque_obras_movimentos(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),empresa_id uuid NOT NULL,obra_id uuid NOT NULL,quantidade_delta numeric);
 CREATE TABLE public.ew_obra_faturamentos(id uuid PRIMARY KEY,empresa_id uuid NOT NULL,obra_id uuid NOT NULL,status text NOT NULL,valor_total numeric,cancelado_em timestamptz,cancelado_por uuid,FOREIGN KEY(empresa_id,obra_id) REFERENCES public.obras(empresa_id,id));
 \ir ../database/test_support/20261128_proposta_homologacao_guardas_estoque_financeiro.sql
 INSERT INTO public.obras VALUES
@@ -24,9 +24,9 @@ DO $test$
 DECLARE e uuid:='00000000-0000-0000-0000-000000000001';a uuid:='00000000-0000-0000-0000-000000000101';b uuid:='00000000-0000-0000-0000-000000000102';c uuid:='00000000-0000-0000-0000-000000000201';f uuid:='00000000-0000-0000-0000-000000000111';negado boolean;
 BEGIN
  INSERT INTO public.ew_estoque_obras_movimentos(empresa_id,obra_id,quantidade_delta) VALUES(e,a,2);
- negado:=false;BEGIN INSERT INTO public.ew_estoque_obras_movimentos(empresa_id,obra_id,quantidade_delta) VALUES(e,b,2);EXCEPTION WHEN OTHERS THEN IF SQLERRM NOT LIKE 'Obra inexistente ou arquivada%' THEN RAISE;END IF;negado:=true;END;
+ negado:=false;BEGIN INSERT INTO public.ew_estoque_obras_movimentos(empresa_id,obra_id,quantidade_delta) VALUES(e,b,2);EXCEPTION WHEN OTHERS THEN IF SQLERRM NOT LIKE 'Obra inexistente, arquivada ou de outra empresa%' THEN RAISE;END IF;negado:=true;END;
  IF NOT negado THEN RAISE EXCEPTION 'Movimento em obra arquivada';END IF;
- negado:=false;BEGIN INSERT INTO public.ew_estoque_obras_movimentos(empresa_id,obra_id,quantidade_delta) VALUES(e,c,2);EXCEPTION WHEN foreign_key_violation THEN negado:=true;END;
+ negado:=false;BEGIN INSERT INTO public.ew_estoque_obras_movimentos(empresa_id,obra_id,quantidade_delta) VALUES(e,c,2);EXCEPTION WHEN OTHERS THEN IF SQLERRM NOT LIKE 'Obra inexistente, arquivada ou de outra empresa%' THEN RAISE;END IF;negado:=true;END;
  IF NOT negado THEN RAISE EXCEPTION 'Movimento entre empresas';END IF;
  negado:=false;BEGIN INSERT INTO public.ew_obra_faturamentos VALUES(gen_random_uuid(),e,b,'emitido',100,NULL,NULL);EXCEPTION WHEN OTHERS THEN IF SQLERRM NOT LIKE 'Obra excluída ou indisponível%' THEN RAISE;END IF;negado:=true;END;
  IF NOT negado THEN RAISE EXCEPTION 'Faturamento em obra arquivada';END IF;
