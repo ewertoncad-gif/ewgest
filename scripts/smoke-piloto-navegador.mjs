@@ -115,6 +115,43 @@ try{
      assert.ok(listing.includes(own),'Obra sintética própria ausente.');
      assert.ok(!listing.includes(other),'Obra sintética cruzada indevida.');
      console.log('PASS: obra persistida e separação entre empresas pela interface hospedada.');
+     // Read-only navigation across the existing synthetic companies. Never submit forms.
+     const assertWorkOptions=async(id,required=true)=>{
+      const control=page.locator('#'+id);
+      await control.waitFor({state:'visible'});
+      const names=await control.locator('option').allTextContents();
+      assert.ok(!names.some(name=>name.includes(other)),id+': obra cruzada indevida.');
+      if(required)assert.ok(names.some(name=>name.includes(own)),id+': obra própria ausente.');
+     };
+     const expand=async id=>{
+      const nav=page.locator('#'+id);
+      if(await nav.getAttribute('aria-expanded')!=='true')await nav.click();
+     };
+     await expand('navStock');
+     await page.locator('[data-stock-modo="consulta"]').click();
+     await page.locator('#stock').waitFor({state:'visible'});
+     await page.waitForFunction(()=>document.getElementById('stockMessage')?.textContent==='');
+     await assertWorkOptions('stockWork');
+     await expand('navCompras');
+     await page.locator('#comprasTabSolicitacao').click();
+     await page.locator('#comprasDestino').waitFor({state:'visible'});
+     await page.waitForFunction(()=>document.getElementById('comprasMensagem')?.textContent==='');
+     await assertWorkOptions('comprasDestino');
+     for(const id of ['comprasTabCotacao','comprasTabAprovacao','comprasTabPedido']){
+      await page.locator('#'+id).click();
+      await page.waitForFunction(()=>document.getElementById('comprasMensagem')?.textContent===''&&document.getElementById('comprasConteudo')?.children.length>0);
+      assert.ok(!(await page.locator('#comprasConteudo').innerText()).includes(other),'Compras: obra cruzada indevida.');
+     }
+     await expand('navRecebimento');
+     await page.locator('[data-recebimento-modo="pedido"]').click();
+     await page.locator('#recebimento').waitFor({state:'visible'});
+     await assertWorkOptions('recebimentoWork');
+     await page.locator('#navFinanceiro').click();
+     await assertWorkOptions('finWork');
+     await page.locator('#navRomaneios').click();
+     await assertWorkOptions('hubWorkSelect',false); // Empty works have no dispatchable elements.
+     console.log('PASS: navegação hospedada somente leitura, seletores próprios e nenhuma obra cruzada em estoque, compras, recebimento, financeiro e romaneios.');
+
     }
     await page.locator('#navAccessLevels').click();
     await page.waitForFunction(()=>document.querySelectorAll('#userLevelsTabs [data-level]').length===10);
