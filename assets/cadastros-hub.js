@@ -42,6 +42,7 @@
   $('cadastroGruposCompra')?.classList.add('hidden');
   $('cadastroJumpGruposCompra')?.classList.toggle('hidden',!temPermissao('compras.gerenciar_grupos'));
   $('cadastroJumpFerramentas')?.classList.toggle('hidden',!temPermissao('ferramentas.consultar'));
+  $('cadastroJumpFiscal')?.classList.toggle('hidden',!(temPermissao('financeiro.consultar')&&temPermissao('relatorios.financeiros')));
   $('cadastroJumpRhFuncoes')?.classList.toggle('hidden',!(temPermissao('rh.consultar')&&temPermissao('rh.funcionarios')));
  }
  async function abrirCategoria(tipo){
@@ -198,6 +199,7 @@
    salvarInsumo.onclick=async()=>{const id=insumo.value;if(!id)return;salvarInsumo.disabled=true;try{await ensureSession();if(currentCompany?.id!==empresa)throw Error('Empresa alterada.');await gruposRpc('ew_compras_insumo_classificar_grupo',{p_empresa_id:empresa,p_insumo_id:id,p_grupo_id:destino.value||null});await abrirGrupos();$('cadastroGrupoInsumo').value=id;$('cadastroGrupoInsumo').onchange();$('cadastroGrupoStatus').textContent='Classificação do material salva.';}catch(err){status.textContent=err.message;}finally{if(salvarInsumo.isConnected)salvarInsumo.disabled=false;}};
   }catch(e){root.textContent='Grupos indisponíveis: '+e.message;}
  }
+ $('cadastroJumpFiscal')?.addEventListener('click',()=>{if(temPermissao('cadastros.consultar')&&temPermissao('financeiro.consultar')&&temPermissao('relatorios.financeiros'))setView('fiscalCadPage');});
  $('cadastroJumpRhFuncoes')?.addEventListener('click',()=>{if(temPermissao('rh.consultar')&&temPermissao('rh.funcionarios'))setView('rhFuncoesPage');});
  $('cadastroJumpFerramentas')?.addEventListener('click',()=>{if(temPermissao('cadastros.consultar')&&temPermissao('ferramentas.consultar'))window.ewSetoresIndustriais?.abrirCadastroFerramentas();});
  $('cadastroJumpGruposCompra')?.addEventListener('click',abrirGrupos);
