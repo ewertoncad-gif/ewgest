@@ -4,6 +4,8 @@ on:
     paths:
       - 'database/test_support/20261128_proposta_homologacao_cadastro_login.sql'
       - 'scripts/test-homologacao-cadastro-login.sql'
+      - 'scripts/test-homologacao-acesso-offline.mjs'
+      - 'supabase/functions/ewgest-acesso/index.ts'
       - '.github/workflows/homologacao-cadastro-login.yml'
 jobs:
   cadastro:
@@ -27,3 +29,8 @@ jobs:
         env:
           PGPASSWORD: fixture_only
         run: psql -X -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-cadastro-login.sql
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Conferir regras de acesso sem chamadas externas
+        run: node scripts/test-homologacao-acesso-offline.mjs
