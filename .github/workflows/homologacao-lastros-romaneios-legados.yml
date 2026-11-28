@@ -6,6 +6,8 @@ on:
       - 'database/test_support/20261128_proposta_guard_romaneio_legado.sql'
       - 'database/test_support/20261128_proposta_guard_romaneio_lastro_alternativo.sql'
       - 'scripts/test-lastros-romaneios-legados.sql'
+      - 'scripts/test-lastros-romaneios-concorrencia-setup.sql'
+      - 'scripts/test-lastros-romaneios-concorrencia.sh'
       - '.github/workflows/homologacao-lastros-romaneios-legados.yml'
 jobs:
   lastro:
@@ -29,3 +31,8 @@ jobs:
         env:
           PGPASSWORD: fixture_only
         run: psql -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-lastros-romaneios-legados.sql
+
+      - name: Dois estornos concorrentes no mesmo lastro
+        env:
+          PGPASSWORD: fixture_only
+        run: bash scripts/test-lastros-romaneios-concorrencia.sh
