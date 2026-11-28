@@ -23,7 +23,7 @@ BEGIN
  OR t.documento_tipo IS NULL OR t.documento_serie IS NULL OR t.documento_numero_chave IS NULL
  OR t.documento_fornecedor_id IS DISTINCT FROM (d->>'fornecedor_id')::uuid
  OR t.documento_parcela IS DISTINCT FROM (d->>'parcela')::integer
- OR t.documento_chave_nfe IS DISTINCT FROM CASE WHEN d ? 'chave_nfe' THEN btrim(d->>'chave_nfe') ELSE NULL END
+ OR t.documento_chave_nfe IS DISTINCT FROM (CASE WHEN d ? 'chave_nfe' THEN btrim(d->>'chave_nfe') ELSE NULL END)
  THEN RAISE EXCEPTION 'Identidade documental não confirmada; operação revertida';END IF;
  RETURN r||jsonb_build_object('identidade_confirmada',true);
 END;$fn$;
