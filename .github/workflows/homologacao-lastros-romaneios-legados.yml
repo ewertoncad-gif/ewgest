@@ -8,6 +8,8 @@ on:
       - 'scripts/test-lastros-romaneios-legados.sql'
       - 'scripts/test-lastros-romaneios-concorrencia-setup.sql'
       - 'scripts/test-lastros-romaneios-concorrencia.sh'
+      - 'scripts/test-lastros-faturamento-estorno-setup.sql'
+      - 'scripts/test-lastros-faturamento-estorno.sh'
       - '.github/workflows/homologacao-lastros-romaneios-legados.yml'
 jobs:
   lastro:
@@ -36,3 +38,8 @@ jobs:
         env:
           PGPASSWORD: fixture_only
         run: bash scripts/test-lastros-romaneios-concorrencia.sh
+
+      - name: Emissão de fatura concorrente com estorno
+        env:
+          PGPASSWORD: fixture_only
+        run: bash scripts/test-lastros-faturamento-estorno.sh
