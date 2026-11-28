@@ -3574,7 +3574,9 @@ console.log('OK: cadastro industrial, privacidade, valores exatos e base fiscal 
 {
  const code=readFileSync(new URL('../assets/financeiro-empresarial.js',import.meta.url),'utf8');new Function(code);
  assert.ok(code.includes('ew_industrial_movimentar')&&code.includes('ew_industrial_movimentos_consultar')&&code.includes('ew_industrial_conferencia_mes'));
- assert.ok(code.includes("!x.desligado_em")&&code.includes("!pessoalPermitido()")&&code.includes("!d.endsWith('-01')"));
+ const rh=readFileSync(new URL('../assets/rh-ferramentas.js',import.meta.url),'utf8');
+ assert.ok(rh.includes("!x.desligado_em")&&rh.includes("p_tipo:'FUNCIONARIO'")&&rh.includes('ew_industrial_movimentar'));
+ assert.ok(code.includes("!pessoalPermitido()")&&code.includes("!d.endsWith('-01')")&&code.includes("tipo!=='ATIVO'||e!=='TRANSFERENCIA'"));
  assert.ok(code.includes('Não fecha nem bloqueia a competência'));
 }
 console.log('OK: integração de movimentações industriais e conferência mensal consultiva.');
