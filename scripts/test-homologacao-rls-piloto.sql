@@ -2,14 +2,49 @@
 \set ON_ERROR_STOP on
 BEGIN;
 CREATE ROLE authenticated NOLOGIN;
+CREATE ROLE anon NOLOGIN;
 CREATE SCHEMA auth;
-CREATE TABLE public.usuarios_empresas(empresa_id uuid,usuario_id uuid,perfil text,nivel integer,PRIMARY KEY(empresa_id,usuario_id));
-CREATE TABLE public.test_flags(nivel integer,chave text,PRIMARY KEY(nivel,chave));
+CREATE TABLE public.usuarios_empresas(empresa_id uuid,usuario_id uuid,perfil text,nivel_acesso integer,PRIMARY KEY(empresa_id,usuario_id));
+CREATE TABLE public.usuarios_login(empresa_id uuid,usuario_id uuid,perfil text,nivel_acesso integer,ativo boolean NOT NULL,excluido_em timestamptz,PRIMARY KEY(empresa_id,usuario_id));
+CREATE TABLE public.ew_sessoes_unicas(usuario_id uuid PRIMARY KEY,sessao_auth_id uuid NOT NULL);
+CREATE TABLE public.ew_niveis_permissoes(empresa_id uuid,nivel integer,chave text,permitido boolean,PRIMARY KEY(empresa_id,nivel,chave));
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$SELECT nullif(current_setting('test.uid',true),'')::uuid$$;
-CREATE FUNCTION public.ew_pode(p_empresa_id uuid,p_chave text) RETURNS boolean LANGUAGE sql STABLE AS $$SELECT current_setting('test.session',true)='yes' AND EXISTS(SELECT 1 FROM public.usuarios_empresas u JOIN public.test_flags f ON f.nivel=u.nivel WHERE u.empresa_id=p_empresa_id AND u.usuario_id=auth.uid() AND f.chave=p_chave)$$;
+CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$SELECT jsonb_build_object('session_id',nullif(current_setting('test.session_id',true),''))$$;
+CREATE OR REPLACE FUNCTION public.ew_sessao_eh_atual()
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+ select (select auth.uid()) is not null
+ and nullif((select auth.jwt())->>'session_id','') is not null
+ and exists (
+  select 1 from public.ew_sessoes_unicas s where s.usuario_id=(select auth.uid())
+    and s.sessao_auth_id=((select auth.jwt())->>'session_id')::uuid
+ );
+$function$;
+CREATE OR REPLACE FUNCTION public.ew_pode(p_empresa_id uuid, p_chave text)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+ SELECT EXISTS(
+ SELECT 1 FROM public.usuarios_login ul
+ JOIN public.usuarios_empresas ue ON ue.usuario_id=ul.usuario_id AND ue.empresa_id=ul.empresa_id
+ JOIN public.ew_niveis_permissoes np ON np.empresa_id=ue.empresa_id
+  AND np.nivel=ue.nivel_acesso AND np.chave=p_chave AND np.permitido
+ WHERE ul.usuario_id=(SELECT auth.uid()) AND ul.empresa_id=p_empresa_id
+  AND ul.ativo AND ul.excluido_em IS NULL AND ue.perfil=ul.perfil
+  AND ue.nivel_acesso=ul.nivel_acesso
+  AND public.ew_sessao_eh_atual()
+ );
+$function$;
+REVOKE ALL ON FUNCTION public.ew_pode(uuid,text),public.ew_sessao_eh_atual() FROM PUBLIC,anon;
+GRANT EXECUTE ON FUNCTION public.ew_pode(uuid,text),public.ew_sessao_eh_atual() TO authenticated;
 GRANT USAGE ON SCHEMA auth TO authenticated;
-GRANT SELECT ON public.usuarios_empresas,public.test_flags TO authenticated;
-INSERT INTO public.test_flags SELECT n,k FROM (VALUES
+GRANT SELECT ON public.usuarios_empresas TO authenticated;
+INSERT INTO public.ew_niveis_permissoes SELECT '00000000-0000-0000-0000-000000000001'::uuid,n,k,true FROM (VALUES
  ('obras.consultar',ARRAY[1,2,3,4,5,6,7]),('obras.importar',ARRAY[1,2,3]),('obras.estornar',ARRAY[1,2]),
  ('estoque.consultar',ARRAY[1,2,3,4,6,7]),('estoque.baixar',ARRAY[1,2,4]),('estoque.receber',ARRAY[1,2,4]),
  ('estoque.transferir_obras',ARRAY[1,2,4]),('estoque.transferir_galpoes',ARRAY[1,2,4]),('estoque.estornar',ARRAY[1,2]),
@@ -17,6 +52,8 @@ INSERT INTO public.test_flags SELECT n,k FROM (VALUES
  ('relatorios.financeiros',ARRAY[1,2,5,6]),('financeiro.despesas',ARRAY[1,2,5]),('financeiro.faturar',ARRAY[1,2,5])
 ) f(k,ns) CROSS JOIN LATERAL unnest(ns) n;
 INSERT INTO public.usuarios_empresas SELECT '00000000-0000-0000-0000-000000000001'::uuid,('00000000-0000-0000-0000-00000000000'||n)::uuid,CASE n WHEN 1 THEN 'administrador' WHEN 2 THEN 'gerenciador' WHEN 3 THEN 'supervisor' ELSE 'consulta' END,n FROM generate_series(1,8) n;
+INSERT INTO public.usuarios_login SELECT empresa_id,usuario_id,perfil,nivel_acesso,true,NULL FROM public.usuarios_empresas;
+INSERT INTO public.ew_sessoes_unicas SELECT usuario_id,'00000000-0000-0000-0000-000000000099'::uuid FROM public.usuarios_empresas;
 CREATE TABLE public.esquadrias(id uuid PRIMARY KEY,empresa_id uuid NOT NULL,usuario_id uuid,valor integer NOT NULL DEFAULT 1);
 ALTER TABLE public.esquadrias ENABLE ROW LEVEL SECURITY;
 INSERT INTO public.esquadrias(id,empresa_id) VALUES('00000000-0000-0000-0000-000000000101','00000000-0000-0000-0000-000000000001'),('00000000-0000-0000-0000-000000000102','00000000-0000-0000-0000-000000000002');
@@ -84,7 +121,7 @@ CREATE POLICY "ew_nivel_update_restrito" ON public."obras" AS RESTRICTIVE FOR UP
 GRANT SELECT ON public.esquadrias,public.ew_estoque_obras_movimentos,public.ew_obra_despesas,public.ew_obra_faturamentos,public.ew_obra_faturamentos_itens,public.obras TO authenticated;
 GRANT INSERT,UPDATE ON public.obras,public.esquadrias,public.ew_obra_despesas TO authenticated;
 SET LOCAL ROLE authenticated;
-SET LOCAL test.session='yes';
+SET LOCAL test.session_id='00000000-0000-0000-0000-000000000099';
 DO $test$
 DECLARE n int;t text;esperado boolean;qtd bigint;permitido boolean;e uuid:='00000000-0000-0000-0000-000000000001';outra uuid:='00000000-0000-0000-0000-000000000002';id1 uuid:='00000000-0000-0000-0000-000000000101';
 BEGIN
@@ -109,15 +146,44 @@ BEGIN
    BEGIN EXECUTE format('INSERT INTO public.%I(id,empresa_id,usuario_id) VALUES($1,$2,$3)',t) USING gen_random_uuid(),outra,auth.uid();
    EXCEPTION WHEN insufficient_privilege THEN permitido:=false;END;
    IF permitido THEN RAISE EXCEPTION 'Inserção cruzada nível %, tabela %',n,t;END IF;
+   permitido:=true;
+   BEGIN EXECUTE format('UPDATE public.%I SET empresa_id=$1 WHERE id=$2',t) USING outra,id1;GET DIAGNOSTICS qtd=ROW_COUNT;permitido:=qtd>0;
+   EXCEPTION WHEN insufficient_privilege THEN permitido:=false;END;
+   IF permitido THEN RAISE EXCEPTION 'Reatribuição de empresa nível %, tabela %',n,t;END IF;
+   permitido:=true;
+   BEGIN EXECUTE format('DELETE FROM public.%I WHERE id=$1',t) USING id1;GET DIAGNOSTICS qtd=ROW_COUNT;permitido:=qtd>0;
+   EXCEPTION WHEN insufficient_privilege THEN permitido:=false;END;
+   IF permitido THEN RAISE EXCEPTION 'Exclusão direta nível %, tabela %',n,t;END IF;
+
   END LOOP;
  END LOOP;
  PERFORM set_config('test.uid','00000000-0000-0000-0000-000000000001',true);
- PERFORM set_config('test.session','no',true);
+ PERFORM set_config('test.session_id','00000000-0000-0000-0000-000000000098',true);
  FOREACH t IN ARRAY ARRAY['obras','esquadrias','ew_estoque_obras_movimentos','ew_obra_despesas','ew_obra_faturamentos','ew_obra_faturamentos_itens'] LOOP
   EXECUTE format('SELECT count(*) FROM public.%I',t) INTO qtd;
   IF qtd<>0 THEN RAISE EXCEPTION 'Sessão inválida, tabela %',t;END IF;
  END LOOP;
 END;$test$;
 RESET ROLE;
+-- Sessão correta, mas login inativo ou divergente: os helpers reais devem negar.
+SET LOCAL test.session_id='00000000-0000-0000-0000-000000000099';
+UPDATE public.usuarios_login SET ativo=false WHERE usuario_id='00000000-0000-0000-0000-000000000001';
+SET LOCAL ROLE authenticated;
+DO $inativo$BEGIN IF public.ew_pode('00000000-0000-0000-0000-000000000001','obras.consultar') THEN RAISE EXCEPTION 'Login inativo permitido';END IF;END;$inativo$;
+RESET ROLE;
+UPDATE public.usuarios_login SET ativo=true,nivel_acesso=2 WHERE usuario_id='00000000-0000-0000-0000-000000000001';
+SET LOCAL ROLE authenticated;
+DO $divergente$BEGIN IF public.ew_pode('00000000-0000-0000-0000-000000000001','obras.consultar') THEN RAISE EXCEPTION 'Nível divergente permitido';END IF;END;$divergente$;
+RESET ROLE;
+SET LOCAL ROLE anon;
+DO $anon$
+DECLARE t text;
+BEGIN
+ FOREACH t IN ARRAY ARRAY['obras','esquadrias','ew_estoque_obras_movimentos','ew_obra_despesas','ew_obra_faturamentos','ew_obra_faturamentos_itens'] LOOP
+  BEGIN EXECUTE format('SELECT count(*) FROM public.%I',t);RAISE EXCEPTION 'Consulta anônima permitida: %',t;
+  EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+ END LOOP;
+END;$anon$;
+RESET ROLE;
 ROLLBACK;
-SELECT 'PASS: 240 decisões RLS de oito níveis, seis tabelas e seis verificações de sessão' resultado;
+SELECT 'PASS: 336 decisões RLS, 6 sessões substituídas, 2 logins inválidos, 6 consultas anônimas' resultado;
