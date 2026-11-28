@@ -45,5 +45,51 @@ SELECT public.test_lastro(false,true);
 \ir ../database/test_support/20261128_proposta_guard_romaneio_legado.sql
 SELECT public.test_lastro(true,true);
 SELECT public.test_lastro(false,true);
+-- Adicionar as colunas necessárias ao cálculo do lastro alternativo.
+ALTER TABLE public.esquadrias ADD COLUMN empresa_id uuid, ADD COLUMN obra_id uuid, ADD COLUMN quantidade integer, ADD COLUMN largura_mm numeric, ADD COLUMN altura_mm numeric;
+ALTER TABLE public.ew_obra_faturamentos ADD COLUMN categoria text;
+ALTER TABLE public.ew_obra_faturamentos_itens ADD COLUMN empresa_id uuid, ADD COLUMN area_m2 numeric;
+CREATE TABLE public.esquadrias_saida_config(esquadria_id uuid PRIMARY KEY,folhas_por_unidade integer);
+\ir ../database/test_support/20261128_proposta_guard_romaneio_lastro_alternativo.sql
+CREATE FUNCTION public.test_alternativo(restante integer,modo text,fab numeric,inst numeric,permitir boolean,sem_config boolean DEFAULT false) RETURNS void LANGUAGE plpgsql AS $alt$
+DECLARE e uuid:='00000000-0000-0000-0000-000000000010';o uuid:=gen_random_uuid();a uuid:=gen_random_uuid();r uuid:=gen_random_uuid();r2 uuid:=gen_random_uuid();s uuid:=gen_random_uuid();f uuid;negado boolean:=false;ret jsonb;rev uuid;eq numeric;
+BEGIN
+ INSERT INTO public.esquadrias VALUES(a,e,o,10,1000,1000);
+ INSERT INTO public.romaneios(id,empresa_id,obra_id,numero,status) VALUES(r,e,o,'RM001','emitido'),(r2,e,o,'RM002','emitido');
+ INSERT INTO public.saidas_producao(id,esquadria_id,tipo,quantidade,equivalente_expedido) VALUES(s,a,'completo',1,1);
+ INSERT INTO public.romaneios_itens VALUES(r,a,'esquadria',s,'completo',1,NULL,NULL,1);
+ rev:=CASE WHEN modo='componente' THEN gen_random_uuid() ELSE NULL END;
+ eq:=CASE WHEN modo='componente' THEN restante::numeric/4 ELSE NULL END;
+ IF modo='folha' AND NOT sem_config THEN INSERT INTO public.esquadrias_saida_config VALUES(a,2);END IF;
+ INSERT INTO public.romaneios_itens VALUES(r2,a,'esquadria',gen_random_uuid(),modo,restante,rev,NULL,eq);
+ IF fab>0 THEN
+  f:=gen_random_uuid();INSERT INTO public.ew_obra_faturamentos VALUES(f,e,o,'emitido',fab*100,'fabricacao');
+  INSERT INTO public.ew_obra_faturamentos_itens VALUES(f,a,fab,e,fab);
+ END IF;
+ IF inst>0 THEN
+  f:=gen_random_uuid();INSERT INTO public.ew_obra_faturamentos VALUES(f,e,o,'emitido',inst*100,'instalacao');
+  INSERT INTO public.ew_obra_faturamentos_itens VALUES(f,a,inst,e,inst);
+ END IF;
+ BEGIN ret:=public.cancelar_romaneio_com_estorno(r,'Teste lastro alternativo');EXCEPTION WHEN OTHERS THEN
+  IF SQLERRM NOT LIKE 'Estorne os faturamentos ativos:%' AND SQLERRM NOT LIKE 'Lastro financeiro inconsistente:%' THEN RAISE;END IF;negado:=true;END;
+ IF negado=permitir THEN RAISE EXCEPTION 'Resultado inesperado: %, %, %, %, %',restante,modo,fab,inst,permitir;END IF;
+ IF permitir THEN
+  IF (ret->>'saidas_estornadas')::int<>1 OR (SELECT status FROM public.romaneios WHERE id=r)<>'cancelado' THEN RAISE EXCEPTION 'Estorno ausente';END IF;
+ ELSE
+  IF (SELECT status FROM public.romaneios WHERE id=r)<>'emitido' OR (SELECT cancelado_em FROM public.saidas_producao WHERE id=s) IS NOT NULL THEN RAISE EXCEPTION 'Estorno parcial indevido';END IF;
+ END IF;
+ IF (SELECT coalesce(sum(valor_total),0) FROM public.ew_obra_faturamentos WHERE obra_id=o AND status='emitido')<>(fab+inst)*100 THEN RAISE EXCEPTION 'Faturas ativas alteradas';END IF;
+END;$alt$;
+SELECT public.test_alternativo(7,'completo',6,0,true);
+SELECT public.test_alternativo(6,'completo',6,6,true);
+SELECT public.test_alternativo(5,'completo',6,0,false);
+SELECT public.test_alternativo(6,'completo',5,7,false);
+SELECT public.test_alternativo(3,'folha',0.75,0.5,true);
+SELECT public.test_alternativo(3,'folha',0.750001,0,false);
+SELECT public.test_alternativo(3,'folha',0.5,0,false,true);
+SELECT public.test_alternativo(3,'componente',0.75,0.75,true);
+SELECT public.test_alternativo(3,'componente',0.76,0,false);
+SELECT public.test_alternativo(2,'marco',1,0,true);
+
 ROLLBACK;
 SELECT 'PASS: comportamento original e proteção conservadora em fixture, sem triggers reais ou Supabase' resultado;
