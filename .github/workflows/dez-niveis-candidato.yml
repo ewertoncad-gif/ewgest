@@ -1,0 +1,30 @@
+name: Verificar dez níveis de acesso candidatos
+on:
+  pull_request:
+    paths:
+      - 'database/proposals/20261128_dez_niveis_nomes_candidato.sql'
+      - 'scripts/test-dez-niveis-candidato.sql'
+      - 'assets/niveis-acesso.js'
+      - 'supabase/functions/ewgest-acesso/index.ts'
+      - '.github/workflows/dez-niveis-candidato.yml'
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: ewgest_niveis_ci
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U postgres -d ewgest_niveis_ci" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: psql -X -h 127.0.0.1 -U postgres -d ewgest_niveis_ci -v ON_ERROR_STOP=1 -f scripts/test-dez-niveis-candidato.sql
+        env:
+          PGPASSWORD: fixture_only

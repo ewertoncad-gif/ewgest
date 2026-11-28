@@ -1417,6 +1417,7 @@
         <div id="userLevelsTabs" class="accessLevelTabs"></div>
         <p class="hint">A numeração exibida segue a ordem de trabalho. Os identificadores internos das permissões são preservados para manter os acessos já configurados.</p>
         <p id="userLevelsInfo" class="hint"></p>
+        <div class="accessLevelTools"><label for="userLevelsName">Nome do nível <input id="userLevelsName" minlength="2" maxlength="80" disabled></label><button id="userLevelsRename" type="button" class="btn secondary" disabled>Salvar nome</button></div>
         <div class="accessLevelTools">
           <label for="userLevelsSearch">Buscar permissão <input id="userLevelsSearch" type="search" placeholder="Ex.: estoque, estornar, relatórios"></label>
           <div class="accessLevelToolButtons"><button id="userLevelsAll" type="button" class="btn secondary">Marcar todas</button><button id="userLevelsNone" type="button" class="btn secondary">Desmarcar todas</button></div>
@@ -5165,8 +5166,8 @@ let managedAccounts=[];
 let editingManagedAccount=null;
 function canManageUsers(){return temPermissao('usuarios.gerenciar');}
 function numeroNivelExibicao(value){return ({8:6,6:7,7:8})[Number(value)]??Number(value);}
-function levelLabel(value){return ({1:'Administrador',2:'Gerência',3:'Técnico',4:'Almoxarifado',
- 5:'Financeiro',6:'Consulta completa',7:'Consulta sem financeiro',8:'RH'})[Number(value)]||'Sem nível';}
+function levelLabel(value){return window.ewNomeNivel?.(value)||({1:'Administrador',2:'Gerência',3:'Técnico',4:'Almoxarifado',
+ 5:'Financeiro',6:'Consulta completa',7:'Consulta sem financeiro',8:'RH',9:'Reserva 09',10:'Reserva 10'})[Number(value)]||'Sem nível';}
 function roleLabel(value){
   return ({administrador:'Administrador',gerenciador:'Gerenciador',supervisor:'Supervisor',tecnico:'Técnico',almoxarife:'Almoxarife',consulta:'Consulta'})[value]||value;
 }
@@ -5211,6 +5212,7 @@ async function openManagedUsersPage(){
     // Uma troca recente de senha pode ter invalidado os tokens antigos.
     await userApi({acao:'meu_perfil'});
     setView('users');
+    await window.nivelAcessoCarregarRotulos?.();
     await reloadManagedUsers();
     if(typeof window.nivelAcessoConfigurarSeletores==='function')window.nivelAcessoConfigurarSeletores();
   }catch(e){
@@ -12078,7 +12080,7 @@ restaurarSessaoSalva().catch(e=>{
 <script src="/assets/auditoria-integrada.js?v=20261128h"></script>
 <script src="/assets/relatorios-obras.js?v=20261125c"></script>
 <script src="/assets/unidades-medida.js?v=20261125a"></script>
-<script src="/assets/niveis-acesso.js?v=20261128x"></script>
+<script src="/assets/niveis-acesso.js?v=20261128aa"></script>
 <script src="/assets/compras-estoque.js?v=20261128j"></script>
 <script src="/assets/compras-comprovante-transferencia.js?v=20261124a"></script>
 <script src="/assets/compras-conciliacao-nfe.js?v=20261124b"></script>
