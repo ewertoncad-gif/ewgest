@@ -110,7 +110,7 @@ END;$function$;
 SET test.uid='00000000-0000-0000-0000-000000000099';
 SET test.perm='yes';
 DO $$
-DECLARE e uuid:='00000000-0000-0000-0000-000000000001'; b uuid:=gen_random_uuid(); u uuid:=auth.uid(); o uuid:=gen_random_uuid(); local uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); rev uuid:=gen_random_uuid(); mat uuid:=gen_random_uuid(); l1 uuid:=gen_random_uuid(); l2 uuid:=gen_random_uuid(); m1 uuid:=gen_random_uuid(); m2 uuid:=gen_random_uuid(); it1 uuid:=gen_random_uuid(); it2 uuid:=gen_random_uuid(); f1 uuid:=gen_random_uuid(); f2 uuid:=gen_random_uuid(); tr uuid:=gen_random_uuid(); tr2 uuid:=gen_random_uuid(); ev uuid; ev2 uuid; frag uuid; consumo uuid:=gen_random_uuid(); op uuid:=gen_random_uuid(); lib uuid:=gen_random_uuid(); rom uuid:=gen_random_uuid(); fat uuid; fatop uuid:=gen_random_uuid(); est uuid:=gen_random_uuid(); z uuid:=gen_random_uuid(); r jsonb; negado boolean; hoje date:=(clock_timestamp() AT TIME ZONE 'America/Recife')::date; h timestamptz:=clock_timestamp()-interval '1 minute';
+DECLARE e uuid:='00000000-0000-0000-0000-000000000001'; b uuid:=gen_random_uuid(); u uuid:=auth.uid(); o uuid:=gen_random_uuid(); local uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); rev uuid:=gen_random_uuid(); mat uuid:=gen_random_uuid(); l1 uuid:=gen_random_uuid(); l2 uuid:=gen_random_uuid(); m1 uuid:=gen_random_uuid(); m2 uuid:=gen_random_uuid(); it1 uuid:=gen_random_uuid(); it2 uuid:=gen_random_uuid(); f1 uuid:=gen_random_uuid(); f2 uuid:=gen_random_uuid(); tr uuid:=gen_random_uuid(); tr2 uuid:=gen_random_uuid(); ev uuid; ev2 uuid; frag uuid; consumo uuid:=gen_random_uuid(); op uuid:=gen_random_uuid(); lib uuid:=gen_random_uuid(); rom uuid:=gen_random_uuid(); fat uuid; inst uuid; instop uuid:=gen_random_uuid(); fatop uuid:=gen_random_uuid(); est uuid:=gen_random_uuid(); z uuid:=gen_random_uuid(); r jsonb; negado boolean; hoje date:=(clock_timestamp() AT TIME ZONE 'America/Recife')::date; h timestamptz:=clock_timestamp()-interval '1 minute';
 BEGIN
  INSERT INTO public.usuarios_empresas VALUES(u,e),(u,b);
  INSERT INTO public.obras(id,empresa_id,nome,codigo) VALUES(o,e,'Obra sintética homologação','HOMOLOG');
@@ -155,6 +155,16 @@ BEGIN
  r:=public.ew_resultados_gerenciais(e,hoje,hoje);
  IF (r->>'fabricacao_centavos')::bigint IS DISTINCT FROM 100000 OR (r->>'material_centavos')::bigint IS DISTINCT FROM 20000 OR (r->>'consumos_pendentes')::int IS DISTINCT FROM 0 THEN RAISE EXCEPTION 'Resultado material gerencial incorreto: %',r;END IF;
  IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'fabrica') a WHERE a->>'fabrica'='AFOGADOS' AND (a->>'faturamento_centavos')::bigint=100000 AND (a->>'material_centavos')::bigint=20000) THEN RAISE EXCEPTION 'Fábrica incorreta';END IF;
+ -- A mesma esquadria também deve faturar instalação, sem duplicar o custo industrial.
+ negado:=false;BEGIN PERFORM public.ew_registrar_faturamento_financeiro(e,o,'instalacao',hoje,'INST-HOMOLOG','',jsonb_build_array(jsonb_build_object('esquadria_id',s,'quantidade',1,'valor_unitario',200,'area_m2',1,'preco_m2',200,'modo_preco','auto','valor_centavos',20000,'saldo_antes_centavos',20000)),instop,false);EXCEPTION WHEN OTHERS THEN negado:=SQLERRM ILIKE '%instala%';END;IF NOT negado THEN RAISE EXCEPTION 'Instalação sem confirmação não bloqueada';END IF;
+ r:=public.ew_registrar_faturamento_financeiro(e,o,'instalacao',hoje,'INST-HOMOLOG','',jsonb_build_array(jsonb_build_object('esquadria_id',s,'quantidade',1,'valor_unitario',200,'area_m2',1,'preco_m2',200,'modo_preco','auto','valor_centavos',20000,'saldo_antes_centavos',20000)),instop,true);
+ inst:=(r->>'id')::uuid;
+ IF (r->>'valor_total')::numeric IS DISTINCT FROM 200 THEN RAISE EXCEPTION 'Faturamento instalação incorreto';END IF;
+ r:=public.ew_resultados_gerenciais(e,hoje,hoje);
+ IF (r->>'fabricacao_centavos')::bigint IS DISTINCT FROM 100000 OR (r->>'instalacao_centavos')::bigint IS DISTINCT FROM 20000 OR (r->>'material_centavos')::bigint IS DISTINCT FROM 20000 THEN RAISE EXCEPTION 'Receita ou custo duplicado: %',r;END IF;
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'obras') a WHERE a->>'obra_id'=o::text AND (a->>'faturamento_centavos')::bigint=120000 AND (a->>'material_centavos')::bigint=20000) THEN RAISE EXCEPTION 'Contribuição material da obra não conciliada';END IF;
+ PERFORM public.ew_cancelar_faturamento_financeiro(e,inst,'Estorno instalação homologação');
+ IF NOT EXISTS(SELECT 1 FROM public.ew_obra_faturamentos WHERE id=inst AND cancelado_em IS NOT NULL) THEN RAISE EXCEPTION 'Histórico instalação perdido';END IF;
  PERFORM public.ew_cancelar_faturamento_financeiro(e,fat,'Estorno homologação');
  r:=public.ew_resultados_gerenciais(e,hoje,hoje);IF (r->>'fabricacao_centavos')::bigint IS DISTINCT FROM 0 OR (r->>'material_centavos')::bigint IS DISTINCT FROM 20000 THEN RAISE EXCEPTION 'Cancelamento financeiro alterou custo físico';END IF;
  -- Reversão do consumo antes da transferência. Movimentos físicos são simulados.
