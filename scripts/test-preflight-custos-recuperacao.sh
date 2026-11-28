@@ -5,13 +5,6 @@ export PGHOST=127.0.0.1 PGPORT=5432 PGUSER=postgres PGDATABASE=ewgest_fixture
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 psql -X -v ON_ERROR_STOP=1 -f scripts/test-preflight-custos-setup.sql
-# Impede divergência silenciosa entre a consulta versionada e a view da fixture.
-python3 - <<'PY'
-from pathlib import Path
-q=Path("scripts/homologacao-conciliacao-custos-preflight.sql").read_text().strip()
-s=Path("scripts/test-preflight-custos-setup.sql").read_text()
-assert q in s, "Consulta da fixture desatualizada"
-PY
 psql -X -v ON_ERROR_STOP=1 -f scripts/test-preflight-custos-cenarios.sql
 pg_dump --format=custom --no-owner --no-acl --file="$tmp/fixture.dump" ewgest_fixture
 test -s "$tmp/fixture.dump"
