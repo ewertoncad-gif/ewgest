@@ -1,6 +1,6 @@
 -- Reduz avaliações de RLS sem ampliar acesso. Falha se o modelo instalado divergir.
 DO $$
-DECLARE t text; antiga text; p record; q record; r record;
+DECLARE t text; antiga text; p record; q record; r record; esperado text;
   flag constant text := '(ew_pode(empresa_id, ''financeiro.consultar''::text) OR ew_pode(empresa_id, ''relatorios.financeiros''::text))';
 BEGIN
   FOR t, antiga IN SELECT * FROM (VALUES
@@ -37,11 +37,10 @@ BEGIN
     IF p.cmd IS DISTINCT FROM 'INSERT' OR p.permissive IS DISTINCT FROM 'PERMISSIVE' OR p.roles IS DISTINCT FROM ARRAY['authenticated']::name[] THEN
       RAISE EXCEPTION 'Política de cadastro divergente: %',t;
     END IF;
-    IF p.with_check = '((criado_por = auth.uid()) AND ew_pode(empresa_id, ' ||
-      CASE WHEN t='ew_fornecedores' THEN '''cadastros.editar''::text))' ELSE '''estoque.gerenciar_locais''::text))' END
-    THEN
+    esperado := format('((criado_por = auth.uid()) AND ew_pode(empresa_id, %L::text))', CASE WHEN t='ew_fornecedores' THEN 'cadastros.editar' ELSE 'estoque.gerenciar_locais' END);
+    IF p.with_check = esperado THEN
       EXECUTE format('ALTER POLICY %I ON public.%I WITH CHECK (%s)',antiga,t,replace(p.with_check,'auth.uid()','(SELECT auth.uid())'));
     ELSE RAISE EXCEPTION 'Expressão de cadastro divergente: %',t;
     END IF;
   END LOOP;
-END $$;
+END; $;
