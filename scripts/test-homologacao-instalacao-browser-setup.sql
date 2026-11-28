@@ -249,11 +249,36 @@ GRANT EXECUTE ON FUNCTION public.ew_manutencao_conciliar(uuid,uuid,uuid,uuid,tex
 INSERT INTO ew_financeiro_interna.ferramentas VALUES('00000000-0000-0000-0000-000000000001','80000000-0000-0000-0000-000000000001','M-CI','Ferramenta sintética');
 INSERT INTO ew_financeiro_interna.ferramentas_ocorrencias(empresa_id,id,item_id,custo_centavos,criado_em)
 SELECT '00000000-0000-0000-0000-000000000001',gen_random_uuid(),'80000000-0000-0000-0000-000000000001',1,now() FROM generate_series(1,10000);
+-- Shared title lock serializes competing cost destinations.
+CREATE FUNCTION ew_financeiro_interna.piloto_guardar_destino_custo() RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $fn$
+BEGIN
+ PERFORM 1 FROM ew_financeiro_interna.titulos WHERE empresa_id=NEW.empresa_id AND id=NEW.titulo_id FOR UPDATE;
+ IF TG_TABLE_NAME='instalacao_apropriacoes' THEN
+ IF EXISTS(SELECT 1 FROM ew_financeiro_interna.rateios_industriais WHERE empresa_id=NEW.empresa_id AND titulo_id=NEW.titulo_id AND estornado_em IS NULL) THEN RAISE EXCEPTION 'Título já rateado na fabricação';END IF;
+ ELSE
+ IF EXISTS(SELECT 1 FROM ew_financeiro_interna.instalacao_apropriacoes WHERE empresa_id=NEW.empresa_id AND titulo_id=NEW.titulo_id AND estornado_em IS NULL) THEN RAISE EXCEPTION 'Título já apropriado na instalação';END IF;
+ END IF;
+ IF EXISTS(SELECT 1 FROM ew_financeiro_interna.manutencao_vinculos_estado WHERE empresa_id=NEW.empresa_id AND titulo_id=NEW.titulo_id AND estornado_em IS NULL AND estado<>'CONCILIADO') THEN RAISE EXCEPTION 'Conciliação de manutenção divergente';END IF;
+ IF EXISTS(SELECT 1 FROM ew_financeiro_interna.manutencao_conciliacoes WHERE empresa_id=NEW.empresa_id AND titulo_id=NEW.titulo_id AND estornado_em IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM ew_financeiro_interna.manutencao_conciliacoes WHERE empresa_id=NEW.empresa_id AND titulo_id=NEW.titulo_id AND estornado_em IS NULL) THEN RAISE EXCEPTION 'Título de manutenção desvinculado; reconcilie antes de ratear';END IF;
+ RETURN NEW;
+END $fn$;
+CREATE TRIGGER piloto_destino_inst BEFORE INSERT ON ew_financeiro_interna.instalacao_apropriacoes FOR EACH ROW EXECUTE FUNCTION ew_financeiro_interna.piloto_guardar_destino_custo();
+CREATE TRIGGER piloto_destino_ind BEFORE INSERT ON ew_financeiro_interna.rateios_industriais FOR EACH ROW EXECUTE FUNCTION ew_financeiro_interna.piloto_guardar_destino_custo();
+REVOKE ALL ON FUNCTION ew_financeiro_interna.piloto_guardar_destino_custo() FROM PUBLIC,anon,authenticated,service_role;
+-- Maintenance may not be attached after costs were already allocated: reverse first.
+CREATE FUNCTION ew_financeiro_interna.piloto_guardar_nova_manutencao() RETURNS trigger LANGUAGE plpgsql SET search_path='' AS $fn$
+BEGIN
+ PERFORM 1 FROM ew_financeiro_interna.titulos WHERE empresa_id=NEW.empresa_id AND id=NEW.titulo_id FOR UPDATE;
+ IF EXISTS(SELECT 1 FROM ew_financeiro_interna.rateios_industriais WHERE empresa_id=NEW.empresa_id AND titulo_id=NEW.titulo_id AND estornado_em IS NULL) OR EXISTS(SELECT 1 FROM ew_financeiro_interna.instalacao_apropriacoes WHERE empresa_id=NEW.empresa_id AND titulo_id=NEW.titulo_id AND estornado_em IS NULL) THEN RAISE EXCEPTION 'Estorne primeiro os custos apropriados';END IF;
+ RETURN NEW;
+END $fn$;
+CREATE TRIGGER piloto_nova_manutencao BEFORE INSERT ON ew_financeiro_interna.manutencao_conciliacoes FOR EACH ROW EXECUTE FUNCTION ew_financeiro_interna.piloto_guardar_nova_manutencao();
+REVOKE ALL ON FUNCTION ew_financeiro_interna.piloto_guardar_nova_manutencao() FROM PUBLIC,anon,authenticated,service_role;
 -- Dedicated maintenance title, distinct from installation and its payment.
 INSERT INTO public.ew_locais_fisicos(empresa_id,id,nome,ativo) VALUES('00000000-0000-0000-0000-000000000001','80000000-0000-0000-0000-000000000002','Fábrica manutenção CI',true);
 UPDATE ew_financeiro_interna.ferramentas_ocorrencias SET local_id='80000000-0000-0000-0000-000000000002' WHERE item_id='80000000-0000-0000-0000-000000000001';
 INSERT INTO ew_financeiro_interna.titulos(id,empresa_id,tipo,origem_tipo,competencia,categoria,centro_custo,valor_centavos,descricao,galpao_id) VALUES('80000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000001','PAGAR','MANUAL',(now() AT TIME ZONE 'America/Recife')::date,'Manutenção','Fábrica manutenção CI',1000,'Manutenção navegador','80000000-0000-0000-0000-000000000002');
-SELECT public.ew_dre_classificar_titulo('00000000-0000-0000-0000-000000000001','80000000-0000-0000-0000-000000000003',gen_random_uuid(),0,'CUSTO_INDIRETO','Classificação manutenção navegador');
+SELECT public.ew_dre_classificar_titulo('00000000-0000-0000-0000-000000000001','80000000-0000-0000-0000-000000000003',gen_random_uuid(),0,'CUSTO_SERVICOS','Classificação manutenção navegador');
 CREATE INDEX instalacao_ci_manutencao ON ew_financeiro_interna.ferramentas_ocorrencias(empresa_id,criado_em DESC,id DESC) WHERE custo_centavos>0;
 ANALYZE ew_financeiro_interna.ferramentas_ocorrencias;
 \ir ../database/test_support/20261128_proposta_homologacao_manutencao_paginada.sql

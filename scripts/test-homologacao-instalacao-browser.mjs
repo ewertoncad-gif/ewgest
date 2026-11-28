@@ -146,11 +146,19 @@ try{
  const depois=await post('ew_manutencao_conciliar_pagina',args);
  assert.equal(Number(depois.data.conciliado_centavos),1);assert.equal(Number(depois.data.pendente_centavos),9999);
  const estorno={p_empresa_id:e,p_operacao_id:crypto.randomUUID(),p_conciliacao_id:vinculo,p_motivo:'Estorno manutenção piloto'};
+ // Reverse dependency order: maintenance cannot be reversed while its service is allocated.
+ const aprop=await post('ew_instalacao_apropriar',{p_empresa:e,p_titulo:manut.p_titulo_id,p_obra:seed.obra_a,p_op:crypto.randomUUID(),p_motivo:'Apropriação de manutenção piloto'});
+ assert.equal(aprop.status,200,JSON.stringify(aprop));
+ const bloqueio=await post('ew_manutencao_estornar_conciliacao',estorno);
+ assert.notEqual(bloqueio.status,200);assert.equal(bloqueio.data.error,'Estorne primeiro os rateios e apropriações de manutenção');
+ assert.equal((await post('ew_instalacao_estornar',{p_empresa:e,p_id:aprop.data.id,p_op:crypto.randomUUID(),p_motivo:'Estorno prévio da apropriação'})).status,200);
  assert.equal((await post('ew_manutencao_estornar_conciliacao',estorno)).status,200);
  assert.equal((await post('ew_manutencao_estornar_conciliacao',estorno)).data.repetido,true);
  const final=await post('ew_manutencao_conciliar_pagina',args);
  assert.equal(Number(final.data.conciliado_centavos),0);assert.equal(Number(final.data.pendente_centavos),10000);
  assert.ok(final.data.historico.some(h=>h.id===vinculo&&h.estornado_em));
+ const desvinculado=await post('ew_instalacao_apropriar',{p_empresa:e,p_titulo:manut.p_titulo_id,p_obra:seed.obra_a,p_op:crypto.randomUUID(),p_motivo:'Tentativa sem reconciliação'});
+ assert.notEqual(desvinculado.status,200);assert.equal(desvinculado.data.error,'Título de manutenção desvinculado; reconcilie antes de ratear');
  await actual.close();
  console.log('PASS: Chromium + PostgreSQL, oito níveis sintéticos, corrida e estorno');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));await pool.end();}
