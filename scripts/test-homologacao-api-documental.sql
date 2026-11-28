@@ -37,13 +37,13 @@ INSERT INTO public.ew_obra_despesas(id,empresa_id,obra_id,categoria,data_documen
 SELECT public.ew_fin_empresa_criar_titulo('00000000-0000-0000-0000-000000000001',gen_random_uuid(),jsonb_build_object('tipo','PAGAR','origem_tipo','NOTA_ESTOQUE','origem_id','80000000-0000-0000-0000-000000000004','valor_centavos',5000,'vencimento',current_date+1));
 \ir ../deps212/database/test_support/20261128_proposta_homologacao_nfe_compras_financeiro.sql
 \ir ../database/test_support/20261128_proposta_homologacao_api_documental.sql
-CREATE OR REPLACE FUNCTION public.ew_pode(uuid,text) RETURNS boolean LANGUAGE sql STABLE AS $
+CREATE OR REPLACE FUNCTION public.ew_pode(uuid,text) RETURNS boolean LANGUAGE sql STABLE AS $perm$
  SELECT $1='00000000-0000-0000-0000-000000000001' AND CASE
  WHEN $2 IN ('financeiro.consultar','relatorios.financeiros') THEN current_setting('test.nivel',true) IN ('1','2','5','6')
  WHEN $2 IN ('financeiro.despesas','compras.consultar','compras.consultar_valores') THEN current_setting('test.nivel',true) IN ('1','2','5')
  WHEN $2='estoque.consultar' THEN current_setting('test.nivel',true) IN ('1','2','3','4','6','7')
  ELSE false END AND $2 IS DISTINCT FROM current_setting('test.revogar',true)
-$;
+$perm$;
 -- Revogação simulada; nenhum cadastro real ou flag é alterado.
 SET test.revogar='';
 DO $test$
