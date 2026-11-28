@@ -15,3 +15,7 @@
 6. Validar oito níveis com contas sintéticas, sem alterar configurações atuais; registrar os impedimentos dos níveis 05/06 para DRE. Obter aceite dos responsáveis antes de piloto com dados reais. Se houver falha, interromper implantação, preservar evidências e seguir recuperação autorizada.
 
 Este PR contém apenas consulta de leitura e documentação, sem alteração de aplicação ou banco. Reversão: remover arquivos via revert; nenhuma migração a reverter.
+
+## Ensaio automatizado de conciliação e recuperação
+
+O workflow `homologacao-preflight-custos.yml` executa um banco PostgreSQL 17 descartável sem segredos do Supabase. A fixture reproduz a fórmula de fragmentos do catálogo e a consulta versionada, verifica amostra vazia, aquisição de 10 barras por R$ 1.000,00, consumo de 2 por R$ 200,00 e saldo de R$ 800,00. Casos negativos: evidência fiscal divergente, lacuna de fragmento, quantidade de consumo divergente, galpão incorreto, vínculo cruzado e estorno simulado. O script gera dump custom e restaura em outro banco descartável, repete os testes e compara resultado agregado. Não valida RPCs de compra/transferência, custos de eventos individualmente, ACL do backup (no-acl), Auth, Storage ou recuperação do projeto real. Não constitui comprovação de backup recente do Supabase. Nenhuma migração ou operação do PR #186 foi executada. Aguardando CI.
