@@ -75,25 +75,31 @@ SET LOCAL test.session_id='00000000-0000-0000-0000-000000000099';
 DO $test$
 DECLARE e uuid:='00000000-0000-0000-0000-000000000001';t uuid:='00000000-0000-0000-0000-000000000011';op1 uuid:=gen_random_uuid();op2 uuid:=gen_random_uuid();negado boolean;
 BEGIN
- IF ew_acesso_interna.recuperacao_reservar(e,op1,t,'desativar')<>'RESERVADO' OR ew_acesso_interna.recuperacao_reservar(e,op1,t,'desativar')<>'RESERVADO' THEN RAISE EXCEPTION 'Reserva duplicada';END IF;
+ IF ew_acesso_interna.recuperacao_reservar(e,op1,t,'desativar')<>'RESERVADO' THEN RAISE EXCEPTION 'Reserva inicial';END IF;
+ IF ew_acesso_interna.recuperacao_reservar(e,op1,t,'desativar')<>'RESERVADO' THEN RAISE EXCEPTION 'Reserva duplicada';END IF;
  negado:=false;BEGIN PERFORM ew_acesso_interna.recuperacao_reservar(e,op2,t,'reativar');EXCEPTION WHEN unique_violation THEN negado:=true;END;
  IF NOT negado THEN RAISE EXCEPTION 'Operação conflitante aceita';END IF;
  IF ew_acesso_interna.recuperacao_avancar(e,op1,0,'INICIAR')<>'BANCO_PENDENTE' THEN RAISE EXCEPTION 'Ordem local';END IF;
  negado:=false;BEGIN PERFORM ew_acesso_interna.recuperacao_avancar(e,op1,0,'INICIAR');EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'Revisão divergente' THEN RAISE;END IF;negado:=true;END;
  IF NOT negado THEN RAISE EXCEPTION 'Revisão antiga aceita';END IF;
- IF ew_acesso_interna.recuperacao_avancar(e,op1,1,'BANCO_APLICADO')<>'AUTH_PENDENTE' OR EXISTS(SELECT 1 FROM public.usuarios_login WHERE usuario_id=t AND ativo) OR EXISTS(SELECT 1 FROM public.ew_sessoes_unicas WHERE usuario_id=t) THEN RAISE EXCEPTION 'Efeito local não confirmado';END IF;
+ IF ew_acesso_interna.recuperacao_avancar(e,op1,1,'BANCO_APLICADO')<>'AUTH_PENDENTE' THEN RAISE EXCEPTION 'Retorno local incorreto';END IF;
+ IF EXISTS(SELECT 1 FROM public.usuarios_login WHERE usuario_id=t AND ativo) OR EXISTS(SELECT 1 FROM public.ew_sessoes_unicas WHERE usuario_id=t) THEN RAISE EXCEPTION 'Efeito local não confirmado';END IF;
  IF ew_acesso_interna.recuperacao_avancar(e,op1,2,'AUTH_INICIADO')<>'AUTH_INCERTO' THEN RAISE EXCEPTION 'Incerteza não registrada';END IF;
  negado:=false;BEGIN PERFORM ew_acesso_interna.recuperacao_avancar(e,op1,3,'AUTH_OBSERVADO');EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'Estado Auth não confirmado' THEN RAISE;END IF;negado:=true;END;
  IF NOT negado OR (SELECT revisao FROM ew_acesso_interna.recuperacoes_auth WHERE operacao_id=op1)<>3 THEN RAISE EXCEPTION 'Confirmação sem evidência';END IF;
  -- Somente simulação do estado observado; não chama Auth.
  UPDATE auth.users SET banned_until=now()+interval '1 day' WHERE id=t;
  IF ew_acesso_interna.recuperacao_avancar(e,op1,3,'AUTH_OBSERVADO')<>'CONCLUIDO' THEN RAISE EXCEPTION 'Conclusão';END IF;
- IF ew_acesso_interna.recuperacao_reservar(e,op2,t,'reativar')<>'RESERVADO' OR ew_acesso_interna.recuperacao_avancar(e,op2,0,'INICIAR')<>'AUTH_PENDENTE' OR ew_acesso_interna.recuperacao_avancar(e,op2,1,'AUTH_INICIADO')<>'AUTH_INCERTO' THEN RAISE EXCEPTION 'Reativação fora de ordem';END IF;
+ IF ew_acesso_interna.recuperacao_reservar(e,op2,t,'reativar')<>'RESERVADO' THEN RAISE EXCEPTION 'Reserva reativação';END IF;
+ IF ew_acesso_interna.recuperacao_avancar(e,op2,0,'INICIAR')<>'AUTH_PENDENTE' THEN RAISE EXCEPTION 'Ordem reativação';END IF;
+ IF ew_acesso_interna.recuperacao_avancar(e,op2,1,'AUTH_INICIADO')<>'AUTH_INCERTO' THEN RAISE EXCEPTION 'Incerteza reativação';END IF;
  IF EXISTS(SELECT 1 FROM public.usuarios_login WHERE usuario_id=t AND ativo) THEN RAISE EXCEPTION 'Reativação prematura';END IF;
  UPDATE auth.users SET banned_until=NULL WHERE id=t;
  IF ew_acesso_interna.recuperacao_avancar(e,op2,2,'AUTH_OBSERVADO')<>'BANCO_PENDENTE' THEN RAISE EXCEPTION 'Auth não observado';END IF;
- IF ew_acesso_interna.recuperacao_avancar(e,op2,3,'BANCO_APLICADO')<>'CONCLUIDO' OR NOT EXISTS(SELECT 1 FROM public.usuarios_login WHERE usuario_id=t AND ativo) THEN RAISE EXCEPTION 'Reativação incompleta';END IF;
- IF ew_acesso_interna.recuperacao_reservar(e,op1,t,'desativar')<>'CONCLUIDO' OR NOT EXISTS(SELECT 1 FROM public.usuarios_login WHERE usuario_id=t AND ativo) THEN RAISE EXCEPTION 'Repetição tardia alterou usuário';END IF;
+ IF ew_acesso_interna.recuperacao_avancar(e,op2,3,'BANCO_APLICADO')<>'CONCLUIDO' THEN RAISE EXCEPTION 'Retorno reativação';END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.usuarios_login WHERE usuario_id=t AND ativo) THEN RAISE EXCEPTION 'Reativação incompleta';END IF;
+ IF ew_acesso_interna.recuperacao_reservar(e,op1,t,'desativar')<>'CONCLUIDO' THEN RAISE EXCEPTION 'Resultado histórico ausente';END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.usuarios_login WHERE usuario_id=t AND ativo) THEN RAISE EXCEPTION 'Repetição tardia alterou usuário';END IF;
  IF (SELECT count(*) FROM ew_acesso_interna.recuperacoes_auth_eventos)<>10 THEN RAISE EXCEPTION 'Histórico incompleto';END IF;
  IF has_table_privilege('authenticated','ew_acesso_interna.recuperacoes_auth_eventos','SELECT,INSERT,UPDATE,DELETE') OR has_function_privilege('service_role','ew_acesso_interna.recuperacao_avancar(uuid,uuid,integer,text)','EXECUTE') THEN RAISE EXCEPTION 'Exposição indevida';END IF;
 END;$test$;
