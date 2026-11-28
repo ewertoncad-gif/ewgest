@@ -26,11 +26,11 @@ app=app.replaceAll('ewgest_session_v3','ewgest_piloto_session_v1');
 app=app.replace(/<script\b[^>]*src="\/pwa-install\.js[^"]*"[^>]*><\/script>/gi,'').replace(/<link\b[^>]*rel="manifest"[^>]*>/gi,'');
 app=exactly(app,/<section id="financeiroEmpresa" class="hidden">/g,'<section id="financeiroEmpresa" class="hidden" data-endpoint-piloto="1">');
 // Installation-specific fixture endpoints are not yet consolidated: do not activate installation pilot.
-app=exactly(app,/<body[^>]*>/g,app.match(/<body[^>]*>/)?.[0]+'<div role="status" style="position:sticky;top:0;z-index:10000;background:#673e10;color:white;padding:9px;text-align:center;font-weight:700">EWGEST — HOMOLOGAÇÃO ISOLADA. Não utilize dados nem credenciais de produção.</div>');
+app=exactly(app,/<\/head>\s*\n<body>\s*\n<div class="wrap">/g,'</head>\n<body>'+'<div role="status" style="position:sticky;top:0;z-index:10000;background:#673e10;color:white;padding:9px;text-align:center;font-weight:700">EWGEST — HOMOLOGAÇÃO ISOLADA. Não utilize dados nem credenciais de produção.</div>\n<div class="wrap">');
 const guard=s=>{if(s.includes(production)||s.includes('https://ewgest.com.br/rest/')||s.includes('sb_secret_'))die('Referência de produção ou segredo encontrada em arquivo piloto.');};
 guard(app);
 const csp="default-src 'self'; connect-src 'self' "+origin+" wss://"+approved+".supabase.co; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
-app=exactly(app,/<head>/gi,'<head><meta name="robots" content="noindex,nofollow"><meta http-equiv="Content-Security-Policy" content="'+csp.replace("; frame-ancestors 'none'","")+'">');
+app=exactly(app,/^([\s\S]{0,100}?)<head>/gi,app.slice(0,app.indexOf('<head>'))+'<head><meta name="robots" content="noindex,nofollow"><meta http-equiv="Content-Security-Policy" content="'+csp.replace("; frame-ancestors 'none'","")+'">');
 await writeFile(resolve(out,'app.html'),app,{flag:'wx'});
 await mkdir(resolve(out,'app'));await writeFile(resolve(out,'app','index.html'),app,{flag:'wx'});
 await writeFile(resolve(out,'index.html'),'<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="robots" content="noindex,nofollow"><title>EWGEST — Piloto</title><meta http-equiv="refresh" content="0;url=/app"><a href="/app">Abrir homologação</a></html>',{flag:'wx'});
