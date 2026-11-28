@@ -11,3 +11,6 @@ Compilação estática candidata: `EWGEST_PILOT_PROJECT_REF=evvoqgkldmpesmyyivzt
 
 ## Ativação fechada candidata
 O arquivo 03 contém um guard prévio e o bloco final; o executor deve inserir 01/02 entre os marcadores. Somente restauração sem obras, contas EWGEST e objetos Storage, com uma conta Auth pré-existente preservada. Adiciona flags RH/ferramentas sem conceder direitos ao cadastro original, preserva todas as flags anteriores, endurece validação de sessão com auth.sessions e mantém todos os novos endpoints fechados. Não equivale a piloto autenticado nem altera produção.
+
+## Base fechada aplicada em 28/11
+Migração `piloto_restauracao_base_fechada_219` aplicada somente em ewgest-restauracao-teste. Consulta posterior: 30 tabelas privadas, 0 sem RLS, 59 flags, 144 permissões ativas originais, 10 níveis, 0 logins EWGEST, 1 conta Auth, 0 obras/faturas/objetos. RPCs novas verificadas sem grants a anon/authenticated. O SQL 04 prepara duas empresas sintéticas com dez níveis próprios e locais/emissores fictícios, sem alterar flags da empresa original. A matriz dos novos setores é apenas de ensaio, não proposta de alteração de acessos da GVG: RH em 1/2/8 e ferramentas em 1/2/4, reservas fechadas. Não cria contas Auth nem autoriza o piloto na internet.
