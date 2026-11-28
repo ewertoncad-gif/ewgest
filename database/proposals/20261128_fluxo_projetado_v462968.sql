@@ -29,4 +29,40 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION public.ew_fluxo_projetado(uuid,integer) FROM PUBLIC,anon;
 GRANT EXECUTE ON FUNCTION public.ew_fluxo_projetado(uuid,integer) TO authenticated;
+CREATE TABLE ew_financeiro_interna.plano_caixa(
+ empresa_id uuid NOT NULL,id uuid NOT NULL,mes date NOT NULL CHECK(extract(day from mes)=1),versao integer NOT NULL CHECK(versao>0),
+ entradas bigint NOT NULL CHECK(entradas BETWEEN 0 AND 100000000000000),saidas bigint NOT NULL CHECK(saidas BETWEEN 0 AND 100000000000000),
+ motivo text NOT NULL CHECK(length(motivo) BETWEEN 5 AND 400),criado_por uuid NOT NULL,criado_em timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(empresa_id,id),UNIQUE(empresa_id,mes,versao));
+ALTER TABLE ew_financeiro_interna.plano_caixa ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON ew_financeiro_interna.plano_caixa FROM PUBLIC,anon,authenticated;
+CREATE FUNCTION public.ew_plano_caixa_salvar(p_empresa_id uuid,p_operacao_id uuid,p_mes date,p_versao integer,p_entradas bigint,p_saidas bigint,p_motivo text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $
+DECLARE a ew_financeiro_interna.plano_caixa%ROWTYPE;v int;
+BEGIN
+ PERFORM ew_financeiro_interna.exigir(p_empresa_id);
+ IF auth.uid() IS NULL OR NOT public.ew_pode(p_empresa_id,'compras.consultar_valores') OR NOT public.ew_pode(p_empresa_id,'financeiro.despesas') OR NOT public.ew_pode(p_empresa_id,'financeiro.faturar') THEN RAISE EXCEPTION 'Sem permissão para planejar caixa.';END IF;
+ IF p_operacao_id IS NULL OR p_mes IS NULL OR extract(day from p_mes)<>1 OR extract(year from p_mes) NOT BETWEEN 2000 AND 2100 OR p_versao IS NULL OR p_versao<0 OR p_entradas IS NULL OR p_entradas NOT BETWEEN 0 AND 100000000000000 OR p_saidas IS NULL OR p_saidas NOT BETWEEN 0 AND 100000000000000 OR length(btrim(coalesce(p_motivo,''))) NOT BETWEEN 5 AND 400 THEN RAISE EXCEPTION 'Plano inválido.';END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended(p_empresa_id::text||'|PLANO_CAIXA',0));
+ SELECT * INTO a FROM ew_financeiro_interna.plano_caixa WHERE empresa_id=p_empresa_id AND id=p_operacao_id;
+ IF FOUND THEN
+ IF (a.mes,a.versao,a.entradas,a.saidas,a.motivo) IS DISTINCT FROM (p_mes,p_versao+1,p_entradas,p_saidas,btrim(p_motivo)) THEN RAISE EXCEPTION 'Operação reutilizada.';END IF;
+ RETURN jsonb_build_object('repetido',true,'versao',a.versao);END IF;
+ SELECT coalesce(max(versao),0) INTO v FROM ew_financeiro_interna.plano_caixa WHERE empresa_id=p_empresa_id AND mes=p_mes;
+ IF v<>p_versao THEN RAISE EXCEPTION 'Plano alterado; consulte novamente.';END IF;
+ INSERT INTO ew_financeiro_interna.plano_caixa(empresa_id,id,mes,versao,entradas,saidas,motivo,criado_por) VALUES(p_empresa_id,p_operacao_id,p_mes,v+1,p_entradas,p_saidas,btrim(p_motivo),auth.uid());
+ RETURN jsonb_build_object('repetido',false,'versao',v+1);
+END $;
+CREATE FUNCTION public.ew_plano_caixa_consultar(p_empresa_id uuid,p_ano integer) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO '' AS $
+DECLARE r jsonb;
+BEGIN
+ PERFORM ew_financeiro_interna.exigir(p_empresa_id);
+ IF auth.uid() IS NULL OR NOT public.ew_pode(p_empresa_id,'compras.consultar_valores') THEN RAISE EXCEPTION 'Sem acesso ao plano.';END IF;
+ IF p_ano IS NULL OR p_ano NOT BETWEEN 2000 AND 2100 THEN RAISE EXCEPTION 'Ano inválido.';END IF;
+ SELECT coalesce(jsonb_agg(to_jsonb(p) ORDER BY mes),'[]') INTO r FROM (SELECT DISTINCT ON(mes) mes,versao,entradas,saidas,motivo FROM ew_financeiro_interna.plano_caixa WHERE empresa_id=p_empresa_id AND mes BETWEEN make_date(p_ano,1,1) AND make_date(p_ano,12,31) ORDER BY mes,versao DESC)p;
+ RETURN r;
+END $;
+REVOKE ALL ON FUNCTION public.ew_plano_caixa_salvar(uuid,uuid,date,integer,bigint,bigint,text),public.ew_plano_caixa_consultar(uuid,integer) FROM PUBLIC,anon;
+GRANT EXECUTE ON FUNCTION public.ew_plano_caixa_salvar(uuid,uuid,date,integer,bigint,bigint,text),public.ew_plano_caixa_consultar(uuid,integer) TO authenticated;
 COMMIT;
