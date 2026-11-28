@@ -5,6 +5,7 @@ on:
       - 'database/test_support/20261128_proposta_homologacao_cadastro_login.sql'
       - 'scripts/test-homologacao-cadastro-login.sql'
       - 'scripts/test-homologacao-acesso-offline.mjs'
+      - 'scripts/test-homologacao-acesso-falhas.mjs'
       - 'supabase/functions/ewgest-acesso/index.ts'
       - '.github/workflows/homologacao-cadastro-login.yml'
 jobs:
@@ -34,3 +35,5 @@ jobs:
           node-version: '22'
       - name: Conferir regras de acesso sem chamadas externas
         run: node scripts/test-homologacao-acesso-offline.mjs
+      - name: Caracterizar falhas intermediárias de cadastro
+        run: node scripts/test-homologacao-acesso-falhas.mjs
