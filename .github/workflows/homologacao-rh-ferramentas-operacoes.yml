@@ -1,0 +1,36 @@
+name: Verificar operações RH e ferramentas
+on:
+  pull_request:
+    paths:
+      - 'database/test_support/20261128_proposta_homologacao_rh_ferramentas_operacoes.sql'
+      - 'scripts/test-homologacao-rh-ferramentas-operacoes.sql'
+      - '.github/workflows/homologacao-rh-ferramentas-operacoes.yml'
+jobs:
+  operacoes:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: ewgest_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ewgest_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 3332c32d0a1fd5b28655cbfde2e7109f58fea3db
+          path: deps200
+          persist-credentials: false
+      - name: Validar operações RH e ferramentas em PostgreSQL descartável
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -X -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-rh-ferramentas-operacoes.sql
