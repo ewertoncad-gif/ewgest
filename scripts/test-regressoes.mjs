@@ -129,7 +129,7 @@ for(const token of [
  'function saveVariationFamily(event)',
  'tipologia_principal_id,quantidade_modulos',
  'return classificarTipoTipologia(t)===tipo;',
- 'EWGEST • v46.29.69',
+ 'EWGEST • v46.29.70',
  'id="pendingReviewPanel"',
  'id="recognitionOverlay"',
  'id="recognitionApproval"',
@@ -2135,7 +2135,7 @@ const receiptUndoSQL=readFileSync(fileURLToPath(new URL(
 const deliveryClient=readFileSync(fileURLToPath(new URL(
  '../assets/entregas-producao.js',import.meta.url)),'utf8');
 assert.doesNotThrow(()=>new Function(deliveryClient),'Script de entrega à produção precisa ser sintaticamente válido');
-assert.ok(source.includes('v46.29.69')&&
+assert.ok(source.includes('v46.29.70')&&
  source.includes('id="entregasProducaoPanel"')&&
  source.includes('entregas-producao.js?v=20261125c')&&
  source.includes('entregas-producao.css?v=20261121a')&&
@@ -2371,7 +2371,7 @@ assert.ok(
  !receiveScript.includes("'type=\"number\" inputmode=\"decimal\" min=\"0.001\" max=\"1000000\" step=\"0.001\"'"),
  'Campos do recebimento devem iniciar em uma unidade, usar setas de 1 e permitir frações por digitação');
 assert.ok(source.includes('recebimento-manual.js?v=20261126a')&&
- source.includes('EWGEST <strong>· v46.29.69</strong>'),
+ source.includes('EWGEST <strong>· v46.29.70</strong>'),
  'O novo JS de recebimento deve ter cache invalidado na versão 45.9');
 const testarDecimais=(text)=>{
  const n=Number(text);
@@ -3489,7 +3489,7 @@ console.log('OK: filtros de compras e paginação integral de solicitações e c
 console.log('OK: preços conciliados, estoque compatível e simulação exata em 100 distribuições.');
 
 assert.ok(readFileSync(new URL('../assets/financeiro-empresarial.js',import.meta.url),'utf8').includes("p_confirmar:true,p_previa:p.linhas"));
-assert.ok(source.includes('financeiro-empresarial.js?v=20261128ad'));
+assert.ok(source.includes('financeiro-empresarial.js?v=20261128ae'));
 
 {
  const code=readFileSync(new URL('../assets/compras-estoque.js',import.meta.url),'utf8');
@@ -3626,3 +3626,5 @@ console.log('OK: setores RH e ferramentas, permissões de navegação, impressã
 {const code=readFileSync(new URL('../assets/financeiro-empresarial.js',import.meta.url),'utf8');new Function(code);const calc=new Function('const cents=Number;'+code.slice(code.indexOf('function calcularFluxoProjetado('),code.indexOf('function renderFluxoProjetado('))+';return calcularFluxoProjetado;')();const meses=Array.from({length:12},(_,i)=>({mes:'2026-'+String(i+1).padStart(2,'0')+'-01',entradas_realizadas:100,saidas_realizadas:50,entradas_previstas:20,saidas_previstas:10}));const d=calc(meses,[{mes:meses[0].mes,entradas:200,saidas:100}],1000);assert.equal(d.acum,1720);assert.equal(d.real,600);assert.equal(d.prev,120);assert.equal(d.linhas[0].desvio,-40);assert.equal(d.linhas[1].desvio,null);assert.throws(()=>calc([],[],0));}
 
 {const code=readFileSync(new URL('../assets/financeiro-empresarial.js',import.meta.url),'utf8');new Function(code);const calc=new Function(code.slice(code.indexOf('function pontoEquilibrio('),code.indexOf('function renderFechamentoDre('))+';return pontoEquilibrio;')();assert.deepEqual(calc(1000000,25,250000),{ponto:4000000,alvo:5000000});assert.throws(()=>calc(100,0,0));assert.ok(code.includes('ew_dre_fechamento_salvar')&&code.includes('ew_dre_fechamento_consultar'));}
+
+{const code=readFileSync(new URL('../assets/financeiro-empresarial.js',import.meta.url),'utf8');new Function(code);assert.ok(code.includes('ew_equilibrio_real_consultar')&&code.includes('ew_comportamento_custo_salvar')&&code.includes('Indisponível — confira cobertura e margem'));}

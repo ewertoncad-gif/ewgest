@@ -203,6 +203,27 @@ function bindFechamentoDre(){
  };
  el('equilibrioForm').onsubmit=e=>{e.preventDefault();const out=el('eqResultado');try{const n=id=>/^0+(?:\.0{1,2})?$/.test(el(id).value)?0:parseMoney(el(id).value),d=pontoEquilibrio(n('eqFixo'),Number(el('eqMargem').value),n('eqMeta'));out.innerHTML='<p>Receita necessária para cobrir custos fixos: <strong>'+money(d.ponto)+'</strong></p><p>Receita para a meta de resultado: <strong>'+money(d.alvo)+'</strong></p>';}catch(err){out.textContent=err.message;}};
 }
+function renderEquilibrioReal(){
+ const m=todayLocal().slice(0,7);
+ return '<details class="panel section"><summary>Custos fixos, variáveis e ponto de equilíbrio real</summary><p class="hint">Classifique os títulos operacionais da DRE pelo comportamento do custo. É permitido dividir um título em parcela fixa e variável. Material reconhecido é tratado como variável; tributos sobre lucro e despesas financeiras ficam fora do equilíbrio operacional. Se houver pendências ou margem não positiva, o ponto de equilíbrio não é calculado.</p><form id="eqRealForm"><label>Competência<input type="month" id="eqRealMes" value="'+esc(m)+'" max="'+esc(m)+'" required></label><button type="submit" class="btn secondary">Consultar</button></form><div id="eqRealResultado" role="status"></div></details>';
+}
+function bindEquilibrioReal(){
+ const form=el('eqRealForm');if(!form)return;let epoch=0;
+ el('eqRealMes').onchange=()=>{epoch++;el('eqRealResultado').replaceChildren();};
+ form.onsubmit=async ev=>{ev.preventDefault();if(!scope||!drePermitido())return;const ctx=scope,e=++epoch,out=el('eqRealResultado'),mes=el('eqRealMes').value,btn=form.querySelector('button[type=submit]');btn.disabled=true;out.textContent='Consultando…';
+ const vigente=()=>e===epoch&&valid(ctx.n,ctx.id,ctx.uid)&&out.isConnected&&el('eqRealMes').value===mes;
+ try{if(!mes||mes>todayLocal().slice(0,7))throw Error('Competência inválida.');await ensureSession();if(!vigente())return;
+ const r=await request('/rest/v1/rpc/ew_equilibrio_real_consultar',{method:'POST',token:session.access_token,timeoutMs:45000,body:{p_empresa_id:ctx.id,p_mes:mes+'-01'}});if(!vigente())return;if(!r||!Array.isArray(r.titulos))throw Error('Consulta incompleta.');
+ const edit=dreEditar(),margem=cents(r.receita)>0?100*(cents(r.receita)-cents(r.variavel))/cents(r.receita):null;
+ out.innerHTML='<p>Receita operacional: <strong>'+money(r.receita)+'</strong> · Fixos classificados: <strong>'+money(r.fixo)+'</strong> · Variáveis reconhecidos: <strong>'+money(r.variavel)+'</strong> · Valor a classificar: <strong>'+money(r.pendente)+'</strong></p><p>Pendências de comportamento: '+esc(String(r.pendencias))+' · Pendências DRE: '+esc(String(r.dre_pendencias))+'</p><p>Ponto de equilíbrio operacional: <strong>'+(r.ponto_centavos==null?'Indisponível — confira cobertura e margem':money(r.ponto_centavos))+'</strong>'+(r.ponto_centavos!=null&&margem!=null?' · Margem de contribuição '+esc(margem.toLocaleString('pt-BR',{maximumFractionDigits:2}))+'%':'')+'</p>'+
+ table(['Título','Classe','Valor','Fixo','Variável','Situação','Ação'],r.titulos.map(x=>'<tr>'+[x.descricao,dreClasses[x.classe]||x.classe,money(x.valor_centavos),x.valido?money(x.fixo_centavos):'—',x.valido?money(x.variavel_centavos):'—',x.valido?'Classificado':x.versao?'Revisar':'Pendente'].map(v=>'<td>'+esc(v)+'</td>').join('')+'<td>'+(edit?'<button type="button" class="btn secondary" data-eq-class="'+esc(x.id)+'">Classificar</button>':'')+'</td></tr>'))+'<div id="eqClassEdit"></div>';
+ for(const b of out.querySelectorAll('[data-eq-class]'))b.onclick=()=>{if(!vigente()||!dreEditar())return;const x=r.titulos.find(t=>t.id===b.dataset.eqClass);if(!x)return;const n=v=>(cents(v)/100).toFixed(2);el('eqClassEdit').innerHTML='<form id="eqClassForm"><h3>'+esc(x.descricao)+' · '+money(x.valor_centavos)+'</h3><label>Parcela fixa (R$)<input id="eqClassFixo" type="number" min="0" step="0.01" max="'+n(x.valor_centavos)+'" value="'+(x.valido?n(x.fixo_centavos):'')+'" required></label><p id="eqClassVar" role="status"></p><label>Justificativa<input id="eqClassMotivo" minlength="5" maxlength="400" required></label><button class="btn primary" type="submit">Salvar classificação</button></form>';
+ const valor=()=>{const raw=el('eqClassFixo').value;if(!/^\d{1,12}(?:\.\d{1,2})?$/.test(raw))throw Error('Valor fixo inválido.');const f=Math.round(Number(raw)*100),v=cents(x.valor_centavos)-f;if(v<0)throw Error('Parcela excede o título.');return {f,v};};const mostrar=()=>{try{el('eqClassVar').textContent='Parcela variável: '+money(valor().v);}catch(err){el('eqClassVar').textContent=err.message;}};el('eqClassFixo').oninput=mostrar;mostrar();
+ el('eqClassForm').onsubmit=e=>{e.preventDefault();if(!vigente()||!dreEditar())return;try{const {f,v}=valor();void gravar('ew_comportamento_custo_salvar',{p_titulo_id:x.id,p_classe_versao:x.classe_versao,p_versao:x.versao,p_fixo_centavos:f,p_variavel_centavos:v,p_motivo:el('eqClassMotivo').value.trim()},e.currentTarget.querySelector('button'),'Comportamento de custo registrado.');}catch(err){el('eqClassVar').textContent=err.message;}};
+ };
+ }catch(err){if(vigente())out.textContent=err.message;}finally{if(btn.isConnected)btn.disabled=false;}
+ };
+}
 function renderDre(r){
  if(!r)return '<div class="section panel"><h2>DRE gerencial</h2><p class="hint">Consulta indisponível neste momento. Atualize para tentar novamente.</p></div>';
  const d=dreCalcular(r),v=d.v;
@@ -557,13 +578,13 @@ function render(){
  '<div class="section panel"><h2>Movimentos de caixa por centro de custo</h2>'+table(['Centro','Recebimentos','Pagamentos'],r.caixa_centros.map(c=>cells([c.centro_custo,money(c.entradas_centavos),money(c.saidas_centavos)])))+
  '<p class="hint">Movimentos pagos/recebidos, não rentabilidade nem custo industrial. Documentos de obra são inicialmente classificados no centro Geral.</p></div>'+
  (comprasFinanceiro()?renderComprasFinanceiro(r.comprasFinanceiro)+renderFretesHistorico(r.fretesHistorico):'')+
- (drePermitido()?'<div id="corpDre">'+renderDre(r.dre)+'</div><div id="corpRateio">'+renderRateio(r.rateio)+'</div>'+renderIndicadores(r.indicadores)+renderCoberturaIndustrial(r)+renderProdutividade(r.produtividade)+renderHoras(r.horas,r.produtividade,r.centros)+renderSimCusto()+renderCadIndustrial(r.cadIndustrial,r.centros)+renderMovIndustrial(r.cadIndustrial,r.movIndustrial,r.centros)+renderConferenciaMes()+renderManutencao()+renderPlanejamentoObras()+renderDreMensal()+renderRentabilidadeObra()+renderHistoricoM2Obra()+renderFluxoProjetado()+renderFechamentoDre():'');
+ (drePermitido()?'<div id="corpDre">'+renderDre(r.dre)+'</div><div id="corpRateio">'+renderRateio(r.rateio)+'</div>'+renderIndicadores(r.indicadores)+renderCoberturaIndustrial(r)+renderProdutividade(r.produtividade)+renderHoras(r.horas,r.produtividade,r.centros)+renderSimCusto()+renderCadIndustrial(r.cadIndustrial,r.centros)+renderMovIndustrial(r.cadIndustrial,r.movIndustrial,r.centros)+renderConferenciaMes()+renderManutencao()+renderPlanejamentoObras()+renderDreMensal()+renderRentabilidadeObra()+renderHistoricoM2Obra()+renderFluxoProjetado()+renderFechamentoDre()+renderEquilibrioReal():'');
  if(el('corpForm')){
   el('corpOrigem').addEventListener('change',mudarOrigem);
   el('corpForm').addEventListener('submit',criar);
  }
  for(const id of ['corpFiltroTipo','corpFiltroSituacao'])el(id).addEventListener('change',renderTitulos);
- renderTitulos();if(comprasFinanceiro())bindFrete();if(drePermitido()){bindDre();bindRateio();bindHoras();bindSimCusto();bindCadIndustrial();bindMovIndustrial();bindConferenciaMes();bindManutencao();bindPlanejamentoObras();bindDreMensal();bindRentabilidadeObra();bindHistoricoM2Obra();bindFluxoProjetado();bindFechamentoDre();}bindEstornos();
+ renderTitulos();if(comprasFinanceiro())bindFrete();if(drePermitido()){bindDre();bindRateio();bindHoras();bindSimCusto();bindCadIndustrial();bindMovIndustrial();bindConferenciaMes();bindManutencao();bindPlanejamentoObras();bindDreMensal();bindRentabilidadeObra();bindHistoricoM2Obra();bindFluxoProjetado();bindFechamentoDre();bindEquilibrioReal();}bindEstornos();
 }
 function mudarOrigem(){
  const f=el('corpOrigem').value,manual=f==='MANUAL',d=state.documentos.find(x=>x.origem_tipo+'|'+x.origem_id===f);
