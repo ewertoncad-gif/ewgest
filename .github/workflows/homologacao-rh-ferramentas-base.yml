@@ -1,0 +1,31 @@
+name: Verificar base RH e ferramentas
+on:
+  pull_request:
+    paths:
+      - 'database/test_support/20261128_proposta_homologacao_rh_ferramentas*'
+      - 'scripts/test-homologacao-rh-ferramentas-base.sql'
+      - '.github/workflows/homologacao-rh-ferramentas-base.yml'
+jobs:
+  rh:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: ewgest_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ewgest_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validar estrutura e consultas RH e custódia em PostgreSQL descartável
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -X -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-rh-ferramentas-base.sql
