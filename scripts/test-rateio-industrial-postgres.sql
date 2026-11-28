@@ -555,3 +555,22 @@ BEGIN
  IF NOT negado THEN RAISE EXCEPTION 'acesso cruzado';END IF;
 END $$;
 SELECT 'OK: histórico por m², áreas conciliadas e isolamento' AS resultado;
+
+\ir ../database/proposals/20261128_fechamento_dre_v462969.sql
+SET test.perm='yes';
+DO $$
+DECLARE e uuid:='00000000-0000-0000-0000-000000000001';mes date:=(date_trunc('month',now() AT TIME ZONE 'America/Recife')-interval '1 month')::date;op uuid:=gen_random_uuid();r jsonb;negado boolean;foto jsonb;
+BEGIN
+ PERFORM public.ew_dre_fechamento_salvar(e,op,mes,0,'Consolidação gerencial');
+ r:=public.ew_dre_fechamento_salvar(e,op,mes,0,'Consolidação gerencial');
+ IF NOT (r->>'repetido')::boolean THEN RAISE EXCEPTION 'duplicidade';END IF;
+ r:=public.ew_dre_fechamento_consultar(e,mes);foto:=r->0->'dados';
+ IF jsonb_array_length(r)<>1 OR foto->'dre' IS NULL OR foto->'rentabilidade' IS NULL THEN RAISE EXCEPTION 'fotografia incompleta';END IF;
+ PERFORM public.ew_dre_fechamento_salvar(e,gen_random_uuid(),mes,1,'Revisão gerencial');
+ r:=public.ew_dre_fechamento_consultar(e,mes);
+ IF jsonb_array_length(r)<>2 OR (r->0->>'versao')::int<>2 OR r->1->'dados' IS DISTINCT FROM foto THEN RAISE EXCEPTION 'histórico perdido';END IF;
+ negado:=false;BEGIN PERFORM public.ew_dre_fechamento_salvar(e,gen_random_uuid(),(mes+interval '1 month')::date,0,'Mês ainda aberto');EXCEPTION WHEN OTHERS THEN negado:=true;END;
+ IF NOT negado THEN RAISE EXCEPTION 'mês em curso aceito';END IF;
+ IF has_function_privilege('anon','public.ew_dre_fechamento_consultar(uuid,date)','EXECUTE') OR has_table_privilege('authenticated','ew_financeiro_interna.fechamentos_dre','SELECT') THEN RAISE EXCEPTION 'acesso indevido';END IF;
+END $$;
+SELECT 'OK: versões de fechamento, fotografia preservada e segurança' AS resultado;
