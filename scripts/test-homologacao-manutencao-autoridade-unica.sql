@@ -69,8 +69,11 @@ BEGIN
  IF (r->>'repetido')::boolean IS DISTINCT FROM true THEN RAISE EXCEPTION 'Idempotência';END IF;
  r:=public.ew_manutencao_conciliar_consultar(e,mes);
  IF (r->>'conciliado_centavos')::int IS DISTINCT FROM 800 OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'titulos')j WHERE j->>'id'=t::text AND (j->>'saldo_centavos')::int=200) THEN RAISE EXCEPTION 'Saldo manutenção %',r;END IF;
- negado:=false;BEGIN INSERT INTO ew_financeiro_interna.vinculos_origens_industriais(empresa_id,id,tipo,origem_id,titulo_id,galpao_id,competencia,valor_centavos,classe,classe_versao,motivo,criado_por) VALUES(e,gen_random_uuid(),'MANUTENCAO',y,t,g,mes,500,'CUSTO_INDIRETO',1,'Vínculo alternativo',auth.uid());EXCEPTION WHEN check_violation THEN negado:=true;END;
+ negado:=false;BEGIN INSERT INTO ew_financeiro_interna.vinculos_origens_industriais(empresa_id,id,tipo,origem_id,titulo_id,galpao_id,competencia,valor_centavos,classe,classe_versao,motivo,criado_por) VALUES(e,gen_random_uuid(),'MANUTENCAO',y,t,g,mes,500,'CUSTO_INDIRETO',1,'Vínculo alternativo',auth.uid());EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'Título já vinculado à manutenção' THEN RAISE;END IF;negado:=true;END;
  IF NOT negado THEN RAISE EXCEPTION 'Autoridade duplicada';END IF;
+ -- Segundo título sem vínculo: deve alcançar a restrição de tipo, sem contornar a guarda.
+ negado:=false;BEGIN INSERT INTO ew_financeiro_interna.vinculos_origens_industriais(empresa_id,id,tipo,origem_id,titulo_id,galpao_id,competencia,valor_centavos,classe,classe_versao,motivo,criado_por) VALUES(e,gen_random_uuid(),'MANUTENCAO',y,'00000000-0000-0000-0000-000000000302',g,mes,500,'CUSTO_INDIRETO',1,'Vínculo alternativo',auth.uid());EXCEPTION WHEN check_violation THEN negado:=true;END;
+ IF NOT negado THEN RAISE EXCEPTION 'Restrição de autoridade ausente';END IF;
  negado:=false;BEGIN PERFORM public.ew_manutencao_conciliar(e,gen_random_uuid(),y,t,'Vínculo duplicado');EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'Ocorrência já vinculada.' THEN RAISE;END IF;negado:=true;END;
  IF NOT negado THEN RAISE EXCEPTION 'Ocorrência duplicada';END IF;
  INSERT INTO public.obras VALUES(o,e,'Obra sintética','M');
