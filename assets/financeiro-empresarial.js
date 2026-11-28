@@ -760,15 +760,45 @@ function render(){
  '<p class="hint">Movimentos pagos/recebidos, não rentabilidade nem custo industrial. Documentos de obra são inicialmente classificados no centro Geral.</p></div>'+
  (drePermitido()?renderFluxoProjetado()+renderCapitalGiro():''))+
  (comprasFinanceiro()?painel('compras',''):'')+
- (drePermitido()?painel('dre','')+painel('industrial','')+painel('obras',renderPlanejamentoObras()+renderRentabilidadeObra()+renderHistoricoM2Obra()+renderConclusaoObras())+painel('diretoria',renderPainelDiretoria()):'');
+ (drePermitido()?painel('dre','')+painel('industrial','')+painel('obras',renderPlanejamentoObras()+renderRentabilidadeObra()+renderInstalacaoPiloto()+renderHistoricoM2Obra()+renderConclusaoObras())+painel('diretoria',renderPainelDiretoria()):'');
  if(el('corpForm')){
   el('corpOrigem').addEventListener('change',mudarOrigem);
   el('corpForm').addEventListener('submit',criar);
   if(el('corpIdentidade')){el('corpTipo').addEventListener('change',atualizarIdentidade);el('corpIdentAtivar').addEventListener('change',atualizarIdentidade);el('corpIdentFornecedor').addEventListener('change',()=>{const f=capacidadeDocumental(state)?.fornecedores.find(x=>x.id===el('corpIdentFornecedor').value);if(f)el('corpContra').value=f.nome;});atualizarIdentidade();}
  }
  for(const id of ['corpFiltroTipo','corpFiltroSituacao'])el(id).addEventListener('change',renderTitulos);
- renderTitulos();if(drePermitido()){bindPlanejamentoObras();bindRentabilidadeObra();bindHistoricoM2Obra();bindFluxoProjetado();bindPainelDiretoria();bindConclusaoObras();bindCapitalGiro();}bindAbasFinanceiras();
+ renderTitulos();if(drePermitido()){bindPlanejamentoObras();bindRentabilidadeObra();bindInstalacaoPiloto();bindHistoricoM2Obra();bindFluxoProjetado();bindPainelDiretoria();bindConclusaoObras();bindCapitalGiro();}bindAbasFinanceiras();
 }
+// Candidate UI is explicitly enabled only on the isolated pilot DOM.
+const instalacaoPiloto=()=>el('financeiroEmpresa')?.dataset.endpointPiloto==='1'&&el('financeiroEmpresa')?.dataset.instalacaoPiloto==='1'&&drePermitido();
+function renderInstalacaoPiloto(){
+ if(!instalacaoPiloto())return '';
+ return '<details class="panel section"><summary>Instalação e rentabilidade — homologação</summary><p class="hint">Consulta de contribuição parcial, não lucro líquido. Informe o identificador da obra.</p><form id="corpInstConsulta"><label>Obra (UUID)<input id="corpInstObra" required></label><button type="submit" class="btn secondary">Consultar rentabilidade</button></form><div id="corpInstResultado" role="status"></div></details>';
+}
+function bindInstalacaoPiloto(){
+ const form=el('corpInstConsulta');if(!form)return;
+ let ticket=0;
+ form.addEventListener('submit',async ev=>{
+ ev.preventDefault();if(!instalacaoPiloto()||!scope)return;
+ const ctx=scope,n=++ticket,obra=el('corpInstObra').value.trim(),out=el('corpInstResultado'),btn=form.querySelector('button');
+ if(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(obra)){out.textContent='Informe UUID válido da obra.';return;}
+ const atual=()=>n===ticket&&valid(ctx.n,ctx.id,ctx.uid)&&instalacaoPiloto()&&out.isConnected&&el('corpInstObra').value.trim()===obra;
+ btn.disabled=true;out.textContent='Consultando…';
+ try{await ensureSession();if(!atual())return;
+ const r=await request('/rest/v1/rpc/ew_rentabilidade_obra_piloto',{method:'POST',token:session.access_token,timeoutMs:45000,body:{p_empresa:ctx.id,p_obra:obra,p_inicio:ctx.inicio,p_fim:ctx.fim}});
+ if(!atual())return;
+ if(r?.obra_id!==obra||r.resultado_parcial!==true)throw Error('Resposta incompatível com a obra.');
+ const campos=[['Fabricação','fabricacao_centavos'],['Instalação','instalacao_centavos'],['Material','material_centavos'],['Industrial','industrial_centavos'],['Serviços de instalação','servicos_instalacao_centavos']];
+ const vals=campos.map(([label,k])=>[label,cents(r[k])]);
+ const duplicados=cents(r.duplicidades),pend=cents(r.instalacao_pendentes);
+ const resultado=vals[0][1]+vals[1][1]-vals[2][1]-vals[3][1]-vals[4][1];
+ if(!Number.isSafeInteger(resultado)||(!duplicados&&r.resultado_parcial_centavos!==resultado)||(duplicados&&r.resultado_parcial_centavos!==null))throw Error('Resultado não conciliado.');
+ out.innerHTML=table(['Componente','Valor'],vals.map(([label,v])=>cells([label,money(v)])))+(duplicados?'<p>Resultado bloqueado: custos duplicados.</p>':kpi('Resultado parcial',signed(resultado)))+'<p class="hint">'+esc('Apropriações pendentes: '+pend+' · resultado parcial sujeito à conciliação.')+'</p>';
+ }catch(e){if(atual())out.textContent='Consulta não concluída: '+e.message;}
+ finally{if(btn.isConnected)btn.disabled=false;}
+ });
+}
+
 function mudarOrigem(){
  const f=el('corpOrigem').value,manual=f==='MANUAL',d=state.documentos.find(x=>x.origem_tipo+'|'+x.origem_id===f);
  el('corpManual').classList.toggle('hidden',!manual);

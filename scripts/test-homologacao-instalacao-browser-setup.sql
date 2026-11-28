@@ -6,8 +6,8 @@ SET test.perm='yes';
 CREATE TABLE public.test_instalacao_browser_seed(obra_a uuid,obra_b uuid,titulo uuid,dia date);
 INSERT INTO public.test_instalacao_browser_seed VALUES(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),(now() AT TIME ZONE 'America/Recife')::date);
 INSERT INTO public.obras(id,empresa_id,nome,codigo)
-SELECT obra_a,'00000000-0000-0000-0000-000000000001','Browser A','BROWSER-A' FROM public.test_instalacao_browser_seed
-UNION ALL SELECT obra_b,'00000000-0000-0000-0000-000000000001','Browser B','BROWSER-B' FROM public.test_instalacao_browser_seed;
+SELECT obra_a,'00000000-0000-0000-0000-000000000001'::uuid,'Browser A','BROWSER-A' FROM public.test_instalacao_browser_seed
+UNION ALL SELECT obra_b,'00000000-0000-0000-0000-000000000001'::uuid,'Browser B','BROWSER-B' FROM public.test_instalacao_browser_seed;
 INSERT INTO ew_financeiro_interna.titulos(id,empresa_id,tipo,origem_tipo,competencia,categoria,centro_custo,valor_centavos,descricao)
 SELECT titulo,'00000000-0000-0000-0000-000000000001','PAGAR','MANUAL',dia,'Instalação','OBRA',8000,'Serviço sintético navegador' FROM public.test_instalacao_browser_seed;
 SELECT public.ew_dre_classificar_titulo('00000000-0000-0000-0000-000000000001',titulo,gen_random_uuid(),0,'CUSTO_SERVICOS','Classificação para navegador') FROM public.test_instalacao_browser_seed;
