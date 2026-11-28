@@ -77,6 +77,31 @@ try{
  await new Promise(resolve=>setImmediate(resolve));assert.equal(requests.length,2);
  assert.equal(requests[1].token,'fixture-b');requests[1].resolve(['empresa B']);
  assert.deepEqual(await next,['empresa B']);
+ // A late negative validation from session A must not evict the active session B.
+ const validationStart=app.indexOf('async function sessaoUnicaValidar(force=false){');
+ const validationEnd=app.indexOf('function sessaoUnicaMonitorar(){',validationStart);
+ assert.ok(validationStart>=0&&validationEnd>validationStart);
+ const validationSource=app.slice(validationStart,validationEnd);
+ const validator=new AsyncFunction('sessaoUnicaRPC',
+  "let session={id:'a'},panelSessionEpoch=0,sessaoUnicaChecando=null,sessaoUnicaUltima=0,expulsions=0;\n"+
+  "const sessaoUnicaExpulsar=()=>{expulsions++;session=null;panelSessionEpoch++;};\n"+
+  validationSource+
+  "return {validate:()=>sessaoUnicaValidar(true),switchSession:()=>{session={id:'b'};panelSessionEpoch++;sessaoUnicaChecando=null;sessaoUnicaUltima=0;},state:()=>({expulsions,checking:!!sessaoUnicaChecando,session:session?.id})};");
+ const validations=[];
+ const validation=await validator(()=>new Promise(resolve=>validations.push(resolve)));
+ const checkA=validation.validate();
+ await new Promise(resolve=>setImmediate(resolve));assert.equal(validations.length,1);
+ validation.switchSession();
+ const checkB=validation.validate();
+ await new Promise(resolve=>setImmediate(resolve));assert.equal(validations.length,2);
+ validations[0]({autorizado:false});assert.equal(await checkA,false);
+ assert.deepEqual(validation.state(),{expulsions:0,checking:true,session:'b'});
+ validations[1]({autorizado:true});assert.equal(await checkB,true);
+ assert.deepEqual(validation.state(),{expulsions:0,checking:false,session:'b'});
+ const checkCurrent=validation.validate();
+ await new Promise(resolve=>setImmediate(resolve));validations[2]({autorizado:false});
+ assert.equal(await checkCurrent,false);assert.equal(validation.state().expulsions,1);
+ console.log('PASS: validação antiga não encerra a sessão atual nem apaga a verificação em andamento.');
  console.log('PASS: atualização antiga interrompida, nova sessão não recebe resposta anterior e token fixado por carregamento.');
  console.log('PASS: carregamento paralelo, flag negada, falha opcional e barreira de conclusão em erro obrigatório.');
  console.log('PASS: destino isolado, bloqueio de produção e chave secreta, namespace de sessão, CSP e nenhuma publicação.');
