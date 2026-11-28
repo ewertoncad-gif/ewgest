@@ -3095,33 +3095,44 @@ async function loadPanel(){
       typologyOrigins=[];typologyOriginReady=false;
     }
   }
-  releaseHistory=await apiGet('liberacoes_corte',{select:'esquadria_id,quantidade,data_liberacao,fabrica,tipo_componente',cancelado_em:'is.null',order:'data_liberacao.desc'});
-  try{
-    const podeComposicao=temPermissao('obras.consultar')||temPermissao('romaneios.consultar')||temPermissao('romaneios.emitir')||temPermissao('financeiro.consultar');
-    const [config,history,estados]=await Promise.all([
-      apiGet('esquadrias_saida_config',{select:'esquadria_id,folhas_por_unidade'}),
-      apiGet('saidas_producao',{select:'id,esquadria_id,tipo,quantidade,data_saida,composicao_revisao_id,componente_id,componente_nome,equivalente_expedido',cancelado_em:'is.null',order:'data_saida.desc',limit:'1000'}),
-      podeComposicao?request('/rest/v1/rpc/ew_composicoes_obra',{method:'POST',token:session.access_token,body:{p_empresa_id:currentCompany.id,p_obra_id:null}}):[]
-    ]);
-    if(!Array.isArray(estados))throw Error('Composições de expedição indisponíveis.');
-    expedicaoAtivaMap=new Map(estados.map(x=>[x.esquadria_id,x]));
-    dispatchConfig=config||[];shipmentHistory=history||[];dispatchReady=true;dispatchLoadError='';
-  }catch(err){dispatchConfig=[];shipmentHistory=[];expedicaoAtivaMap=new Map();dispatchReady=false;dispatchLoadError=err.message;}
-  try{
-    const [headers,lines]=await Promise.all([
-      apiGet('romaneios',{select:'id,obra_id,numero,data_saida,motorista,placa,observacoes,criado_em,status,cancelado_em,motivo_cancelamento',
-        empresa_id:'eq.'+currentCompany.id,order:'data_saida.desc',limit:'1000'}),
-      apiGet('romaneios_itens',{select:'id,romaneio_id,sequencia,natureza,esquadria_id,saida_producao_id,codigo,localizacao,descricao,descricao_impressao_definida,medida,quantidade,unidade,area_m2,fabrica,prazo_liberacao_saida_dias,tipo_saida,composicao_revisao_id,componente_id,componente_nome,equivalente_expedido',order:'sequencia.asc',limit:'3000'})
-    ]);
-    romaneios=headers||[];romaneioItens=lines||[];romaneioLoadError='';
-  }catch(err){romaneios=[];romaneioItens=[];romaneioLoadError=err.message;}
-  try{
-    const [motoristas,veiculos]=await Promise.all([
-      apiGet('romaneios_motoristas',{select:'id,nome,ativo',empresa_id:'eq.'+currentCompany.id,ativo:'eq.true',order:'nome.asc'}),
-      apiGet('romaneios_veiculos',{select:'id,placa,ativo',empresa_id:'eq.'+currentCompany.id,ativo:'eq.true',order:'placa.asc'})
-    ]);
-    romaneioMotoristas=motoristas||[];romaneioVeiculos=veiculos||[];romaneioTransportError='';
-  }catch(err){romaneioMotoristas=[];romaneioVeiculos=[];romaneioTransportError=err.message;}
+  // Consultas independentes: mantêm os tratamentos de erro e aguardam todas antes de abrir o painel.
+  await Promise.all([
+    (async()=>{
+      releaseHistory=await apiGet('liberacoes_corte',{select:'esquadria_id,quantidade,data_liberacao,fabrica,tipo_componente',cancelado_em:'is.null',order:'data_liberacao.desc'});
+    })(),
+    (async()=>{
+      try{
+          const podeComposicao=temPermissao('obras.consultar')||temPermissao('romaneios.consultar')||temPermissao('romaneios.emitir')||temPermissao('financeiro.consultar');
+          const [config,history,estados]=await Promise.all([
+            apiGet('esquadrias_saida_config',{select:'esquadria_id,folhas_por_unidade'}),
+            apiGet('saidas_producao',{select:'id,esquadria_id,tipo,quantidade,data_saida,composicao_revisao_id,componente_id,componente_nome,equivalente_expedido',cancelado_em:'is.null',order:'data_saida.desc',limit:'1000'}),
+            podeComposicao?request('/rest/v1/rpc/ew_composicoes_obra',{method:'POST',token:session.access_token,body:{p_empresa_id:currentCompany.id,p_obra_id:null}}):[]
+          ]);
+          if(!Array.isArray(estados))throw Error('Composições de expedição indisponíveis.');
+          expedicaoAtivaMap=new Map(estados.map(x=>[x.esquadria_id,x]));
+          dispatchConfig=config||[];shipmentHistory=history||[];dispatchReady=true;dispatchLoadError='';
+        }catch(err){dispatchConfig=[];shipmentHistory=[];expedicaoAtivaMap=new Map();dispatchReady=false;dispatchLoadError=err.message;}
+    })(),
+    (async()=>{
+      try{
+          const [headers,lines]=await Promise.all([
+            apiGet('romaneios',{select:'id,obra_id,numero,data_saida,motorista,placa,observacoes,criado_em,status,cancelado_em,motivo_cancelamento',
+              empresa_id:'eq.'+currentCompany.id,order:'data_saida.desc',limit:'1000'}),
+            apiGet('romaneios_itens',{select:'id,romaneio_id,sequencia,natureza,esquadria_id,saida_producao_id,codigo,localizacao,descricao,descricao_impressao_definida,medida,quantidade,unidade,area_m2,fabrica,prazo_liberacao_saida_dias,tipo_saida,composicao_revisao_id,componente_id,componente_nome,equivalente_expedido',order:'sequencia.asc',limit:'3000'})
+          ]);
+          romaneios=headers||[];romaneioItens=lines||[];romaneioLoadError='';
+        }catch(err){romaneios=[];romaneioItens=[];romaneioLoadError=err.message;}
+    })(),
+    (async()=>{
+      try{
+          const [motoristas,veiculos]=await Promise.all([
+            apiGet('romaneios_motoristas',{select:'id,nome,ativo',empresa_id:'eq.'+currentCompany.id,ativo:'eq.true',order:'nome.asc'}),
+            apiGet('romaneios_veiculos',{select:'id,placa,ativo',empresa_id:'eq.'+currentCompany.id,ativo:'eq.true',order:'placa.asc'})
+          ]);
+          romaneioMotoristas=motoristas||[];romaneioVeiculos=veiculos||[];romaneioTransportError='';
+        }catch(err){romaneioMotoristas=[];romaneioVeiculos=[];romaneioTransportError=err.message;}
+    })()
+  ]);
 
   node('heading').textContent=currentCompany.nome;
   let displayLogin=currentUser.email||'Usuário';
