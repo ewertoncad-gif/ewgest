@@ -112,3 +112,49 @@ deny(await download(rb.access_token),'Download cruzado após recuperar');
 deny(await download(ANON_KEY),'Anônimo após recuperar');
 deny(await request('/auth/v1/token?grant_type=refresh_token',{method:'POST',body:{refresh_token:sa.refresh_token}}),'Refresh original após recuperar');
 console.log('PASS: Auth local, dois UUIDs preservados, login após restauração, refresh revogado, Storage privado recuperado e acesso cruzado negado');
+
+// Run the exact hosted import policies against real local Auth, with all ten levels.
+// The earlier recovery fixture is left intact; the import policies are isolated by bucket.
+const pilotBucket='ewgest-piloto-importacoes';
+expect(await admin('/storage/v1/bucket','POST',{id:pilotBucket,name:pilotBucket,public:false}),'Criar bucket de importações');
+const migration=await readFile(new URL('../database/pilot/09_storage_importacoes_sinteticas.sql',import.meta.url),'utf8');
+const start=migration.indexOf(' pred := format('),end=migration.indexOf(' -- Sem UPDATE/DELETE;',start);
+assert.ok(start>=0&&end>start,'Bloco de políticas ausente');
+const policyBlock=migration.slice(start,end);
+assert.equal((policyBlock.match(/CREATE POLICY/g)||[]).length,2);
+sql(`DO $pilot$ DECLARE a uuid:='${ea}'; b uuid:='${eb}'; pred text; BEGIN
+${policyBlock}
+END $pilot$;
+INSERT INTO public.ew_niveis_permissoes
+SELECT e,n,k,CASE WHEN k='obras.consultar' THEN n<=7 ELSE n<=3 END
+FROM (VALUES ('${ea}'::uuid),('${eb}'::uuid)) AS empresas(e)
+CROSS JOIN generate_series(1,10) n CROSS JOIN (VALUES ('obras.consultar'),('obras.importar')) AS flags(k);`);
+const importPath=(e,n)=>pilotBucket+'/'+e+'/importacoes/'+n+'.txt';
+const importPut=(token,p)=>request('/storage/v1/object/'+p,{method:'POST',token,body});
+const importGet=(token,p)=>request('/storage/v1/object/authenticated/'+p,{token,binary:true});
+const basePath=importPath(ea,'base');
+expect(await importPut(ra.access_token,basePath),'Importação A');
+assert.deepEqual((await importGet(ra.access_token,basePath)).buffer,body);
+deny(await importGet(rb.access_token,basePath),'Importação cruzada B');
+deny(await importPut(rb.access_token,importPath(ea,'cross')),'Envio cruzado B');
+deny(await importPut(ra.access_token,pilotBucket+'/invalido/importacoes/teste.txt'),'Prefixo inválido');
+deny(await importGet(second.access_token,basePath),'Sessão antiga');
+deny(await importGet(ANON_KEY,basePath),'Anônimo');
+for(let n=1;n<=10;n++){
+ const email='nivel-'+n+'-'+suffix+'@example.com';
+ const u=expect(await admin('/auth/v1/admin/users','POST',{email,password,email_confirm:true}),'Criar nível '+n);
+ assert.match(u.id,/^[a-f0-9-]{36}$/);
+ sql(`INSERT INTO public.usuarios_login VALUES ('${u.id}','${ea}','consulta',true,NULL,${n});
+ INSERT INTO public.usuarios_empresas VALUES ('${u.id}','${ea}','consulta',${n});`);
+ const session=await login(email),token=session.access_token;
+ assert.equal(session.user.id,u.id);
+ assert.equal(expect(await controle(token,'assumir'),'Sessão nível '+n).autorizado,true);
+ const get=await importGet(token,basePath);
+ if(n<=7){assert.ok(get.ok,'Leitura nível '+n);assert.deepEqual(get.buffer,body);}else deny(get,'Leitura nível '+n);
+ const put=await importPut(token,importPath(ea,'nivel-'+n));
+ if(n<=3)expect(put,'Envio nível '+n);else deny(put,'Envio nível '+n);
+ deny(await importPut(token,importPath(eb,'cross-'+n)),'Envio outra empresa nível '+n);
+ expect(await request('/auth/v1/logout?scope=global',{method:'POST',token}),'Logout nível '+n);
+ deny(await importGet(token,basePath),'Sessão revogada nível '+n);
+}
+console.log('PASS: políticas de importação da migração 09 em Auth/Storage local reais, dez níveis, empresas cruzadas e sessão revogada. Não é homologação hospedada.');
