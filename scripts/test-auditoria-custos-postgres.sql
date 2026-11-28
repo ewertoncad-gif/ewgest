@@ -37,7 +37,7 @@ BEGIN
  IF n<>3 THEN RAISE EXCEPTION 'Regra ausente';END IF;
  a:=gen_random_uuid();PERFORM public.ew_auditoria_registrar(e,a);
  r:=public.ew_auditoria_tratamentos(e,a,'lote_conservacao_centavos');IF r->>'setor'<>'financeiro' THEN RAISE EXCEPTION 'Setor incorreto';END IF;
- r:=public.ew_auditoria_pendencias(e);IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'pendencias') x WHERE x->>'chave'='lote_conservacao_centavos') THEN RAISE EXCEPTION 'Nova regra ausente do painel';END IF;
+ r:=public.ew_auditoria_pendencias(e);IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'pendencias') AS z(item) WHERE z.item->>'chave'='lote_conservacao_centavos') THEN RAISE EXCEPTION 'Nova regra ausente do painel';END IF;
  PERFORM set_config('test.flags','auditoria.consultar,obras.consultar',false);
  negado:=false;BEGIN PERFORM public.ew_auditoria_detalhar(e,'lote_conservacao_centavos');EXCEPTION WHEN insufficient_privilege THEN negado:=true;END;IF NOT negado THEN RAISE EXCEPTION 'Financeiro sem flag';END IF;
 END $$;
