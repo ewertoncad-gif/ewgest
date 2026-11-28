@@ -30,7 +30,7 @@ try{
  assert.ok(start>=0&&end>start,'Bloco de leitura paralelo ausente.');
  const block=app.slice(start,end);
  const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
- const exercise=new AsyncFunction('apiGet','request','temPermissao','session','currentCompany',
+ const exercise=new AsyncFunction('panelGet','panelRequest','temPermissao','session','currentCompany',
   "let releaseHistory,expedicaoAtivaMap,dispatchConfig,shipmentHistory,dispatchReady,dispatchLoadError,romaneios,romaneioItens,romaneioLoadError,romaneioMotoristas,romaneioVeiculos,romaneioTransportError;\n"+
   block+"\nreturn {releaseHistory,dispatchReady,dispatchLoadError,romaneios,romaneioMotoristas,romaneioTransportError};");
  function fixture(allow=true){
@@ -54,6 +54,30 @@ try{
  await new Promise(resolve=>setImmediate(resolve));assert.equal(finished,false,'Não finalizar enquanto grupos ainda estão pendentes.');
  for(const [name,op] of failure.pending)if(name!=='liberacoes_corte')op.resolve([]);
  assert.equal((await outcome).message,'liberação indisponível');
+ // Exercise the real session queue and guarded request before the UI code runs.
+ const queueStart=app.indexOf('let panelLoadQueue=Promise.resolve();');
+ const queueEnd=app.indexOf('  currentUser = session.user',queueStart);
+ assert.ok(queueStart>=0&&queueEnd>queueStart,'Guarda de sessão do painel ausente.');
+ const queueSource=app.slice(queueStart,queueEnd);
+ const testQueue=new AsyncFunction('request','ensureSession','session',
+  "let panelSessionEpoch=0;\n"+queueSource+
+  "const result=await panelRequest('/rest/v1/obras'); active(); return result; }\n"+
+  "return {loadPanel,close:()=>{panelSessionEpoch++;session=null;},open:()=>{session={access_token:'fixture-b'};}};");
+ const requests=[];
+ const controlled=await testQueue((path,opts)=>new Promise(resolve=>requests.push({path,token:opts.token,resolve})),async()=>{}, {access_token:'fixture-a'});
+ const old=controlled.loadPanel();
+ const oldResult=old.then(()=>null,e=>e);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(requests.length,1);assert.equal(requests[0].token,'fixture-a');
+ controlled.close();controlled.open();
+ const next=controlled.loadPanel();
+ await new Promise(resolve=>setImmediate(resolve));assert.equal(requests.length,1,'Nova carga não deve ultrapassar anterior.');
+ requests[0].resolve(['empresa A']);
+ assert.match((await oldResult).message,/Sessão alterada/);
+ await new Promise(resolve=>setImmediate(resolve));assert.equal(requests.length,2);
+ assert.equal(requests[1].token,'fixture-b');requests[1].resolve(['empresa B']);
+ assert.deepEqual(await next,['empresa B']);
+ console.log('PASS: atualização antiga interrompida, nova sessão não recebe resposta anterior e token fixado por carregamento.');
  console.log('PASS: carregamento paralelo, flag negada, falha opcional e barreira de conclusão em erro obrigatório.');
  console.log('PASS: destino isolado, bloqueio de produção e chave secreta, namespace de sessão, CSP e nenhuma publicação.');
 }finally{await rm(out,{recursive:true,force:true});}
