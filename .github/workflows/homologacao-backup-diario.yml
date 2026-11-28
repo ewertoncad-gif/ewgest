@@ -1,0 +1,50 @@
+name: Verificar restauração sintética do diário Auth
+on:
+  pull_request:
+    paths:
+      - 'scripts/test-homologacao-backup-diario*'
+      - '.github/workflows/homologacao-backup-diario.yml'
+jobs:
+  recuperacao:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: ewgest_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ewgest_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 1aeba9c04fc9e1a106c1dc83096a6ea36dba98a2
+          path: deps195
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: e634ad398340466777838c1e3495e5b88debb671
+          path: deps196
+          persist-credentials: false
+      - name: Restaurar e retomar em PostgreSQL descartável
+        env:
+          FIXTURE_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          test -n "$FIXTURE_CONTAINER"
+          docker exec "$FIXTURE_CONTAINER" mkdir -p /tmp/ewgest-fixture
+          docker cp scripts "$FIXTURE_CONTAINER:/tmp/ewgest-fixture/scripts"
+          docker cp deps195/database "$FIXTURE_CONTAINER:/tmp/ewgest-fixture/deps195-database"
+          docker cp deps196/database "$FIXTURE_CONTAINER:/tmp/ewgest-fixture/deps196-database"
+          docker exec "$FIXTURE_CONTAINER" mkdir -p /tmp/ewgest-fixture/deps195 /tmp/ewgest-fixture/deps196
+          docker exec "$FIXTURE_CONTAINER" mv /tmp/ewgest-fixture/deps195-database /tmp/ewgest-fixture/deps195/database
+          docker exec "$FIXTURE_CONTAINER" mv /tmp/ewgest-fixture/deps196-database /tmp/ewgest-fixture/deps196/database
+          docker exec -e PGPASSWORD=fixture_only -w /tmp/ewgest-fixture "$FIXTURE_CONTAINER" bash scripts/test-homologacao-backup-diario.sh
