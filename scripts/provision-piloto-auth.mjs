@@ -35,8 +35,32 @@ const [a,b]=identities.map(x=>x.empresa_id);for(const id of [a,b])assert.match(i
 assert.equal(sql("SELECT count(*) FROM public.usuarios_login WHERE empresa_id NOT IN(SELECT empresa_id FROM ew_financeiro_interna.piloto_empresas_sinteticas);"),'0','Há conta operacional; parar.');
  // A partially completed attempt must be reconciled before a fresh run.
 assert.equal(sql("SELECT count(*) FROM auth.users WHERE email LIKE 'ewgest-pilot-%@example.com';"),'0','Já existem contas Auth sintéticas; concilie a tentativa anterior antes de repetir.');
-assert.equal(sql("SELECT count(*) FROM public.usuarios_login WHERE empresa_id IN(SELECT empresa_id FROM ew_financeiro_interna.piloto_empresas_sinteticas);"),'0','Já existem vínculos do piloto; não duplicar.');
-assert.equal(sql("SELECT count(*) FROM public.usuarios_empresas WHERE empresa_id IN(SELECT empresa_id FROM ew_financeiro_interna.piloto_empresas_sinteticas);"),'0','Já existem associações do piloto; não duplicar.');
+const existingPath=process.env.EWGEST_PILOT_EXISTING_ADMINS_FILE;
+const existing=[];
+if(existingPath){
+ const source=resolve(existingPath),sourceRel=relative(root,source);
+ assert.ok(sourceRel.startsWith('..'+(process.platform==='win32'?'\\':'/'))||isAbsolute(sourceRel),'Arquivo dos administradores deve estar fora do repositório.');
+ assert.notEqual(source,credentials,'Arquivo de saída deve ser novo e distinto.');
+ const st=await lstat(source);assert.ok(st.isFile()&&!st.isSymbolicLink());
+ if(process.platform!=='win32')assert.equal(st.mode&0o077,0,'Permissões excessivas.');
+ const rows=(await readFile(source,'utf8')).trim().split(/\r?\n/).map(JSON.parse);
+ assert.equal(rows.length,2,'São necessários exatamente dois administradores existentes.');
+ for(const e of [a,b]){
+  const matching=rows.filter(x=>x.empresa_id===e&&x.nivel===1);
+  assert.equal(matching.length,1);
+  const x=matching[0];assert.match(x.id,/^[0-9a-f-]{36}$/);assert.match(x.email,/^[a-zA-Z0-9._-]+@example\.com$/);assert.ok(typeof x.password==='string'&&x.password.length>0);
+  existing.push({id:x.id,empresa_id:x.empresa_id,nivel:1,email:x.email,password:x.password});
+ }
+ assert.notEqual(existing[0].id,existing[1].id);
+ const catalog=JSON.parse(sql("SELECT coalesce(jsonb_agg(jsonb_build_object('id',l.usuario_id,'empresa_id',l.empresa_id,'nivel',l.nivel_acesso,'email',u.email) ORDER BY l.empresa_id),'[]'::jsonb) FROM public.usuarios_login l JOIN public.usuarios_empresas m ON m.usuario_id=l.usuario_id AND m.empresa_id=l.empresa_id AND m.nivel_acesso=l.nivel_acesso AND m.perfil=l.perfil JOIN auth.users u ON u.id=l.usuario_id WHERE l.ativo AND l.excluido_em IS NULL AND l.nivel_acesso=1 AND l.perfil='administrador' AND l.empresa_id IN(SELECT empresa_id FROM ew_financeiro_interna.piloto_empresas_sinteticas);"));
+ const sort=x=>x.slice().sort((x,y)=>x.empresa_id.localeCompare(y.empresa_id));
+ assert.deepEqual(sort(catalog),sort(existing.map(({password,...x})=>x)),'Administradores não correspondem ao catálogo autorizado.');
+ assert.equal(sql("SELECT count(*) FROM public.usuarios_login WHERE empresa_id IN(SELECT empresa_id FROM ew_financeiro_interna.piloto_empresas_sinteticas);"),'2','Já existem vínculos do piloto além dos dois administradores; não duplicar.');
+ assert.equal(sql("SELECT count(*) FROM public.usuarios_empresas WHERE empresa_id IN(SELECT empresa_id FROM ew_financeiro_interna.piloto_empresas_sinteticas);"),'2','Já existem associações do piloto além dos dois administradores; não duplicar.');
+}else{
+ assert.equal(sql("SELECT count(*) FROM public.usuarios_login WHERE empresa_id IN(SELECT empresa_id FROM ew_financeiro_interna.piloto_empresas_sinteticas);"),'0','Já existem vínculos do piloto; não duplicar.');
+ assert.equal(sql("SELECT count(*) FROM public.usuarios_empresas WHERE empresa_id IN(SELECT empresa_id FROM ew_financeiro_interna.piloto_empresas_sinteticas);"),'0','Já existem associações do piloto; não duplicar.');
+}
 async function request(path,{method='POST',body,token=key,apikey=key}={}){
  const response=await fetch(url+path,{method,headers:{apikey,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(20000)});
  const data=await response.json().catch(()=>null);
@@ -53,7 +77,9 @@ const handle=await open(credentials,'wx',0o600);
 try{
  // Keep credentials outside Git and fail rather than overwrite an existing file.
  const run=randomUUID().replaceAll('-','').slice(0,12);
- for(const [company,levels] of [[a,[1,2,3,4,5,6,7,8,9,10]],[b,[1]]]){
+ for(const row of existing){await handle.write(JSON.stringify(row)+'\n');await handle.sync();}
+ const plan=existing.length?[[a,[2,3,4,5,6,7,8,9,10]]]:[[a,[1,2,3,4,5,6,7,8,9,10]],[b,[1]]];
+ for(const [company,levels] of plan){
   for(const nivel of levels){
    const email='ewgest-pilot-'+run+'-'+(company===a?'a':'b')+'-'+nivel+'@example.com';
    const password='P!'+randomBytes(24).toString('base64url')+'9a';
@@ -65,6 +91,7 @@ try{
   }
  }
  // One database transaction binds all Auth-created UUIDs, with no real account changes.
+ assert.equal(accounts.length,existing.length?9:11);
  const values=accounts.map(x=>'('+[uuid(x.id),uuid(x.empresa_id),safe(roles[x.nivel]),x.nivel,safe(x.email)].join(',')+')').join(',\n');
  sql("BEGIN; CREATE TEMP TABLE piloto_novos(usuario_id uuid,empresa_id uuid,perfil text,nivel_acesso smallint,email text) ON COMMIT DROP; INSERT INTO piloto_novos VALUES "+values+";\n"+
  "DO $$ BEGIN IF EXISTS(SELECT 1 FROM piloto_novos n LEFT JOIN auth.users u ON u.id=n.usuario_id AND u.email=n.email LEFT JOIN ew_financeiro_interna.piloto_empresas_sinteticas e ON e.empresa_id=n.empresa_id LEFT JOIN public.ew_niveis_acesso l ON l.empresa_id=n.empresa_id AND l.nivel=n.nivel_acesso WHERE u.id IS NULL OR e.empresa_id IS NULL OR l.nivel IS NULL) THEN RAISE EXCEPTION 'Vínculo sintético inválido';END IF;END $$;"+
@@ -99,7 +126,7 @@ try{
   }finally{await rpc(token,'ew_controlar_sessao_unica',{p_acao:'sair'});await request('/auth/v1/logout?scope=global',{token});}
  }
  deny(await rpc(key,'ew_fin_empresa_consultar_piloto',{p_empresa_id:a,...dates}),'Anônimo');
- console.log('PASS: 11 identidades sintéticas Auth, dez níveis e empresa cruzada, consultas autorizadas/negadas; credenciais somente no arquivo local protegido.');
+ console.log(existing.length?'PASS PARCIAL: nove contas novas, administradores preservados; arquivo combinado pronto para smoke integral de onze contas.':'PASS: 11 identidades sintéticas Auth, dez níveis e empresa cruzada, consultas autorizadas/negadas; credenciais somente no arquivo local protegido.');
 }catch(e){
  // Do not destroy identities/history automatically; the account UUIDs are in the protected file.
  console.error('Ensaio interrompido. Revise as contas sintéticas e o arquivo protegido antes de repetir. '+e.message);
