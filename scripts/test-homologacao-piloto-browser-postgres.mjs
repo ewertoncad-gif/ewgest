@@ -17,7 +17,8 @@ const script=fs.readFileSync('assets/financeiro-empresarial.js','utf8');
 const server=http.createServer(async(req,res)=>{
  const reply=(status,data)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(data));};
  if(req.method==='GET'&&req.url==='/'){res.writeHead(200,{'Content-Type':'text/html'});return res.end('<main id="financeiroEmpresa" data-endpoint-piloto="1"><button id="corpRefresh">Atualizar</button><input id="corpInicio" type="date"><input id="corpFim" type="date"><div id="corpStatus"></div><div id="corpConteudo"></div></main>');}
- const route=routes[req.url?.split('/').pop()];
+ const match=req.url?.match(/^\/rest\/v1\/rpc\/([a-z_]+)$/);
+ const route=match&&Object.hasOwn(routes,match[1])?routes[match[1]]:null;
  if(req.method!=='POST'||!route)return reply(404,{error:'RPC fora do ensaio'});
  const token=req.headers.authorization?.match(/^Bearer fixture-([1-8])$/);
  if(!token)return reply(401,{error:'Sessão inválida'});
@@ -25,16 +26,18 @@ const server=http.createServer(async(req,res)=>{
  try{
   let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>65536)return reply(413,{error:'Limite'});}
   const body=JSON.parse(raw);
-  if(!body||route.keys.some(k=>!Object.hasOwn(body,k)))return reply(400,{error:'Dados incompletos'});
+  if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==route.keys.length||route.keys.some(k=>!Object.hasOwn(body,k)))return reply(400,{error:'Dados incompletos'});
   client=await pool.connect();
   await client.query('BEGIN');
   await client.query('SET LOCAL ROLE authenticated');
+  await client.query("SET LOCAL statement_timeout = '15s'");
   await client.query("SELECT set_config('test.uid',$1,true),set_config('test.nivel',$2,true),set_config('test.revogar','',true)",[actor,token[1]]);
   const result=await client.query(route.sql,route.keys.map(k=>body[k]));
   // Cada chamada é descartada, inclusive gravações de teste.
   await client.query('ROLLBACK');
   reply(200,result.rows[0].result);
- }catch(e){if(client)await client.query('ROLLBACK').catch(()=>{});reply(403,{error:e.message});}
+ }catch(e){if(client)await client.query('ROLLBACK').catch(()=>{});const denied=e.code==='42501'||(e.code==='P0001'&&['Sem acesso à identificação documental','Sessão inválida'].includes(e.message));
+ reply(denied?403:500,{error:e.message,code:e.code});}
  finally{client?.release();}
 });
 let browser;
@@ -61,7 +64,7 @@ try{
   assert.equal(results.p.status,[1,2].includes(level)?200:403,JSON.stringify(results.p));
   assert.equal(results.d.status,[1,2,5].includes(level)?200:403,JSON.stringify(results.d));
   if(results.d.status===200)assert.equal(results.d.data.identidade_confirmada,true);
-  assert.equal(results.cross.status,403);assert.equal(results.anon.status,401);
+  assert.equal(results.cross.status,403,JSON.stringify(results.cross));assert.equal(results.anon.status,401);
   if(results.p.status===200){assert.equal(results.p.data.ocorrencias.length,50);assert.equal(results.p.data.paginacao.total_ocorrencias,10000);}
   if(results.q.status===200){assert.equal(Boolean(results.q.data.identidade_documental),[1,2,5].includes(level));assert.equal(results.q.data.manutencao_paginada_versao===1,[1,2].includes(level));}
   if([1,2].includes(level)){
@@ -79,6 +82,8 @@ try{
    await page.waitForFunction(()=>document.querySelector('#manutResultado')?.innerText.includes('1–50 de 10000'));
    await page.locator('#manutProxima').click();
    await page.waitForFunction(()=>document.querySelector('#manutResultado')?.innerText.includes('51–100 de 10000'));
+   await page.locator('#manutAnterior').click();
+   await page.waitForFunction(()=>document.querySelector('#manutResultado')?.innerText.includes('1–50 de 10000'));
   }
   await page.close();
  }
