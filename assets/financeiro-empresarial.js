@@ -108,6 +108,26 @@ function bindDreMensal(){
  }catch(err){if(e===epoch&&out.isConnected)out.textContent=err.message;}finally{if(btn.isConnected)btn.disabled=false;}
  };
 }
+function resultadoObra(x){
+ const fab=cents(x.receita_fabricacao),inst=cents(x.receita_instalacao),mat=cents(x.material),ind=cents(x.industrial),ci=cents(x.custo_instalacao),des=cents(x.despesas),receita=fab+inst,resultado=receita-mat-ind-ci-des;
+ return {fab,inst,mat,ind,ci,des,receita,resultado,margem:receita>0?100*resultado/receita:null};
+}
+function renderRentabilidadeObra(){
+ return '<details class="panel section"><summary>Resultado por obra · fabricação e instalação</summary><p class="hint">Aproprie somente títulos manuais já classificados na DRE. Um título usado no rateio de fabricação não poderá ser usado aqui. A atribuição não cria despesas, pagamentos ou alterações na DRE. O resultado por obra permanece parcial enquanto existirem custos sem atribuição.</p><button type="button" id="rentConsultar" class="btn secondary">Consultar no período selecionado</button><div id="rentResultado" role="status"></div></details>';
+}
+function bindRentabilidadeObra(){
+ const btn=el('rentConsultar');if(!btn)return;
+ btn.onclick=async()=>{if(!scope||!drePermitido())return;const ctx=scope,out=el('rentResultado'),inicio=el('corpInicio').value,fim=el('corpFim').value;btn.disabled=true;out.textContent='Consultando…';
+ const vigente=()=>valid(ctx.n,ctx.id,ctx.uid)&&out.isConnected&&el('corpInicio').value===inicio&&el('corpFim').value===fim;
+ try{await ensureSession();if(!vigente())return;const r=await request('/rest/v1/rpc/ew_rentabilidade_obra_consultar',{method:'POST',token:session.access_token,timeoutMs:45000,body:{p_empresa_id:ctx.id,p_inicio:inicio,p_fim:fim}});if(!vigente())return;if(!r||!['obras','titulos','historico'].every(k=>Array.isArray(r[k])))throw Error('Consulta incompleta.');
+ const edit=dreEditar(),pct=n=>n==null?'—':n.toLocaleString('pt-BR',{maximumFractionDigits:2})+'%',vals=x=>{const d=resultadoObra(x);return [x.codigo+' · '+x.obra,money(d.fab),money(d.inst),money(d.mat),money(d.ind),money(d.ci),money(d.des),signed(d.resultado),pct(d.margem),String(cents(x.pendencias))];};
+ const titles=r.titulos.filter(t=>cents(t.valor_centavos)>cents(t.usado));const classeInst=k=>['CUSTO_MAO_OBRA','CUSTO_INDIRETO','CUSTO_SERVICOS'].includes(k);
+ out.innerHTML='<p class="hint">Custos industriais sem rateio de fabricação, antes de deduzir instalação: '+esc(money(r.industrial_sem_rateio_bruto))+' · Instalação apropriada: '+esc(money(r.instalacao_apropriada))+' · Rateios em revisão: '+esc(String(cents(r.rateios_pendentes)))+'. Confira custos ainda não atribuídos.</p>'+table(['Obra','Receita fabricação','Receita instalação','Material reconhecido','Fabricação rateada','Custo instalação','Despesas atribuídas','Resultado parcial','Margem parcial','Vínculos em revisão'],r.obras.map(x=>cells(vals(x))))+(edit&&titles.length&&r.obras.length?'<form id="rentForm"><h3>Apropriar título existente</h3><label>Título<select id="rentTitulo" required>'+option('','Selecione')+titles.map(t=>option(t.id,t.descricao+' · '+t.competencia+' · saldo '+money(cents(t.valor_centavos)-cents(t.usado)))).join('')+'</select></label><label>Obra<select id="rentObra" required>'+option('','Selecione')+r.obras.map(o=>option(o.id,o.codigo+' · '+o.obra)).join('')+'</select></label><p id="rentDestino" role="status"></p><label>Valor (R$)<input id="rentValor" inputmode="decimal" required></label><label>Justificativa<input id="rentMotivo" minlength="5" maxlength="400" required></label><button type="submit" class="btn primary">Registrar apropriação</button></form>':'')+'<h3>Histórico de apropriações</h3>'+table(['Obra','Título','Destino','Competência','Valor','Situação','Ação'],r.historico.map(x=>'<tr>'+[r.obras.find(o=>o.id===x.obra_id)?.obra||x.obra_id,x.descricao||'Título indisponível',x.destino,x.competencia,money(x.valor_centavos),x.estornado_em?'Estornada · '+x.estorno_motivo:x.valido?'Ativa':'Revisar'].map(v=>'<td>'+esc(v)+'</td>').join('')+'<td>'+(edit&&temPermissao('financeiro.cancelar_despesas')&&!x.estornado_em?'<button type="button" class="btn secondary" data-rent-estorno="'+esc(x.id)+'">Estornar vínculo</button>':'')+'</td></tr>'));
+ if(el('rentForm')){el('rentTitulo').onchange=()=>{const t=titles.find(x=>x.id===el('rentTitulo').value);el('rentDestino').textContent=t?'Destino: '+(classeInst(t.classe)?'Instalação':'Despesa da obra'):'Selecione o título.';};el('rentForm').onsubmit=e=>{e.preventDefault();if(!vigente()||!dreEditar())return;try{const t=titles.find(x=>x.id===el('rentTitulo').value),o=r.obras.find(x=>x.id===el('rentObra').value),v=parseMoney(el('rentValor').value),m=el('rentMotivo').value.trim();if(!t||!o||m.length<5||v>cents(t.valor_centavos)-cents(t.usado))throw Error('Informe título, obra, saldo e justificativa válidos.');void gravar('ew_apropriacao_obra_criar',{p_titulo_id:t.id,p_obra_id:o.id,p_versao:t.versao,p_destino:classeInst(t.classe)?'INSTALACAO':'DESPESA_OBRA',p_valor_centavos:v,p_motivo:m},e.currentTarget.querySelector('button'),'Apropriação registrada.');}catch(err){el('corpStatus').textContent=err.message;}};}
+ for(const b of out.querySelectorAll('[data-rent-estorno]'))b.onclick=()=>{if(!vigente()||!dreEditar()||!temPermissao('financeiro.cancelar_despesas'))return;const m=prompt('Justificativa do estorno:')?.trim();if(m&&m.length>=5&&m.length<=400&&confirm('Estornar apenas a atribuição à obra? O lançamento financeiro permanece.'))void gravar('ew_apropriacao_obra_estornar',{p_apropriacao_id:b.dataset.rentEstorno,p_motivo:m},b,'Apropriação estornada.');};
+ }catch(e){if(vigente())out.textContent=e.message;}finally{if(btn.isConnected)btn.disabled=false;}
+ };
+}
 function renderDre(r){
  if(!r)return '<div class="section panel"><h2>DRE gerencial</h2><p class="hint">Consulta indisponível neste momento. Atualize para tentar novamente.</p></div>';
  const d=dreCalcular(r),v=d.v;
@@ -462,13 +482,13 @@ function render(){
  '<div class="section panel"><h2>Movimentos de caixa por centro de custo</h2>'+table(['Centro','Recebimentos','Pagamentos'],r.caixa_centros.map(c=>cells([c.centro_custo,money(c.entradas_centavos),money(c.saidas_centavos)])))+
  '<p class="hint">Movimentos pagos/recebidos, não rentabilidade nem custo industrial. Documentos de obra são inicialmente classificados no centro Geral.</p></div>'+
  (comprasFinanceiro()?renderComprasFinanceiro(r.comprasFinanceiro)+renderFretesHistorico(r.fretesHistorico):'')+
- (drePermitido()?'<div id="corpDre">'+renderDre(r.dre)+'</div><div id="corpRateio">'+renderRateio(r.rateio)+'</div>'+renderIndicadores(r.indicadores)+renderCoberturaIndustrial(r)+renderProdutividade(r.produtividade)+renderHoras(r.horas,r.produtividade,r.centros)+renderSimCusto()+renderCadIndustrial(r.cadIndustrial,r.centros)+renderMovIndustrial(r.cadIndustrial,r.movIndustrial,r.centros)+renderConferenciaMes()+renderManutencao()+renderPlanejamentoObras()+renderDreMensal():'');
+ (drePermitido()?'<div id="corpDre">'+renderDre(r.dre)+'</div><div id="corpRateio">'+renderRateio(r.rateio)+'</div>'+renderIndicadores(r.indicadores)+renderCoberturaIndustrial(r)+renderProdutividade(r.produtividade)+renderHoras(r.horas,r.produtividade,r.centros)+renderSimCusto()+renderCadIndustrial(r.cadIndustrial,r.centros)+renderMovIndustrial(r.cadIndustrial,r.movIndustrial,r.centros)+renderConferenciaMes()+renderManutencao()+renderPlanejamentoObras()+renderDreMensal()+renderRentabilidadeObra():'');
  if(el('corpForm')){
   el('corpOrigem').addEventListener('change',mudarOrigem);
   el('corpForm').addEventListener('submit',criar);
  }
  for(const id of ['corpFiltroTipo','corpFiltroSituacao'])el(id).addEventListener('change',renderTitulos);
- renderTitulos();if(comprasFinanceiro())bindFrete();if(drePermitido()){bindDre();bindRateio();bindHoras();bindSimCusto();bindCadIndustrial();bindMovIndustrial();bindConferenciaMes();bindManutencao();bindPlanejamentoObras();bindDreMensal();}bindEstornos();
+ renderTitulos();if(comprasFinanceiro())bindFrete();if(drePermitido()){bindDre();bindRateio();bindHoras();bindSimCusto();bindCadIndustrial();bindMovIndustrial();bindConferenciaMes();bindManutencao();bindPlanejamentoObras();bindDreMensal();bindRentabilidadeObra();}bindEstornos();
 }
 function mudarOrigem(){
  const f=el('corpOrigem').value,manual=f==='MANUAL',d=state.documentos.find(x=>x.origem_tipo+'|'+x.origem_id===f);
