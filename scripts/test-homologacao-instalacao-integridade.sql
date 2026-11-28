@@ -19,6 +19,21 @@ UNION ALL SELECT 'ocorrencias',count(*),md5(coalesce(string_agg(to_jsonb(t)::tex
 ORDER BY 1;
 SELECT n.nspname,p.proname,pg_get_function_identity_arguments(p.oid),p.prosecdef,pg_get_userbyid(p.proowner),coalesce((SELECT string_agg(x::text,',' ORDER BY x::text) FROM unnest(coalesce(p.proacl,acldefault('f',p.proowner))) x),'EMPTY'),coalesce(p.proconfig::text,'')
 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('public','ew_financeiro_interna') AND p.proname LIKE 'ew_%' ORDER BY 1,2,3;
+-- Restore must preserve all fixture tables, including purchases, physical movements and dispatch history.
+-- Hash canonical row JSON ordered by its entire value, not physical order or a guessed PK.
+SELECT format('SELECT %L,count(*),md5(coalesce(string_agg(md5(to_jsonb(t)::text),'''' ORDER BY md5(to_jsonb(t)::text)),'''')) FROM %I.%I t;',n.nspname||'.'||c.relname,n.nspname,c.relname)
+FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+WHERE n.nspname IN ('public','ew_financeiro_interna','ew_compras_interna','auth','ew_expedicao_interna') AND c.relkind='r'
+ORDER BY n.nspname,c.relname
+\gexec
+-- Fingerprint executable definitions and constraints, not merely the ACL.
+SELECT n.nspname,p.proname,pg_get_function_identity_arguments(p.oid),md5(pg_get_functiondef(p.oid))
+FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+WHERE n.nspname IN ('public','ew_financeiro_interna','ew_compras_interna','auth','ew_expedicao_interna') AND p.prokind='f'
+ORDER BY 1,2,3;
+SELECT n.nspname,c.relname,k.conname,k.convalidated,pg_get_constraintdef(k.oid)
+FROM pg_constraint k JOIN pg_class c ON c.oid=k.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace
+WHERE n.nspname IN ('public','ew_financeiro_interna','ew_compras_interna','auth','ew_expedicao_interna') ORDER BY 1,2,3;
 -- Compare effective ACL, not the NULL vs explicit default catalog representation.
 -- An empty ACL is deliberately distinct from a NULL ACL (built-in defaults).
 -- Keep grantors, grantees, grant options, ownership and RLS flags in the fingerprint.
