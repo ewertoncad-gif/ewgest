@@ -1,0 +1,13 @@
+# Ajustes da revisão visual GVG — 28/11/2026
+
+## Implementado nesta etapa
+- Sequência visual contínua 01–08, mantendo RH logo após Financeiro. IDs persistidos 01,02,03,04,05,08,06,07 permanecem intactos; seletores enviam os IDs originais.
+- Seções expansíveis RH/Ferramentas com indicação explícita Abrir/Recolher, foco de teclado e área clicável.
+- Atalho Cadastros > Máquinas e ferramentas para o cadastro existente, sem duplicar entidades e respeitando permissões.
+
+## Pendências solicitadas
+- Níveis 09 e 10 reais, inicialmente sem flags; revisar todos os limites, funções RPC, provisionamento, administração de usuários, RLS e testes antes de disponibilizar. Não simular níveis por HTML. Nomes editáveis e persistidos por empresa, com auditoria, mantendo nível 01 protegido.
+- Cadastro de funções RH por empresa, lista de seleção, atalho e validação server-side, sem alterar textos históricos nem depender de texto digitado. Definir tratamento de funções antigas e inativas.
+- Cadastro de máquinas, ferramentas, maletas e componentes: reaproveitar ativos individuais já existentes, acrescentar aquisição, valor, manutenção/depreciação gerencial, sem gerar duplicidade financeira; conferir conteúdo efetivamente entregue/devolvido e assinaturas. Separar tela de cadastro da operação após validar navegação.
+- Cadastro fiscal por emissor (GVG/Artefal), destinatário e obra, classificação por operação; fabricação, instalação e insumos podem ter emissoras diferentes. Não assumir obra = destinatário fiscal; validar com contador NF-e/NFS-e, regimes, certificado, CFOP/NCM/serviço, impostos, autorização/rejeição/cancelamento. Testar exclusivamente ambiente oficial de homologação após obter credenciais adequadas; não emitir nota real nem armazenar certificado/senhas no Git.
+- Consolidar propostas PR 219, testar em ambiente piloto, resolver PR 186 sem aplicar sua migração prematuramente. Nenhuma alteração de produção por esta revisão.

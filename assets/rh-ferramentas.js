@@ -5,7 +5,7 @@ const el=id=>document.getElementById(id),esc=x=>String(x??'').replace(/[&<>"']/g
 const opt=(v,l)=>'<option value="'+esc(v)+'">'+esc(l)+'</option>',table=(h,rs)=>'<div class="finTableWrap"><table class="finTable"><thead><tr>'+h.map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'+rs.join('')+'</tbody></table></div>',cells=vs=>'<tr>'+vs.map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>';
 const perm=k=>temPermissao(k),today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'America/Recife'}),val=id=>el(id).value.trim(),brl=n=>(Number(n)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const money=id=>{const s=val(id).replace(',','.');if(!/^\d{1,12}(?:\.\d{1,2})?$/.test(s))throw Error('Valor inválido.');const [a,b='']=s.split('.');return Number(a)*100+Number(b.padEnd(2,'0'));};
-let seq=0,scope=null,model=null,ops=new Map(),busy=false;
+let seq=0,scope=null,model=null,ops=new Map(),busy=false,focusCadastro=false;
 const visible=k=>!el(k).classList.contains('hidden'),valid=c=>c&&c.seq===seq&&currentCompany?.id===c.empresa&&currentUser?.id===c.uid&&session&&visible(c.page)&&perm(c.page==='rhPage'?'rh.consultar':'ferramentas.consultar');
 let cameraToken=0,cameraStream=null,cameraFrame=0,cameraPrefix='tool';
 function fecharCamera(){cameraToken++;cancelAnimationFrame(cameraFrame);cameraFrame=0;if(cameraStream){for(const t of cameraStream.getTracks())t.stop();cameraStream=null;}const v=el(cameraPrefix+'CameraVideo');if(v){v.srcObject=null;v.hidden=true;}const stop=el(cameraPrefix+'CameraStop');if(stop)stop.hidden=true;}
@@ -13,16 +13,17 @@ function limpar(){fecharCamera();seq++;scope=null;model=null;for(const k of ['rh
 function status(c,t){if(valid(c))el(c.page==='rhPage'?'rhStatus':'toolStatus').textContent=t;}
 async function rpc(c,name,body){await ensureSession();if(!valid(c))throw Error('Sessão ou setor alterado.');const r=await request('/rest/v1/rpc/'+name,{method:'POST',token:session.access_token,timeoutMs:45000,body:{p_empresa_id:c.empresa,...body}});if(!valid(c))throw Error('Sessão ou setor alterado.');return r;}
 async function abrir(page){
+ const irCadastro=page==='toolsPage'&&focusCadastro;focusCadastro=false;
  limpar();const c={seq,empresa:currentCompany?.id,uid:currentUser?.id,page};scope=c;if(!valid(c))return;
  status(c,'Consultando…');
- try{const r=await rpc(c,page==='rhPage'?'ew_rh_consultar':'ew_ferramentas_consultar',page==='rhPage'?{p_inicio:val('rhInicio'),p_fim:val('rhFim')}:{});if(page==='toolsPage'){const o=await rpc(c,'ew_ferramentas_ocorrencias_consultar',{});if(!o||!o.estados||!Array.isArray(o.historico))throw Error('Ocorrências indisponíveis.');r.estados=o.estados;r.ocorrencias=o.historico;}if(!valid(c))return;model=r;page==='rhPage'?renderRH(r):renderTools(r);status(c,'');}catch(e){status(c,e.message);}
+ try{const r=await rpc(c,page==='rhPage'?'ew_rh_consultar':'ew_ferramentas_consultar',page==='rhPage'?{p_inicio:val('rhInicio'),p_fim:val('rhFim')}:{});if(page==='toolsPage'){const o=await rpc(c,'ew_ferramentas_ocorrencias_consultar',{});if(!o||!o.estados||!Array.isArray(o.historico))throw Error('Ocorrências indisponíveis.');r.estados=o.estados;r.ocorrencias=o.historico;}if(!valid(c))return;model=r;page==='rhPage'?renderRH(r):renderTools(r);if(irCadastro&&valid(c)){const alvo=el('toolCad')?.closest('details')||el('toolCadastroLista');if(alvo){if(alvo.tagName==='DETAILS')alvo.open=true;alvo.scrollIntoView({block:'start',behavior:'smooth'});alvo.querySelector('summary')?.focus();}}status(c,'');}catch(e){status(c,e.message);}
 }
 async function gravar(name,body,btn,operation=true){
  const c=scope;if(!valid(c)||busy||btn.disabled)return;busy=true;btn.disabled=true;
  const key=JSON.stringify([c.empresa,c.uid,name,body]);if(!ops.has(key))ops.set(key,crypto.randomUUID());
  try{await rpc(c,name,operation?{...body,p_operacao_id:ops.get(key)}:body);ops.delete(key);if(valid(c)){await abrir(c.page);status(scope,'Operação registrada.');}}catch(e){status(c,e.message+' Confira o histórico antes de repetir.');}finally{busy=false;if(btn.isConnected)btn.disabled=false;}
 }
-const label=(id,l,type='text',extra='')=>'<label>'+esc(l)+'<input id="'+id+'" type="'+type+'" '+extra+' required></label>',select=(id,l,opts)=>'<label>'+esc(l)+'<select id="'+id+'" required>'+opt('','Selecione')+opts+'</select></label>',form=(id,title,content,button)=>'<details class="section panel"><summary>'+esc(title)+'</summary><form id="'+id+'"><div class="finFormRows">'+content+'</div><button type="submit" class="btn primary">'+esc(button)+'</button></form></details>';
+const label=(id,l,type='text',extra='')=>'<label>'+esc(l)+'<input id="'+id+'" type="'+type+'" '+extra+' required></label>',select=(id,l,opts)=>'<label>'+esc(l)+'<select id="'+id+'" required>'+opt('','Selecione')+opts+'</select></label>',form=(id,title,content,button)=>'<details class="section panel industrialExpandable"><summary>'+esc(title)+'</summary><form id="'+id+'"><div class="finFormRows">'+content+'</div><button type="submit" class="btn primary">'+esc(button)+'</button></form></details>';
 function bind(id,name,body,operation=true){const f=el(id);if(f)f.onsubmit=e=>{e.preventDefault();try{const b=body();if(b)void gravar(name,b,f.querySelector('button[type=submit]'),operation);}catch(err){status(scope,err.message);}};}
 function renderRH(r){
  if(!r||!['locais','funcionarios','horas','folhas'].every(k=>Array.isArray(r[k])))throw Error('Dados de RH incompletos.');
@@ -123,7 +124,7 @@ function indicadoresManutencao(itens,estados,ocorrencias,inicio,fim){
 }
 function renderManutencaoIndicadores(r){
  const fim=today(),inicio=fim.slice(0,8)+'01';
- return '<details class="section panel"><summary>Indicadores de manutenção e disponibilidade</summary><p class="hint">Disponibilidade e custódia são a posição atual. Ocorrências e custos são do período escolhido, por local registrado no evento. Custódia pode coexistir com avaria ou extravio. Custo informado não é uma nova despesa da DRE.</p><form id="toolIndForm"><div class="finFormRows">'+label('toolIndInicio','De','date','value="'+inicio+'" max="'+fim+'"')+label('toolIndFim','Até','date','value="'+fim+'" max="'+fim+'"')+'</div><button type="submit" class="btn secondary">Atualizar indicadores</button></form><div id="toolIndResult" role="status"></div></details>';
+ return '<details class="section panel industrialExpandable"><summary>Indicadores de manutenção e disponibilidade</summary><p class="hint">Disponibilidade e custódia são a posição atual. Ocorrências e custos são do período escolhido, por local registrado no evento. Custódia pode coexistir com avaria ou extravio. Custo informado não é uma nova despesa da DRE.</p><form id="toolIndForm"><div class="finFormRows">'+label('toolIndInicio','De','date','value="'+inicio+'" max="'+fim+'"')+label('toolIndFim','Até','date','value="'+fim+'" max="'+fim+'"')+'</div><button type="submit" class="btn secondary">Atualizar indicadores</button></form><div id="toolIndResult" role="status"></div></details>';
 }
 function bindManutencaoIndicadores(r){
  const form=el('toolIndForm'),out=el('toolIndResult');if(!form)return;
@@ -174,5 +175,6 @@ function printDoc(e,d){
 }
 el('rhRefresh').onclick=()=>abrir('rhPage');el('toolRefresh').onclick=()=>abrir('toolsPage');el('rhInicio').value=today().slice(0,7)+'-01';el('rhFim').value=today();
 document.addEventListener('visibilitychange',()=>{if(document.hidden)fecharCamera();});window.addEventListener('pagehide',fecharCamera);
-window.ewSetoresIndustriais={abrir,limpar};
+function abrirCadastroFerramentas(){if(!currentCompany||!perm('cadastros.consultar')||!perm('ferramentas.consultar'))return;focusCadastro=true;setView('toolsPage');}
+window.ewSetoresIndustriais={abrir,limpar,abrirCadastroFerramentas};
 })();

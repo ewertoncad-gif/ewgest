@@ -773,6 +773,12 @@
   .cadastrosList{max-height:300px;overflow:auto}
   .cadastrosListRow{padding:9px 5px;border-bottom:1px solid #e2eaf3;display:flex;justify-content:space-between}
   #cadastroLocaisLista .btn:disabled,#cadastroLocaisLista .btn:disabled:hover,#cadastroLocaisLista .btn:disabled:focus{opacity:.48;cursor:not-allowed;transform:none;box-shadow:none;background:#f4f7fa;color:#536781;border-color:#dce4ed}
+    :is(#rhConteudo,#toolConteudo) details.industrialExpandable>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;list-style:none;padding:12px 14px;border:1px solid #52718a;border-radius:8px;font-weight:650;min-height:44px;box-sizing:border-box}
+    :is(#rhConteudo,#toolConteudo) details.industrialExpandable>summary::-webkit-details-marker{display:none}
+    :is(#rhConteudo,#toolConteudo) details.industrialExpandable>summary:focus-visible{outline:2px solid #75dfba;outline-offset:3px}
+    :is(#rhConteudo,#toolConteudo) details.industrialExpandable>summary::after{content:"Abrir +";font-size:13px;white-space:nowrap;color:#b9d5e5;font-weight:600}
+    :is(#rhConteudo,#toolConteudo) details.industrialExpandable[open]>summary::after{content:"Recolher −"}
+    :is(#rhConteudo,#toolConteudo) details.industrialExpandable[open]>summary{margin-bottom:12px}
   </style>
   <link rel="stylesheet" href="/assets/orcamento-niveis.css?v=20261120c">
   <link rel="stylesheet" href="/assets/precificacao-importacao.css?v=20261126d">
@@ -1361,8 +1367,8 @@
             <div><label for="createUserLevel">Nível de acesso</label>
               <select id="createUserLevel" required><option value="1">01 — Administrador</option><option value="2">02 — Gerência</option>
                 <option value="3" selected>03 — Técnico</option><option value="4">04 — Almoxarifado</option>
-                <option value="5">05 — Financeiro</option><option value="8">08 — RH</option>
-                 <option value="6">06 — Consulta completa</option><option value="7">07 — Consulta sem financeiro</option></select></div>
+                <option value="5">05 — Financeiro</option><option value="8">06 — RH</option>
+                 <option value="6">07 — Consulta completa</option><option value="7">08 — Consulta sem financeiro</option></select></div>
             <div class="hidden"><label for="createUserRole">Perfil interno de compatibilidade</label>
               <select id="createUserRole" required>
                 <option value="tecnico">Técnico</option>
@@ -1409,6 +1415,7 @@
           <button id="userLevelsReload" type="button" class="btn secondary">Atualizar níveis</button>
         </div>
         <div id="userLevelsTabs" class="accessLevelTabs"></div>
+        <p class="hint">A numeração exibida segue a ordem de trabalho. Os identificadores internos das permissões são preservados para manter os acessos já configurados.</p>
         <p id="userLevelsInfo" class="hint"></p>
         <div class="accessLevelTools">
           <label for="userLevelsSearch">Buscar permissão <input id="userLevelsSearch" type="search" placeholder="Ex.: estoque, estornar, relatórios"></label>
@@ -1519,6 +1526,7 @@
         <button id="navVidros" type="button" class="cadastrosTile"><strong>Vidros</strong><span>Catálogo e unidades dos vidros</span></button>
         <button id="navOutrosInsumos" type="button" class="cadastrosTile"><strong>Outros insumos</strong><span>Catálogo de insumos diversos</span></button>
         <button id="navUnidades" type="button" class="cadastrosTile"><strong>Unidades de medida</strong><span>Litros, metros, peças e outras unidades</span></button>
+        <button id="cadastroJumpFerramentas" type="button" class="cadastrosTile hidden"><strong>Máquinas e ferramentas</strong><span>Cadastro individual, componentes e maletas</span></button>
         <button id="navUsers" type="button" class="cadastrosTile"><strong>Usuários</strong><span>Cadastro e gestão de contas</span></button>
       </div>
       <div id="cadastroGruposCompra" class="section panel hidden"></div>
@@ -2666,8 +2674,8 @@
       <label for="userEditLevel">Nível de acesso</label>
       <select id="userEditLevel" required><option value="1">01 — Administrador</option><option value="2">02 — Gerência</option>
                 <option value="3" selected>03 — Técnico</option><option value="4">04 — Almoxarifado</option>
-                <option value="5">05 — Financeiro</option><option value="8">08 — RH</option>
-                 <option value="6">06 — Consulta completa</option><option value="7">07 — Consulta sem financeiro</option></select>
+                <option value="5">05 — Financeiro</option><option value="8">06 — RH</option>
+                 <option value="6">07 — Consulta completa</option><option value="7">08 — Consulta sem financeiro</option></select>
       <label for="userEditRole" class="hidden">Perfil interno</label>
       <select id="userEditRole" class="hidden">
         <option value="gerenciador">Gerenciador — não altera ADM</option>
@@ -3027,7 +3035,7 @@ async function loadPanel(){
   setNavPermission('navAccessLevels',currentAccessLevel===1&&temPermissao('niveis.gerenciar'));
   node('cadastroJumpLocaisEstoque').disabled=!temPermissao('estoque.gerenciar_locais');
   node('openRomaneioHub').classList.toggle('hidden',!podeEmitirRomaneio()||somenteRomaneios);
-  node('topTag').textContent='Nível '+String(currentAccessLevel).padStart(2,'0')+
+  node('topTag').textContent='Nível '+String(numeroNivelExibicao(currentAccessLevel)).padStart(2,'0')+
    ' · '+(somenteRomaneios?'Almoxarifado':'Gestão de obras');
   node('openTypologies').classList.toggle('hidden',!temPermissao('cadastros.consultar'));
   node('openManufacturers').classList.toggle('hidden',!temPermissao('cadastros.consultar'));
@@ -5156,6 +5164,7 @@ function accessLogClear(){
 let managedAccounts=[];
 let editingManagedAccount=null;
 function canManageUsers(){return temPermissao('usuarios.gerenciar');}
+function numeroNivelExibicao(value){return ({8:6,6:7,7:8})[Number(value)]??Number(value);}
 function levelLabel(value){return ({1:'Administrador',2:'Gerência',3:'Técnico',4:'Almoxarifado',
  5:'Financeiro',6:'Consulta completa',7:'Consulta sem financeiro',8:'RH'})[Number(value)]||'Sem nível';}
 function roleLabel(value){
@@ -5174,7 +5183,7 @@ function renderManagedAccounts(){
     return '<button type="button" class="userCard" data-user-id="'+escapeHTML(user.usuario_id)+'"'+
       (protectedAdm?' disabled title="Conta ADM protegida: não pode ser alterada pelo Gerenciador"':'')+'>'+
       '<div><div class="userCardName">'+escapeHTML(user.nome)+'</div>'+
-      '<div class="userCardLogin">Login: '+escapeHTML(user.login)+' · Nível '+String(user.nivel_acesso||8).padStart(2,'0')+
+      '<div class="userCardLogin">Login: '+escapeHTML(user.login)+' · Nível '+String(numeroNivelExibicao(user.nivel_acesso||8)).padStart(2,'0')+
      ' · '+escapeHTML(levelLabel(user.nivel_acesso))+'</div></div>'+
       '<span class="userStatus '+(user.ativo?'':'disabled')+'">'+
         (protectedAdm?'ADM protegido':user.ativo?'Ativo':'Desativado')+'</span></button>';
@@ -12057,19 +12066,19 @@ restaurarSessaoSalva().catch(e=>{
 <script src="/assets/precificacao-core.js?v=20261126d"></script>
 <script src="/assets/precificacao-importacao.js?v=20261126d"></script>
 <script src="/assets/recebimento-manual.js?v=20261126a"></script>
-<script src="/assets/cadastros-hub.js?v=20261125g"></script>
+<script src="/assets/cadastros-hub.js?v=20261128a"></script>
 <script src="/assets/insumos-fisicos.js?v=20261125c"></script>
 <script src="/assets/entregas-producao.js?v=20261125c"></script>
 <script src="/assets/romaneios-transferencia.js?v=20261125a"></script>
 <script src="/assets/relatorios-custos-empresa.js?v=20261124a"></script>
 <script src="/assets/painel-gerencial.js?v=20261128c"></script>
 <script src="/assets/financeiro-empresarial.js?v=20261128aj"></script>
-<script src="/assets/rh-ferramentas.js?v=20261128y"></script>
+<script src="/assets/rh-ferramentas.js?v=20261128z"></script>
 <script src="/assets/auditoria-comparacao.js?v=20261128b"></script>
 <script src="/assets/auditoria-integrada.js?v=20261128h"></script>
 <script src="/assets/relatorios-obras.js?v=20261125c"></script>
 <script src="/assets/unidades-medida.js?v=20261125a"></script>
-<script src="/assets/niveis-acesso.js?v=20261128w"></script>
+<script src="/assets/niveis-acesso.js?v=20261128x"></script>
 <script src="/assets/compras-estoque.js?v=20261128j"></script>
 <script src="/assets/compras-comprovante-transferencia.js?v=20261124a"></script>
 <script src="/assets/compras-conciliacao-nfe.js?v=20261124b"></script>

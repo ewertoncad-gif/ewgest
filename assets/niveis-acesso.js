@@ -7,6 +7,7 @@ const toRole={1:'administrador',2:'gerenciador',3:'tecnico',4:'almoxarife',
  5:'consulta',6:'consulta',7:'consulta',8:'consulta'};
 // Ordem de apresentação; os identificadores de autorização permanecem inalterados.
 function ordenarNiveis(lista){const ordem=[1,2,3,4,5,8,6,7];return [...lista].sort((a,b)=>ordem.indexOf(Number(a.nivel))-ordem.indexOf(Number(b.nivel)));}
+const numeroExibido=n=>({8:6,6:7,7:8})[Number(n)]??Number(n);
 let catalogo=[],niveis=[],selecionado=2;
 function configurarSeletores(){
  for(const id of ['createUserLevel','userEditLevel']){
@@ -60,7 +61,7 @@ function selecionar(nivel){
  const registro=niveis.find(x=>Number(x.nivel)===nivel);
  if(!registro)return;
  el('userLevelsTabs').innerHTML=niveis.map(l=>'<button type="button" class="accessLevelTab'+
-  (Number(l.nivel)===selecionado?' active':'')+'" data-level="'+Number(l.nivel)+'" aria-pressed="'+(Number(l.nivel)===selecionado)+'"><strong>Nível '+String(l.nivel).padStart(2,'0')+'</strong><span>'+esc(l.nome)+'</span></button>').join('');
+  (Number(l.nivel)===selecionado?' active':'')+'" data-level="'+Number(l.nivel)+'" aria-pressed="'+(Number(l.nivel)===selecionado)+'"><strong>Nível '+String(numeroExibido(l.nivel)).padStart(2,'0')+'</strong><span>'+esc(l.nome)+'</span></button>').join('');
  el('userLevelsTabs').querySelectorAll('[data-level]').forEach(b=>b.addEventListener('click',()=>{
   const next=Number(b.dataset.level);if(next===selecionado||loading||saving)return;
   if(dirty()&&!window.confirm('Descartar alterações não salvas deste nível?'))return;
@@ -77,7 +78,7 @@ function selecionar(nivel){
  }).join('');
  el('userLevelsInfo').textContent=nivel===1?
   'Nível 01 protegido: todas as flags habilitadas permanentemente para evitar perda do acesso de administração.':
-  'Nível '+String(nivel).padStart(2,'0')+' · '+registro.nome+' — as alterações afetam todos os usuários deste nível.';
+  'Nível '+String(numeroExibido(nivel)).padStart(2,'0')+' · '+registro.nome+' — as alterações afetam todos os usuários deste nível.';
  el('userLevelsStatus').textContent='';
  el('userLevelsSearch').value='';filtrar();updateControls();
 }
@@ -117,7 +118,7 @@ el('userLevelsSave').addEventListener('click',async()=>{
  const registro=niveis.find(x=>Number(x.nivel)===nivel);
  if(!registro||!canEdit()||!isFullAdminUser())return;
  const flags=[...el('userLevelsGroups').querySelectorAll('[data-flag]:checked')].map(x=>x.dataset.flag);
- if(!window.confirm('Salvar as permissões do nível '+String(nivel).padStart(2,'0')+
+ if(!window.confirm('Salvar as permissões do nível '+String(numeroExibido(nivel)).padStart(2,'0')+
   '? Todos os usuários desse nível serão afetados imediatamente.'))return;
  saving=true;updateControls();el('userLevelsStatus').textContent='Salvando flags com auditoria…';
  try{
@@ -127,7 +128,7 @@ el('userLevelsSave').addEventListener('click',async()=>{
    body:{p_empresa_id:company,p_nivel:nivel,p_flags:flags}});
   if(loadedCompany!==company||selecionado!==nivel||currentCompany?.id!==company)return;
   registro.flags=result.flags;
-  el('userLevelsStatus').textContent='Nível '+String(nivel).padStart(2,'0')+
+  el('userLevelsStatus').textContent='Nível '+String(numeroExibido(nivel)).padStart(2,'0')+
    ' atualizado. '+flags.length+' flags habilitadas e histórico de alteração registrado.';
  }catch(e){el('userLevelsStatus').textContent='Não foi possível salvar: '+e.message;}
  finally{saving=false;updateControls();}
