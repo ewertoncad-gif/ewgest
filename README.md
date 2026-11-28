@@ -1,2 +1,1 @@
-# ewgest
-Plataforma de gestão de obras, fabricação e instalação, com foco inicial no setor de esquadrias.
+Prévia estática exclusivamente de homologação, derivada do PR 219. Não integrar esta branch à main. Nenhum código de implantação, migração ou credencial privada incluído.

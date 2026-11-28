@@ -1,13 +1,13 @@
 <!doctype html>
 <html lang="pt-BR">
-<head>
+<head><meta name="robots" content="noindex,nofollow"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://evvoqgkldmpesmyyivzt.supabase.co wss://evvoqgkldmpesmyyivzt.supabase.co; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <meta name="color-scheme" content="light">
   <title>EWGEST | Gestão de obras</title>
   <meta name="theme-color" content="#f5f7fb">
-  <link rel="manifest" href="/manifest.webmanifest">
+  
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="EWGEST">
@@ -791,7 +791,7 @@
 <link rel="stylesheet" href="/assets/cadastros-pages.css?v=20261121b">
 <link rel="stylesheet" href="/assets/compras-estoque.css?v=20261125e">
 </head>
-<body>
+<body><div role="status" style="position:sticky;top:0;z-index:10000;background:#673e10;color:white;padding:9px;text-align:center;font-weight:700">EWGEST — HOMOLOGAÇÃO ISOLADA. Não utilize dados nem credenciais de produção.</div>
 <div class="wrap">
   <header class="top">
     <div class="brandBlock"><div class="brand">EW<span>GEST</span></div><span class="brandSub">Gestão técnica de esquadrias</span></div>
@@ -1028,7 +1028,7 @@
     <section id="fiscalCadPage" class="hidden"><div class="head"><div><h1>Cadastros fiscais</h1><p class="muted">Preparação para homologação. Nenhum documento fiscal será emitido nesta tela.</p></div><button id="fiscalCadBack" type="button" class="btn secondary">Voltar a Cadastros</button></div><div class="section panel"><p id="fiscalCadStatus" class="feedback" role="status"></p><div id="fiscalCadConteudo"></div></div></section>
     <section id="rhFuncoesPage" class="hidden"><div class="head"><div><h1>Funções do RH</h1><p class="muted">Catálogo de funções por empresa. Nomes anteriores dos funcionários são preservados.</p></div><button id="rhFuncoesBack" class="btn secondary" type="button">Voltar ao RH</button></div><div class="section panel"><p id="rhFuncoesStatus" role="status" class="feedback"></p><div id="rhFuncoesConteudo"></div></div></section>
     <section id="toolsPage" class="hidden"><div class="head"><div><h1 id="toolTitulo">Ferramentas e máquinas</h1><p id="toolSubtitulo" class="muted">Custódia e romaneios de entrega e devolução.</p></div><div class="finFormRows"><button id="toolModo" type="button" class="btn secondary">Abrir cadastro de máquinas e ferramentas</button><button id="toolRefresh" type="button" class="btn secondary">Atualizar</button></div></div><div class="section panel"><p id="toolStatus" role="status" class="feedback"></p><div id="toolConteudo"></div></div></section>
-    <section id="financeiroEmpresa" class="hidden">
+    <section id="financeiroEmpresa" class="hidden" data-endpoint-piloto="1">
       <div class="head"><div><h1>Financeiro empresarial</h1><p class="muted">Contas, vencimentos, pagamentos e recebimentos efetivos.</p></div></div>
       <div class="section panel">
         <div class="finFormRows"><label>Caixa e DRE de <input id="corpInicio" type="date"></label><label>Até <input id="corpFim" type="date"></label><button id="corpRefresh" class="btn secondary" type="button">Atualizar</button></div>
@@ -2719,8 +2719,8 @@
 <script>
 'use strict';
 /* EWGEST - v4.0: liberacoes para corte com historico e validacao no Supabase. */
-const API_BASE = 'https://knsmefqcdvxacvdauezu.supabase.co';
-const PUBLIC_KEY = 'sb_publishable_7wdBug6WZQvaX-TgcklgbA_zfbpty8P';
+const API_BASE = "https://evvoqgkldmpesmyyivzt.supabase.co";
+const PUBLIC_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV2dm9xZ2tsZG1wZXNteXlpdnp0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQwOTk3OTQsImV4cCI6MjEwOTY3NTc5NH0.XRasxDMXV4avJoEok7qIH2lWgrZQi6YnMYwV5uV2rvs";
 const node = id => document.getElementById(id);
 const amount = n => Number(n||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
 const escapeHTML = v => String(v??'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -2860,7 +2860,7 @@ function invalidateAppSession(reason){
   sessaoUnicaParar();
   accessLogClear();
   session=null;accessReady=false;currentAccessFlags=Object.create(null);currentAccessLevel=8;
-  sessionStorage.removeItem('ewgest_session_v3');
+  sessionStorage.removeItem('ewgest_piloto_session_v1');
   node('restoreSessionBtn').classList.add('hidden');
   node('userEditOverlay').classList.add('hidden');
   node('userResetPassword').value='';
@@ -2962,12 +2962,12 @@ async function sessaoUnicaCancelarNova(){
  cemDescartarRascunho();
  const token=session?.access_token;sessaoUnicaParar();accessLogClear();
  session=null;currentUser=null;currentCompany=null;membership=null;accessReady=false;currentAccessFlags=Object.create(null);currentAccessLevel=8;
- sessionStorage.removeItem('ewgest_session_v3');setView('login');
+ sessionStorage.removeItem('ewgest_piloto_session_v1');setView('login');
  if(token)try{await request('/auth/v1/logout',{method:'POST',token,timeoutMs:4500});}catch{}
 }
 function saveSession(data){
  session={access_token:data.access_token,refresh_token:data.refresh_token,expires_at:Math.floor(Date.now()/1000)+Number(data.expires_in||3600),user:data.user};
- sessionStorage.setItem('ewgest_session_v3',JSON.stringify(session));
+ sessionStorage.setItem('ewgest_piloto_session_v1',JSON.stringify(session));
 }
 async function ensureSession(){
  if(!session)throw new Error('Sua sessão expirou. Entre novamente.');
@@ -5702,7 +5702,7 @@ node('logout').addEventListener('click',async()=>{
   if(old)try{await sessaoUnicaRPC('sair');}catch{}
   accessLogClear();
   session=null;currentUser=null;currentCompany=null;membership=null;accessReady=false;currentAccessFlags=Object.create(null);currentAccessLevel=8;
-  sessionStorage.removeItem('ewgest_session_v3');
+  sessionStorage.removeItem('ewgest_piloto_session_v1');
   node('restoreSessionBtn').classList.add('hidden');
   setView('login');
   setStatus(saidaRegistrada?'Sessão encerrada.':
@@ -12002,7 +12002,7 @@ function erroDeSessaoIrrecuperavel(error){
 let restauracaoEmAndamento=false;
 async function restaurarSessaoSalva(){
  if(restauracaoEmAndamento)return;
- const raw=sessionStorage.getItem('ewgest_session_v3');
+ const raw=sessionStorage.getItem('ewgest_piloto_session_v1');
  const retry=node('restoreSessionBtn');
  if(!raw){
   retry.classList.add('hidden');
@@ -12046,7 +12046,7 @@ async function restaurarSessaoSalva(){
   const mensagem=String(error?.message||'Falha desconhecida');
   if(!session||erroDeSessaoIrrecuperavel(error)){
    accessLogClear();session=null;
-   sessionStorage.removeItem('ewgest_session_v3');
+   sessionStorage.removeItem('ewgest_piloto_session_v1');
    retry.classList.add('hidden');
    setView('login');
    setStatus('Sessão encerrada. Entre novamente com sua senha.');
@@ -12098,6 +12098,6 @@ restaurarSessaoSalva().catch(e=>{
 <style>#releaseUndoList .btn:disabled,#releaseUndoAll:disabled,[data-release-undo]:disabled,#worksCreateManual:disabled,#manageWorksList .btn:disabled,#manageWorksDelete:disabled{opacity:.48;cursor:not-allowed;transform:none;box-shadow:none}</style>
 <script src="/assets/estorno-liberacao.js?v=20261126e"></script>
 <script src="/assets/cadastro-obras.js?v=20261125a"></script>
-<script defer src="/pwa-install.js?v=25"></script>
+
 </body>
 </html>

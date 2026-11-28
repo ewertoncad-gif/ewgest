@@ -1,7 +1,0 @@
-# Integração candidata — GVG
-Base #216, incorpora SQL #213 e #215; #214 herdado. #186 permanece bloqueado.
-Ordem de fixture: dependências de #192, #200–206, #208–210 e #212, funções #213/#215, capacidades #216, fronteira candidata. Não executar em produção. As fixtures originais não são ainda uma fixture única: reconciliar esquemas e funções antes de executar conjuntamente.
-A nova consulta piloto não substitui a RPC vigente; a seleção da rota requer configuração explícita de ambiente e revisão do proprietário de SECURITY DEFINER. Nenhum grant concedido. Antes de habilitar, testar via papel authenticated real (não superusuário), ausência de sessão, flags revogadas, empresas cruzadas, anon/service_role e acesso direto ao schema privado. Testar nível 01/02/05 documental, 01/02 manutenção, 01/02/05/06 consulta; demais negados segundo matriz observada no #216, sem redefinir flags. Validar permissões efetivas com identidades autorizadas de homologação.
-Playwright usa Chromium e o JS real, com DOM mínimo e RPC simulada, sem rede. Não comprova API real, CSS completo ou fluxo operacional. CI pendente.
-Consolidação: #190–194 financeiro/RLS/recuperação; #195–198 Auth; #199 aceite; #200–209 RH, custódia e custos; #210–216 documentos e interface. Revisar divergências antes de combinar. #139 revisar separadamente. H01–H12 e backup restaurado permanecem critérios de bloqueio.
-Reversão: descartar branch. Nenhuma alteração de main, dados, flags, históricos ou migrações.
