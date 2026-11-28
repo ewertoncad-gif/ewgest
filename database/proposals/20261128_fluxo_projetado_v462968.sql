@@ -52,7 +52,7 @@ BEGIN
  IF v<>p_versao THEN RAISE EXCEPTION 'Plano alterado; consulte novamente.';END IF;
  INSERT INTO ew_financeiro_interna.plano_caixa(empresa_id,id,mes,versao,entradas,saidas,motivo,criado_por) VALUES(p_empresa_id,p_operacao_id,p_mes,v+1,p_entradas,p_saidas,btrim(p_motivo),auth.uid());
  RETURN jsonb_build_object('repetido',false,'versao',v+1);
-END $;
+END $$;
 CREATE FUNCTION public.ew_plano_caixa_consultar(p_empresa_id uuid,p_ano integer) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO '' AS $$
 DECLARE r jsonb;
@@ -62,7 +62,7 @@ BEGIN
  IF p_ano IS NULL OR p_ano NOT BETWEEN 2000 AND 2100 THEN RAISE EXCEPTION 'Ano inválido.';END IF;
  SELECT coalesce(jsonb_agg(to_jsonb(p) ORDER BY mes),'[]') INTO r FROM (SELECT DISTINCT ON(mes) mes,versao,entradas,saidas,motivo FROM ew_financeiro_interna.plano_caixa WHERE empresa_id=p_empresa_id AND mes BETWEEN make_date(p_ano,1,1) AND make_date(p_ano,12,31) ORDER BY mes,versao DESC)p;
  RETURN r;
-END $;
+END $$;
 REVOKE ALL ON FUNCTION public.ew_plano_caixa_salvar(uuid,uuid,date,integer,bigint,bigint,text),public.ew_plano_caixa_consultar(uuid,integer) FROM PUBLIC,anon;
 GRANT EXECUTE ON FUNCTION public.ew_plano_caixa_salvar(uuid,uuid,date,integer,bigint,bigint,text),public.ew_plano_caixa_consultar(uuid,integer) TO authenticated;
 COMMIT;
