@@ -37,7 +37,7 @@ CREATE TABLE ew_financeiro_interna.plano_caixa(
 ALTER TABLE ew_financeiro_interna.plano_caixa ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON ew_financeiro_interna.plano_caixa FROM PUBLIC,anon,authenticated;
 CREATE FUNCTION public.ew_plano_caixa_salvar(p_empresa_id uuid,p_operacao_id uuid,p_mes date,p_versao integer,p_entradas bigint,p_saidas bigint,p_motivo text) RETURNS jsonb
-LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
 DECLARE a ew_financeiro_interna.plano_caixa%ROWTYPE;v int;
 BEGIN
  PERFORM ew_financeiro_interna.exigir(p_empresa_id);
@@ -54,7 +54,7 @@ BEGIN
  RETURN jsonb_build_object('repetido',false,'versao',v+1);
 END $;
 CREATE FUNCTION public.ew_plano_caixa_consultar(p_empresa_id uuid,p_ano integer) RETURNS jsonb
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO '' AS $
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO '' AS $$
 DECLARE r jsonb;
 BEGIN
  PERFORM ew_financeiro_interna.exigir(p_empresa_id);
