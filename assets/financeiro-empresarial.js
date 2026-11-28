@@ -36,7 +36,7 @@ function identidadeDocumental(d,campos,cap){
  if(!cap||d.tipo!=='PAGAR'||d.origem_tipo!=='MANUAL')throw Error('Identidade documental não disponível para esta operação.');
  const f=cap.fornecedores.find(x=>x.id===campos.fornecedor);
  const parcela=Number(campos.parcela),tipo=campos.tipo,serie=campos.serie.trim(),chave=campos.chave.trim();
- if(!f||!['NF','NFS','BOLETO','OUTRO'].includes(tipo)||!Number.isInteger(parcela)||parcela<1||parcela>9999||!d.numero_documento||serie.length>40||/[\\x00-\\x1f\\x7f]/.test(serie)||d.contraparte.trim().toLowerCase()!==f.nome.trim().toLowerCase()||(chave&&(tipo!=='NF'||!/^\\d{44}$/.test(chave))))throw Error('Confira fornecedor, documento, série, parcela e chave NF-e.');
+ if(!f||!['NF','NFS','BOLETO','OUTRO'].includes(tipo)||!Number.isInteger(parcela)||parcela<1||parcela>9999||!d.numero_documento||serie.length>40||/[\x00-\x1f\x7f]/.test(serie)||d.contraparte.trim().toLowerCase()!==f.nome.trim().toLowerCase()||(chave&&(tipo!=='NF'||!/^\d{44}$/.test(chave))))throw Error('Confira fornecedor, documento, série, parcela e chave NF-e.');
  return {fornecedor_id:f.id,tipo,serie,parcela,...(chave?{chave_nfe:chave}:{})};
 }
 function renderDocumentoIdentificado(cap){
