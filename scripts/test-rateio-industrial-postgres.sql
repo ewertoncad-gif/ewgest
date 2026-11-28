@@ -610,3 +610,27 @@ BEGIN
  IF NOT negado OR has_function_privilege('anon','public.ew_painel_diretoria(uuid,integer)','EXECUTE') OR has_table_privilege('authenticated','ew_financeiro_interna.metas_complementares_obra','SELECT') THEN RAISE EXCEPTION 'acesso indevido';END IF;
 END $$;
 SELECT 'OK: painel anual, complementar, fabricação preservada e isolamento' AS resultado;
+
+CREATE TABLE public.ew_obra_orcamento(empresa_id uuid,obra_id uuid,fabricacao numeric,instalacao numeric);
+CREATE TABLE public.ew_obra_orcamento_niveis(empresa_id uuid,obra_id uuid,categoria_base text,valor numeric,faturar boolean);
+CREATE TABLE public.ew_precificacao_revisoes(empresa_id uuid,obra_id uuid,estado text,versao integer,fabricacao_distribuida_centavos bigint,instalacao_distribuida_centavos bigint);
+\ir ../database/proposals/20261128_conclusao_obras_v462972.sql
+SET test.perm='yes';
+DO $$
+DECLARE e uuid:='00000000-0000-0000-0000-000000000001';o uuid;op uuid:=gen_random_uuid();hoje date:=(now() AT TIME ZONE 'America/Recife')::date;r jsonb;negado boolean;
+BEGIN
+ SELECT id INTO o FROM public.obras WHERE empresa_id=e AND codigo='A';
+ INSERT INTO public.ew_obra_orcamento VALUES(e,o,500,200);
+ INSERT INTO public.ew_obra_orcamento_niveis VALUES(e,o,'fabricacao',450,true),(e,o,'instalacao',200,false);
+ INSERT INTO public.ew_precificacao_revisoes VALUES(e,o,'aprovada',1,40000,15000);
+ PERFORM public.ew_conclusao_obra_salvar(e,op,o,0,hoje+30,1000,2000,3000,4000,'Previsão inicial');
+ r:=public.ew_conclusao_obra_salvar(e,op,o,0,hoje+30,1000,2000,3000,4000,'Previsão inicial');
+ IF NOT (r->>'repetido')::boolean THEN RAISE EXCEPTION 'duplicidade';END IF;
+ r:=public.ew_conclusao_obras_consultar(e,hoje-365);
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'obras') x WHERE x->>'id'=o::text AND (x->>'limite_fab')::bigint=40000 AND (x->>'limite_inst')::bigint=15000 AND (x->'previsao'->>'material')::bigint=1000) THEN RAISE EXCEPTION 'base contratual incorreta %',r;END IF;
+ DELETE FROM public.ew_precificacao_revisoes WHERE empresa_id=e AND obra_id=o;
+ r:=public.ew_conclusao_obras_consultar(e,hoje-365);
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'obras') x WHERE x->>'id'=o::text AND (x->>'limite_fab')::bigint=45000 AND (x->>'limite_inst')::bigint=0) THEN RAISE EXCEPTION 'níveis não faturáveis incluídos';END IF;
+ IF has_function_privilege('anon','public.ew_conclusao_obras_consultar(uuid,date)','EXECUTE') OR has_table_privilege('authenticated','ew_financeiro_interna.previsoes_conclusao_obra','SELECT') THEN RAISE EXCEPTION 'acesso indevido';END IF;
+END $$;
+SELECT 'OK: previsão de conclusão e prioridade de limites faturáveis' AS resultado;
