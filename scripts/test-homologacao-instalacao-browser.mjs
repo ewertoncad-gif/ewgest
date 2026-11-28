@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 const pool=new pg.Pool({host:'127.0.0.1',port:5432,database:'ewgest_instalacao_ci',user:'postgres',password:'fixture_only'});
 const e='00000000-0000-0000-0000-000000000001',u='00000000-0000-0000-0000-000000000099';
 const routes={
+ ew_manutencao_conciliar:['SELECT public.ew_manutencao_conciliar($1,$2,$3,$4,$5) AS result',['p_empresa_id','p_operacao_id','p_ocorrencia_id','p_titulo_id','p_motivo']],
+ ew_manutencao_estornar_conciliacao:['SELECT public.ew_manutencao_estornar_conciliacao($1,$2,$3,$4) AS result',['p_empresa_id','p_operacao_id','p_conciliacao_id','p_motivo']],
  ew_manutencao_conciliar_pagina:['SELECT public.ew_manutencao_conciliar_pagina($1,$2,$3,$4) AS result',['p_empresa_id','p_competencia','p_limite','p_offset']],
  ew_fin_empresa_consultar_piloto:['SELECT public.ew_fin_empresa_consultar_piloto($1,$2,$3) AS result',['p_empresa_id','p_inicio','p_fim']],
  ew_instalacao_catalogo_piloto:['SELECT public.ew_instalacao_catalogo_piloto($1) AS result',['p_empresa']],
@@ -130,6 +132,25 @@ try{
  await actual.waitForFunction(()=>document.querySelector('#manutResultado')?.textContent.includes('51–100 de 10000'));
  await actual.click('#manutAnterior');
  await actual.waitForFunction(()=>document.querySelector('#manutResultado')?.textContent.includes('1–50 de 10000'));
+ const mes=seed.dia.slice(0,7)+'-01';
+ const args={p_empresa_id:e,p_competencia:mes,p_limite:50,p_offset:0};
+ const antes=await post('ew_manutencao_conciliar_pagina',args);
+ assert.equal(antes.status,200);assert.equal(antes.data.paginacao.total_ocorrencias,10000);
+ const ocorrencia=antes.data.ocorrencias[0].id;
+ const manut={p_empresa_id:e,p_ocorrencia_id:ocorrencia,p_titulo_id:'80000000-0000-0000-0000-000000000003',p_motivo:'Conciliação concorrente'};
+ const ops=[crypto.randomUUID(),crypto.randomUUID()];
+ const concorrentes=await Promise.all(ops.map(p_operacao_id=>post('ew_manutencao_conciliar',{...manut,p_operacao_id})));
+ assert.equal(concorrentes.filter(q=>q.status===200).length,1,JSON.stringify(concorrentes));
+ assert.ok(concorrentes.some(q=>q.data.error==='Ocorrência já vinculada.'));
+ const vinculo=ops[concorrentes.findIndex(q=>q.status===200)];
+ const depois=await post('ew_manutencao_conciliar_pagina',args);
+ assert.equal(Number(depois.data.conciliado_centavos),1);assert.equal(Number(depois.data.pendente_centavos),9999);
+ const estorno={p_empresa_id:e,p_operacao_id:crypto.randomUUID(),p_conciliacao_id:vinculo,p_motivo:'Estorno manutenção piloto'};
+ assert.equal((await post('ew_manutencao_estornar_conciliacao',estorno)).status,200);
+ assert.equal((await post('ew_manutencao_estornar_conciliacao',estorno)).data.repetido,true);
+ const final=await post('ew_manutencao_conciliar_pagina',args);
+ assert.equal(Number(final.data.conciliado_centavos),0);assert.equal(Number(final.data.pendente_centavos),10000);
+ assert.ok(final.data.historico.some(h=>h.id===vinculo&&h.estornado_em));
  await actual.close();
  console.log('PASS: Chromium + PostgreSQL, oito níveis sintéticos, corrida e estorno');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));await pool.end();}
