@@ -51,7 +51,7 @@ begin
  assumida_em=excluded.assumida_em,ultima_verificacao_em=excluded.ultima_verificacao_em;
  return jsonb_build_object('autorizado',true,'estado',
   case when v_active is null then 'iniciada' else 'substituida_anterior' end);
-end;$function$
+end;$function$;
 
 REVOKE ALL ON FUNCTION ew_acesso_interna.controlar_sessao_coordenada(text) FROM PUBLIC,anon,authenticated,service_role;
 
