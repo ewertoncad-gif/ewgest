@@ -2,7 +2,7 @@
 (()=>{
 'use strict';
 const el=id=>document.getElementById(id);
-const grupos={obras:'Obras',estoque:'Estoque',producao:'Produção',expedicao:'Expedição',rh:'RH',ferramentas:'Ferramentas e máquinas',financeiro:'Financeiro',integracao:'Integração entre setores'};
+const grupos={obras:'Obras',compras:'Compras',estoque:'Estoque',producao:'Produção',expedicao:'Expedição',rh:'RH',ferramentas:'Ferramentas e máquinas',financeiro:'Financeiro',integracao:'Integração entre setores'};
 let seq=0,pendente=null;
 function limpar(){seq++;el('auditConteudo').replaceChildren();el('auditHistoricoConteudo').replaceChildren();el('auditStatus').textContent='';el('auditHistoricoStatus').textContent='';for(const k of ['auditRefresh','auditRegistrar','auditHistorico'])el(k).disabled=false; if(pendente&&(pendente.empresa!==currentCompany?.id||pendente.uid!==currentUser?.id||!session))pendente=null;}
 function valido(c){return c.seq===seq&&currentCompany?.id===c.empresa&&currentUser?.id===c.uid&&!!session&&temPermissao('auditoria.consultar')&&!el('auditoriaPage').classList.contains('hidden');}
