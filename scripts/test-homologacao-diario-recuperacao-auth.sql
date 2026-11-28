@@ -70,6 +70,12 @@ INSERT INTO public.ew_niveis_permissoes VALUES
 \ir ../deps195/database/test_support/20261128_proposta_homologacao_idempotencia_usuario.sql
 ALTER TABLE auth.users ADD COLUMN banned_until timestamptz, ADD COLUMN deleted_at timestamptz;
 \ir ../database/test_support/20261128_proposta_homologacao_diario_recuperacao_auth.sql
+CREATE FUNCTION public.test_falha_diario() RETURNS trigger LANGUAGE plpgsql AS $f$
+BEGIN
+ IF current_setting('test.fail_diario',true)='yes' AND NEW.evento='BANCO_APLICADO' THEN RAISE EXCEPTION 'falha sintética diário';END IF;
+ RETURN NEW;
+END;$f$;
+CREATE TRIGGER test_falha_diario BEFORE INSERT ON ew_acesso_interna.recuperacoes_auth_eventos FOR EACH ROW EXECUTE FUNCTION public.test_falha_diario();
 SET LOCAL test.uid='00000000-0000-0000-0000-000000000010';
 SET LOCAL test.session_id='00000000-0000-0000-0000-000000000099';
 DO $test$
@@ -82,6 +88,10 @@ BEGIN
  IF ew_acesso_interna.recuperacao_avancar(e,op1,0,'INICIAR')<>'BANCO_PENDENTE' THEN RAISE EXCEPTION 'Ordem local';END IF;
  negado:=false;BEGIN PERFORM ew_acesso_interna.recuperacao_avancar(e,op1,0,'INICIAR');EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'Revisão divergente' THEN RAISE;END IF;negado:=true;END;
  IF NOT negado THEN RAISE EXCEPTION 'Revisão antiga aceita';END IF;
+ PERFORM set_config('test.fail_diario','yes',true);
+ negado:=false;BEGIN PERFORM ew_acesso_interna.recuperacao_avancar(e,op1,1,'BANCO_APLICADO');EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'falha sintética diário' THEN RAISE;END IF;negado:=true;END;
+ IF NOT negado OR NOT EXISTS(SELECT 1 FROM public.usuarios_login WHERE usuario_id=t AND ativo) OR NOT EXISTS(SELECT 1 FROM public.usuarios_empresas WHERE usuario_id=t) OR NOT EXISTS(SELECT 1 FROM public.ew_sessoes_unicas WHERE usuario_id=t) OR EXISTS(SELECT 1 FROM ew_acesso_interna.operacoes_usuario WHERE operacao_id=op1) OR (SELECT revisao FROM ew_acesso_interna.recuperacoes_auth WHERE operacao_id=op1)<>1 THEN RAISE EXCEPTION 'Falha do diário não reverteu efeito local';END IF;
+ PERFORM set_config('test.fail_diario','no',true);
  IF ew_acesso_interna.recuperacao_avancar(e,op1,1,'BANCO_APLICADO')<>'AUTH_PENDENTE' THEN RAISE EXCEPTION 'Retorno local incorreto';END IF;
  IF EXISTS(SELECT 1 FROM public.usuarios_login WHERE usuario_id=t AND ativo) OR EXISTS(SELECT 1 FROM public.ew_sessoes_unicas WHERE usuario_id=t) THEN RAISE EXCEPTION 'Efeito local não confirmado';END IF;
  IF ew_acesso_interna.recuperacao_avancar(e,op1,2,'AUTH_INICIADO')<>'AUTH_INCERTO' THEN RAISE EXCEPTION 'Incerteza não registrada';END IF;
