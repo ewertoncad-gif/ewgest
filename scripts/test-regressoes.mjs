@@ -129,7 +129,7 @@ for(const token of [
  'function saveVariationFamily(event)',
  'tipologia_principal_id,quantidade_modulos',
  'return classificarTipoTipologia(t)===tipo;',
- 'EWGEST • v46.29.90',
+ 'EWGEST • v46.29.91',
  'id="pendingReviewPanel"',
  'id="recognitionOverlay"',
  'id="recognitionApproval"',
@@ -2135,7 +2135,7 @@ const receiptUndoSQL=readFileSync(fileURLToPath(new URL(
 const deliveryClient=readFileSync(fileURLToPath(new URL(
  '../assets/entregas-producao.js',import.meta.url)),'utf8');
 assert.doesNotThrow(()=>new Function(deliveryClient),'Script de entrega à produção precisa ser sintaticamente válido');
-assert.ok(source.includes('v46.29.90')&&
+assert.ok(source.includes('v46.29.91')&&
  source.includes('id="entregasProducaoPanel"')&&
  source.includes('entregas-producao.js?v=20261125c')&&
  source.includes('entregas-producao.css?v=20261121a')&&
@@ -2371,7 +2371,7 @@ assert.ok(
  !receiveScript.includes("'type=\"number\" inputmode=\"decimal\" min=\"0.001\" max=\"1000000\" step=\"0.001\"'"),
  'Campos do recebimento devem iniciar em uma unidade, usar setas de 1 e permitir frações por digitação');
 assert.ok(source.includes('recebimento-manual.js?v=20261126a')&&
- source.includes('EWGEST <strong>· v46.29.90</strong>'),
+ source.includes('EWGEST <strong>· v46.29.91</strong>'),
  'O novo JS de recebimento deve ter cache invalidado na versão 45.9');
 const testarDecimais=(text)=>{
  const n=Number(text);
@@ -3648,7 +3648,7 @@ console.log('OK: setores RH e ferramentas, permissões de navegação, impressã
  assert.ok(audit.includes("Sem registros")&&audit.includes("Algumas verificações não estão disponíveis")&&audit.includes("ew_auditoria_integrada")&&!audit.includes("innerHTML"));
 }
 
-{const audit=readFileSync(new URL('../assets/auditoria-integrada.js',import.meta.url),'utf8');new Function(audit);assert.ok(audit.includes('ew_auditoria_detalhar')&&audit.includes('d.itens.length>50')&&audit.includes('if(!valido(c)||!out.isConnected)return')&&audit.includes('d.chave!==x.chave')&&!audit.includes('innerHTML'));assert.ok(source.includes('auditoria-integrada.js?v=20261128g'));}
+{const audit=readFileSync(new URL('../assets/auditoria-integrada.js',import.meta.url),'utf8');new Function(audit);assert.ok(audit.includes('ew_auditoria_detalhar')&&audit.includes('d.itens.length>50')&&audit.includes('if(!valido(c)||!out.isConnected)return')&&audit.includes('d.chave!==x.chave')&&!audit.includes('innerHTML'));assert.ok(source.includes('auditoria-integrada.js?v=20261128h'));}
 
 {const audit=readFileSync(new URL('../assets/auditoria-integrada.js',import.meta.url),'utf8');new Function(audit);assert.ok(audit.includes('ew_auditoria_registrar')&&audit.includes('ew_auditoria_historico')&&audit.includes('p_operacao_id:id')&&audit.includes('r.historico.length>30')&&audit.includes('pendente.empresa!==c.empresa')&&!audit.includes('innerHTML'));assert.ok(source.includes('id="auditRegistrar"')&&source.includes('id="auditHistorico"'));}
 
@@ -3657,3 +3657,5 @@ console.log('OK: setores RH e ferramentas, permissões de navegação, impressã
 {const cmp=readFileSync(new URL('../assets/auditoria-comparacao.js',import.meta.url),'utf8');const w={};new Function('window',cmp)(w);const v=(refs,mais={})=>({chave:'teste',grupo:'estoque',descricao:'Teste',registros:10,divergencias:refs.length,evidencia_versao:1,evidencia_completa:true,referencias:refs,...mais});const f=w.ewCompararReferenciasAuditoria;assert.deepEqual(f(v(['a','b']),v(['b','c'])),{novas:['c'],persistentes:['b'],nao_constam:['a']});assert.deepEqual(f(v(['a']),v([])),{novas:[],persistentes:[],nao_constam:['a']});assert.equal(f(v(['a']),v([],{registros:0})),null);assert.equal(f(v(['a']),v([],{evidencia_completa:false})),null);assert.equal(f(v(['a']),v([],{evidencia_versao:2})),null);assert.equal(f(v(['a','a']),v([])),null);assert.equal(f(v(['a']),null),null);}
 
 {const audit=readFileSync(new URL('../assets/auditoria-integrada.js',import.meta.url),'utf8');new Function(audit);assert.ok(audit.includes('ew_auditoria_tratamentos')&&audit.includes('ew_auditoria_tratar')&&audit.includes('CORRECAO_INFORMADA')&&audit.includes('out.isConnected&&details.open')&&!audit.includes('innerHTML'));}
+
+{const audit=readFileSync(new URL('../assets/auditoria-integrada.js',import.meta.url),'utf8');new Function(audit);assert.ok(audit.includes('ew_auditoria_pendencias')&&audit.includes('ew_auditoria_opcoes_designacao')&&audit.includes('ew_auditoria_designar')&&audit.includes('p_responsavel_id:responsavel')&&audit.includes('p_prazo:prazo')&&!audit.includes('innerHTML'));}
