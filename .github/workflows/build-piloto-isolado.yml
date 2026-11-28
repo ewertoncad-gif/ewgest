@@ -6,6 +6,7 @@ on:
       - 'assets/**'
       - 'scripts/build-piloto-isolado.mjs'
       - 'scripts/test-build-piloto-isolado.mjs'
+      - 'scripts/check-piloto-hospedado.mjs'
       - '.github/workflows/build-piloto-isolado.yml'
 permissions:
   contents: read
@@ -19,7 +20,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node scripts/test-build-piloto-isolado.mjs
+      - run: |
+          node --check scripts/check-piloto-hospedado.mjs
+          node scripts/test-build-piloto-isolado.mjs
       - name: Gerar pacote estático com chave pública da homologação
         env:
           EWGEST_PILOT_PROJECT_REF: evvoqgkldmpesmyyivzt
