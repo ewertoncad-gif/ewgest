@@ -7,3 +7,7 @@ Aplicação: somente em homologação, após verificar backup, revisão, catálo
 Recuperação: antes do commit, rollback integral; após commit, restaurar snapshot validado ou preparar migração reversa revisada. Não converter numeric em integer se houver frações, nem descartar metadados de cancelamento. Não executar em produção.
 
 Teste CI: fixture PostgreSQL mínima, sem credenciais externas. Testa armazenamento de 0,750000, área 1,035000 e R$103,50, vínculos entre empresas, índices de duplicidade e estado sintético de cancelamento. Não executa a RPC de cancelamento nem certifica DRE, RLS de usuários ou expedição ponta a ponta.
+
+## Segundo bloco: cancelamento e consulta
+
+A proposta adicional `20261128_proposta_homologacao_cancelamento_financeiro.sql` reproduz a RPC vigente de produção, com lock por obra/categoria, consulta por flags e privilégio SELECT restrito. Não copia TRUNCATE e não habilita emissão legada. Aplicação condicionada ao primeiro bloco, revisão de privilégios e backup; reversão por rollback antes do commit ou snapshot validado após commit. A fixture testa a função real com auxiliares de autorização sintéticos, não comprova sessões Supabase nem isolamento real da implantação. Não valida estorno de romaneio ou reconhecimento de custos. Nenhuma migração aplicada.
