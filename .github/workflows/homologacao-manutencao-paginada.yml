@@ -1,0 +1,89 @@
+name: Verificar paginação e desempenho de manutenção
+on:
+  pull_request:
+    paths:
+      - 'database/test_support/20261128_proposta_homologacao_manutencao_paginada.sql'
+      - 'scripts/test-homologacao-manutencao-paginada*'
+      - '.github/workflows/homologacao-manutencao-paginada.yml'
+jobs:
+  carga:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: ewgest_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ewgest_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ee2ec35973be320b5ea687ca452f47902c446c26
+          path: deps192
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 3332c32d0a1fd5b28655cbfde2e7109f58fea3db
+          path: deps200
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 7871bd9c5fa5a3af559b6f52763ec66a15289a33
+          path: deps201
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 2a2f8651cd52ed3cf4d508b222218a7f1c1fbdb2
+          path: deps202
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: de00edda5ffc1259df2617f56e2c66d96ae17e8c
+          path: deps203
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 5db3ae69d79ff87b97fa8ced911a82878b74c120
+          path: deps204
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: a7f1be8f5de5431a0ff08220d24773c814d04e1c
+          path: deps205
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 68a78b759de5d6e44410a882b1beb4e23c0df979
+          path: deps206
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 60e5aca55100389473aa230a7265e4e6185d5aba
+          path: deps208
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 4dc514540d54ac02c72b94fc5825a2990b0ac24e
+          path: deps209
+          persist-credentials: false
+      - name: Preparar amostras sintéticas
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -X -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-manutencao-paginada-setup.sql
+      - name: Conferir todas as páginas e totais
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -X -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-manutencao-paginada.sql
+      - name: Comparar consultas integrais e paginadas
+        env:
+          PGPASSWORD: fixture_only
+        run: python3 scripts/test-homologacao-manutencao-paginada.py
