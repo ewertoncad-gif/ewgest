@@ -3,8 +3,8 @@
 'use strict';
 const el=id=>document.getElementById(id);
 const grupos={obras:'Obras',estoque:'Estoque',producao:'Produção',expedicao:'Expedição',rh:'RH',ferramentas:'Ferramentas e máquinas',financeiro:'Financeiro',integracao:'Integração entre setores'};
-let seq=0;
-function limpar(){seq++;el('auditConteudo').replaceChildren();el('auditStatus').textContent='';el('auditRefresh').disabled=false;}
+let seq=0,pendente=null;
+function limpar(){seq++;el('auditConteudo').replaceChildren();el('auditHistoricoConteudo').replaceChildren();el('auditStatus').textContent='';el('auditHistoricoStatus').textContent='';for(const k of ['auditRefresh','auditRegistrar','auditHistorico'])el(k).disabled=false; if(pendente&&(pendente.empresa!==currentCompany?.id||pendente.uid!==currentUser?.id||!session))pendente=null;}
 function valido(c){return c.seq===seq&&currentCompany?.id===c.empresa&&currentUser?.id===c.uid&&!!session&&temPermissao('auditoria.consultar')&&!el('auditoriaPage').classList.contains('hidden');}
 function render(r,c){
  if(!r||r.empresa_id!==c.empresa||!Array.isArray(r.verificacoes)||!Number.isSafeInteger(r.total_previsto)||r.total_previsto<r.verificacoes.length)throw Error('Resposta de auditoria incompleta.');
@@ -43,6 +43,29 @@ async function abrir(){
  const btn=el('auditRefresh');btn.disabled=true;el('auditStatus').textContent='Conferindo vínculos entre os setores…';
  try{await ensureSession();if(!valido(c))return;const r=await request('/rest/v1/rpc/ew_auditoria_integrada',{method:'POST',token:session.access_token,timeoutMs:45000,body:{p_empresa_id:c.empresa}});if(!valido(c))return;render(r,c);el('auditStatus').textContent='';}catch(e){if(valido(c)){el('auditConteudo').replaceChildren();el('auditStatus').textContent='Auditoria indisponível. '+(e?.message||'Tente novamente.');}}finally{if(valido(c))btn.disabled=false;}
 }
+const contexto=()=>({seq,empresa:currentCompany?.id,uid:currentUser?.id});
+function p(text,cls='hint'){const n=document.createElement('p');n.className=cls;n.textContent=text;return n;}
+async function historico(){
+ const c=contexto();if(!valido(c))return;const btn=el('auditHistorico'),out=el('auditHistoricoConteudo'),status=el('auditHistoricoStatus');if(btn.disabled)return;btn.disabled=true;out.replaceChildren();status.textContent='Consultando histórico…';
+ try{await ensureSession();if(!valido(c))return;const r=await request('/rest/v1/rpc/ew_auditoria_historico',{method:'POST',token:session.access_token,timeoutMs:45000,body:{p_empresa_id:c.empresa}});if(!valido(c))return;
+ if(r?.empresa_id!==c.empresa||!Array.isArray(r.historico)||r.historico.length>30||!['empresa','proprio'].includes(r.escopo))throw Error('Histórico inválido.');
+ out.append(p((r.escopo==='empresa'?'Histórico da empresa':'Minhas auditorias')+' · Até 30 registros recentes. Somente verificações atualmente autorizadas.'));
+ if(!r.historico.length)out.append(p('Nenhuma auditoria registrada e visível.'));
+ for(const h of r.historico){if(typeof h.operacao_id!=='string'||typeof h.usuario_id!=='string'||!Array.isArray(h.verificacoes)||!h.verificacoes.every(x=>typeof x.descricao==='string'&&Number.isSafeInteger(x.registros)&&Number.isSafeInteger(x.divergencias)&&x.divergencias>=0&&x.divergencias<=x.registros))throw Error('Registro inválido.');
+  const d=document.createElement('details'),s=document.createElement('summary');s.textContent=new Date(h.consultado_em).toLocaleString('pt-BR',{timeZone:'America/Recife'})+' · '+h.verificacoes.filter(x=>x.divergencias>0).length+' verificações com divergências · '+h.verificacoes.length+' visíveis';d.append(s,p('Operação: '+h.operacao_id),p('Responsável: '+(h.usuario_id===c.uid?'Você':h.usuario_id)));
+  for(const x of h.verificacoes)d.append(p(x.descricao+' · '+x.registros+' registros/grupos · '+x.divergencias+' divergências'+(x.registros===0?' · Sem registros':'')));out.append(d);}
+ status.textContent='';
+ }catch(e){if(valido(c)){out.replaceChildren();status.textContent='Histórico indisponível. '+(e?.message||'Tente novamente.');}}finally{if(valido(c))btn.disabled=false;}
+}
+async function registrar(){
+ const c=contexto(),btn=el('auditRegistrar'),status=el('auditHistoricoStatus');if(!valido(c)||btn.disabled)return;btn.disabled=true;status.textContent='Registrando nova conferência no banco…';
+ if(!pendente||pendente.empresa!==c.empresa||pendente.uid!==c.uid)pendente={empresa:c.empresa,uid:c.uid,id:crypto.randomUUID()};const id=pendente.id;
+ try{await ensureSession();if(!valido(c))return;const r=await request('/rest/v1/rpc/ew_auditoria_registrar',{method:'POST',token:session.access_token,timeoutMs:45000,body:{p_empresa_id:c.empresa,p_operacao_id:id}});if(!valido(c))return;if(r?.empresa_id!==c.empresa||r.operacao_id!==id)throw Error('Registro não confirmado.');
+ pendente=null;status.textContent='Auditoria registrada. Consulte o histórico.';await historico();
+ }catch(e){if(valido(c))status.textContent='Registro não confirmado. Repita para conferir a mesma operação. '+(e?.message||'');}finally{if(valido(c))btn.disabled=false;}
+}
+el('auditRegistrar').addEventListener('click',()=>void registrar());
+el('auditHistorico').addEventListener('click',()=>void historico());
 el('auditRefresh').addEventListener('click',()=>void abrir());
 window.ewAuditoriaIntegrada={abrir,limpar};
 })();
