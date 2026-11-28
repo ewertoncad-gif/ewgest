@@ -28,8 +28,24 @@ const deny=(r,label)=>assert.ok(!r.ok&&[400,401,403,404].includes(r.status),labe
 const rpc=(token,name,body)=>call('/rest/v1/rpc/'+name,{method:'POST',token,body});
 async function withAccount(x,fn){
  const r=await call('/auth/v1/token?grant_type=password',{method:'POST',body:{email:x.email,password:x.password}});ok(r,'Login');const s=await r.json();assert.equal(s.user.id,x.id);
- try{const t=await rpc(s.access_token,'ew_controlar_sessao_unica',{p_acao:'assumir'});ok(t,'Sessão');assert.equal((await t.json()).autorizado,true);const n=await rpc(s.access_token,'ew_meu_nivel',{p_empresa_id:x.empresa_id});ok(n,'Nível');assert.equal((await n.json()).nivel,x.nivel);await fn(s.access_token);}
- finally{await rpc(s.access_token,'ew_controlar_sessao_unica',{p_acao:'sair'});await call('/auth/v1/logout?scope=local',{method:'POST',token:s.access_token});}
+ let acquired=false;
+ try{
+  // Consultar inicia a sessão somente se não houver outro dispositivo.
+  // Nunca substituir o administrador que possa estar operando no navegador.
+  const t=await rpc(s.access_token,'ew_controlar_sessao_unica',{p_acao:'consultar'});ok(t,'Sessão');
+  const status=await t.json();
+  assert.equal(status.autorizado,true,'Conta sintética ocupada: encerre a sessão anterior antes do ensaio.');
+  acquired=true;
+  const n=await rpc(s.access_token,'ew_meu_nivel',{p_empresa_id:x.empresa_id});ok(n,'Nível');
+  const access=await n.json();
+  assert.equal(access.nivel,x.nivel);
+  assert.equal(access.flags?.['obras.consultar'],x.nivel<=7,'Matriz de consulta divergente; preservar flags e interromper.');
+  assert.equal(access.flags?.['obras.importar'],x.nivel<=3,'Matriz de importação divergente; preservar flags e interromper.');
+  await fn(s.access_token);
+ }finally{
+  try{if(acquired)ok(await rpc(s.access_token,'ew_controlar_sessao_unica',{p_acao:'sair'}),'Saída da sessão de teste');}
+  finally{ok(await call('/auth/v1/logout?scope=local',{method:'POST',token:s.access_token}),'Logout local de teste');}
+ }
 }
 const run=randomUUID(),bucket='ewgest-piloto-importacoes',body='EWGEST PILOTO SINTETICO '+run;
 const path=(company,suffix='')=>company+'/importacoes/'+run+suffix+'.txt';
