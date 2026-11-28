@@ -36,8 +36,9 @@ CREATE TABLE ew_compras_interna.custo_lotes(empresa_id uuid,lote_id uuid,fonte t
 CREATE TABLE ew_financeiro_interna.titulos(empresa_id uuid,tipo text,origem_tipo text,cancelado_em timestamptz,competencia date,categoria text,centro_custo text,valor_centavos bigint);
 CREATE TABLE public.ew_compras_locais_empresa(empresa_id uuid,id uuid,excluido_em timestamptz,ativo boolean);
 CREATE TABLE public.ew_fornecedores(id uuid PRIMARY KEY,empresa_id uuid,nome text,ativo boolean);
-CREATE TABLE public.ew_acessorios(id uuid PRIMARY KEY,empresa_id uuid,unidade_item text);
-CREATE TABLE public.ew_materiais_variacoes(id uuid PRIMARY KEY,empresa_id uuid,ativo boolean,tipo text,acessorio_id uuid);
+CREATE TABLE public.ew_acessorios(id uuid PRIMARY KEY,empresa_id uuid,unidade_item text,codigo text,descricao text);
+CREATE TABLE public.ew_perfis(id uuid PRIMARY KEY,empresa_id uuid,codigo text,descricao text,peso_kg_m numeric);
+CREATE TABLE public.ew_materiais_variacoes(id uuid PRIMARY KEY,empresa_id uuid,ativo boolean,tipo text,acessorio_id uuid,perfil_id uuid,cor text,acabamento text);
 CREATE TABLE public.ew_locais_fisicos(empresa_id uuid,nome text,ativo boolean,id uuid DEFAULT gen_random_uuid(),UNIQUE(empresa_id,id));
 CREATE TABLE public.ew_estoques_locais(empresa_id uuid,obra_id uuid,criado_por uuid,excluido_em timestamptz,UNIQUE(empresa_id,obra_id));
 ALTER TABLE public.ew_estoque_obras_movimentos ALTER COLUMN id SET DEFAULT gen_random_uuid(), ALTER COLUMN criado_em SET DEFAULT clock_timestamp(), ADD COLUMN variacao_id uuid,ADD COLUMN comprimento_mm integer,ADD COLUMN unidade text,ADD COLUMN operacao_id uuid,ADD COLUMN observacao text,ADD COLUMN usuario_id uuid;
@@ -1417,7 +1418,7 @@ SET test.uid='00000000-0000-0000-0000-000000000099';
 SET test.perm='yes';
 SET test.fail_custo='no';
 DO $$
-DECLARE e uuid:='00000000-0000-0000-0000-000000000001'; b uuid:=gen_random_uuid(); u uuid:=auth.uid(); o uuid:=gen_random_uuid(); local uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); rev uuid:=gen_random_uuid(); mat uuid:=gen_random_uuid(); l1 uuid:=gen_random_uuid(); l2 uuid:=gen_random_uuid(); m1 uuid:=gen_random_uuid(); m2 uuid:=gen_random_uuid(); it1 uuid:=gen_random_uuid(); it2 uuid:=gen_random_uuid(); f1 uuid:=gen_random_uuid(); f2 uuid:=gen_random_uuid(); tr uuid:=gen_random_uuid(); tr2 uuid:=gen_random_uuid(); tr_op uuid:=gen_random_uuid(); tr_id uuid; ev uuid; ev2 uuid; frag uuid; consumo uuid:=gen_random_uuid(); op uuid:=gen_random_uuid(); lib uuid:=gen_random_uuid(); rom uuid:=gen_random_uuid(); rom_op uuid:=gen_random_uuid(); forn uuid:=gen_random_uuid(); sol uuid; cot uuid; ped uuid; rec1 uuid; rec2 uuid; fat uuid; folha uuid:=gen_random_uuid(); energia uuid:=gen_random_uuid(); custo_inst uuid:=gen_random_uuid(); centro uuid:=gen_random_uuid(); horas_op uuid:=gen_random_uuid(); horas_est uuid:=gen_random_uuid(); rateio_folha uuid; rateio_energia uuid; op_folha uuid:=gen_random_uuid(); inst uuid; instop uuid:=gen_random_uuid(); fatop uuid:=gen_random_uuid(); est uuid:=gen_random_uuid(); z uuid:=gen_random_uuid(); r jsonb; negado boolean; hoje date:=(clock_timestamp() AT TIME ZONE 'America/Recife')::date; h timestamptz:=clock_timestamp()-interval '1 minute';
+DECLARE e uuid:='00000000-0000-0000-0000-000000000001'; b uuid:=gen_random_uuid(); u uuid:=auth.uid(); o uuid:=gen_random_uuid(); local uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); rev uuid:=gen_random_uuid(); mat uuid:=gen_random_uuid(); l1 uuid:=gen_random_uuid(); l2 uuid:=gen_random_uuid(); m1 uuid:=gen_random_uuid(); m2 uuid:=gen_random_uuid(); it1 uuid:=gen_random_uuid(); it2 uuid:=gen_random_uuid(); f1 uuid:=gen_random_uuid(); f2 uuid:=gen_random_uuid(); tr uuid:=gen_random_uuid(); tr2 uuid:=gen_random_uuid(); tr_op uuid:=gen_random_uuid(); tr_id uuid; ev uuid; ev2 uuid; frag uuid; consumo uuid:=gen_random_uuid(); op uuid:=gen_random_uuid(); lib uuid:=gen_random_uuid(); rom uuid:=gen_random_uuid(); rom_op uuid:=gen_random_uuid(); rom_mat uuid; perfil_mat uuid:=gen_random_uuid(); mov_mat uuid; forn uuid:=gen_random_uuid(); sol uuid; cot uuid; ped uuid; rec1 uuid; rec2 uuid; fat uuid; folha uuid:=gen_random_uuid(); energia uuid:=gen_random_uuid(); custo_inst uuid:=gen_random_uuid(); centro uuid:=gen_random_uuid(); horas_op uuid:=gen_random_uuid(); horas_est uuid:=gen_random_uuid(); rateio_folha uuid; rateio_energia uuid; op_folha uuid:=gen_random_uuid(); inst uuid; instop uuid:=gen_random_uuid(); fatop uuid:=gen_random_uuid(); est uuid:=gen_random_uuid(); z uuid:=gen_random_uuid(); r jsonb; negado boolean; hoje date:=(clock_timestamp() AT TIME ZONE 'America/Recife')::date; h timestamptz:=clock_timestamp()-interval '1 minute';
 BEGIN
  INSERT INTO public.usuarios_empresas(usuario_id,empresa_id) VALUES(u,e),(u,b);
  INSERT INTO public.usuarios_login VALUES(u,e,'administrador',true,NULL);
@@ -1429,7 +1430,8 @@ BEGIN
  INSERT INTO public.ew_precificacao_revisoes_itens VALUES(rev,e,o,s,1,1000,1000,1,100000,20000);
  -- Compra real no mesmo cenário. O espelho de custo ainda é sintético.
  INSERT INTO public.ew_fornecedores VALUES(forn,e,'Fornecedor integrado',true);
- INSERT INTO public.ew_materiais_variacoes VALUES(mat,e,true,'perfil',NULL);
+ INSERT INTO public.ew_perfis VALUES(perfil_mat,e,'PERFIL-PILOTO','Perfil sintético',0.5);
+ INSERT INTO public.ew_materiais_variacoes(id,empresa_id,ativo,tipo,acessorio_id,perfil_id) VALUES(mat,e,true,'perfil',NULL,perfil_mat);
  INSERT INTO public.ew_locais_fisicos(empresa_id,nome,ativo,id) VALUES(e,'IMBIRIBEIRA',true,gen_random_uuid()),(e,'AFOGADOS',true,centro);
  r:=public.ew_compras_criar_solicitacao(e,NULL,local,jsonb_build_array(jsonb_build_object('chave','A','variacao_id',mat,'quantidade',10,'unidade','BARRA','comprimento_mm',6000)),'Compra integrada',gen_random_uuid());sol:=(r->>'id')::uuid;
  r:=public.ew_compras_criar_cotacao(sol,forn,'[{"chave":"A","preco_unitario_centavos":10000}]',gen_random_uuid());cot:=(r->>'id')::uuid;
@@ -1539,9 +1541,16 @@ BEGIN
  IF (SELECT count(*) FROM public.ew_obra_faturamentos_itens WHERE empresa_id=e AND faturamento_id IN (fat,inst))<>2 THEN RAISE EXCEPTION 'Histórico de itens faturados perdido';END IF;
  r:=public.ew_resultados_gerenciais(e,hoje,hoje);
  IF (r->>'instalacao_centavos')::bigint IS DISTINCT FROM 0 OR (r->>'material_centavos')::bigint IS DISTINCT FROM 20000 THEN RAISE EXCEPTION 'Estorno instalação interferiu no custo';END IF;
+ -- Exercise a separate physical material dispatch and its real reversal.
+ r:=public.emitir_romaneio_com_saidas(gen_random_uuid(),o,hoje,'Motorista teste','ABC1234','Material avulso',jsonb_build_array(jsonb_build_object('natureza','material','variacao_id',mat,'comprimento_mm',6000,'unidade','BARRA','local_estoque','AFOGADOS','quantidade',1)));rom_mat:=(r->>'id')::uuid;
+ IF r->>'numero' IS DISTINCT FROM 'RM002' THEN RAISE EXCEPTION 'Numeração material avulso';END IF;
+ SELECT movimento_id INTO STRICT mov_mat FROM public.ew_romaneios_materiais_saidas WHERE romaneio_id=rom_mat;
+ IF (SELECT sum(quantidade_delta) FROM public.ew_estoque_obras_movimentos WHERE obra_id=o AND variacao_id=mat) IS DISTINCT FROM 1 THEN RAISE EXCEPTION 'Baixa física de material avulso';END IF;
+ r:=public.cancelar_romaneio_com_estorno(rom_mat,'Devolução física de material piloto');
+ IF (r->>'materiais_devolvidos')::integer IS DISTINCT FROM 1 OR (SELECT sum(quantidade_delta) FROM public.ew_estoque_obras_movimentos WHERE obra_id=o AND variacao_id=mat) IS DISTINCT FROM 2 OR NOT EXISTS(SELECT 1 FROM public.ew_romaneios_materiais_saidas x JOIN public.ew_estoque_obras_movimentos m ON m.id=x.estorno_movimento_id WHERE x.romaneio_id=rom_mat AND m.estorno_de_id=mov_mat AND m.quantidade_delta=1 AND m.local_estoque='AFOGADOS') THEN RAISE EXCEPTION 'Devolução física não conciliada';END IF;
  -- Cancelamento depois de estornar faturamentos; número e linhas permanecem reservados.
  r:=public.cancelar_romaneio_com_estorno(rom,'Cancelamento da expedição piloto');
- IF r->>'historico_preservado' IS DISTINCT FROM 'true' OR (r->>'saidas_estornadas')::integer IS DISTINCT FROM 1 OR NOT EXISTS(SELECT 1 FROM public.romaneios WHERE id=rom AND numero='RM001' AND status='cancelado' AND cancelado_em IS NOT NULL) OR NOT EXISTS(SELECT 1 FROM public.saidas_producao sp JOIN public.romaneios_itens ri ON ri.saida_producao_id=sp.id WHERE ri.romaneio_id=rom AND sp.cancelado_em IS NOT NULL) OR ew_romnum_interna.proximo(e,o) IS DISTINCT FROM 2 THEN RAISE EXCEPTION 'Cancelamento de expedição não conciliado: %',r;END IF;
+ IF r->>'historico_preservado' IS DISTINCT FROM 'true' OR (r->>'saidas_estornadas')::integer IS DISTINCT FROM 1 OR NOT EXISTS(SELECT 1 FROM public.romaneios WHERE id=rom AND numero='RM001' AND status='cancelado' AND cancelado_em IS NOT NULL) OR NOT EXISTS(SELECT 1 FROM public.saidas_producao sp JOIN public.romaneios_itens ri ON ri.saida_producao_id=sp.id WHERE ri.romaneio_id=rom AND sp.cancelado_em IS NOT NULL) OR ew_romnum_interna.proximo(e,o) IS DISTINCT FROM 3 THEN RAISE EXCEPTION 'Cancelamento de expedição não conciliado: %',r;END IF;
  negado:=false;BEGIN PERFORM public.cancelar_romaneio_com_estorno(rom,'Cancelamento repetido piloto');EXCEPTION WHEN OTHERS THEN negado:=SQLERRM LIKE 'Este romaneio já foi cancelado%';END;
  IF NOT negado THEN RAISE EXCEPTION 'Cancelamento duplicado aceito';END IF;
  -- Reversão do consumo antes da transferência. Movimentos físicos são simulados.
