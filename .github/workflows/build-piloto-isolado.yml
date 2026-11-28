@@ -20,3 +20,15 @@ jobs:
         with:
           node-version: '22'
       - run: node scripts/test-build-piloto-isolado.mjs
+      - name: Gerar pacote estático com chave pública da homologação
+        env:
+          EWGEST_PILOT_PROJECT_REF: evvoqgkldmpesmyyivzt
+          EWGEST_PILOT_PUBLIC_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV2dm9xZ2tsZG1wZXNteXlpdnp0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQwOTk3OTQsImV4cCI6MjEwOTY3NTc5NH0.XRasxDMXV4avJoEok7qIH2lWgrZQi6YnMYwV5uV2rvs'
+        run: node scripts/build-piloto-isolado.mjs
+      - name: Disponibilizar pacote isolado para teste, sem deploy automático
+        uses: actions/upload-artifact@v4
+        with:
+          name: ewgest-piloto-isolado
+          path: dist-piloto-isolado/
+          if-no-files-found: error
+          retention-days: 7
