@@ -185,5 +185,56 @@ BEGIN
  END LOOP;
 END;$anon$;
 RESET ROLE;
+-- Segunda etapa: dependências RLS das tabelas de autenticação, com os mesmos helpers.
+UPDATE public.usuarios_login SET nivel_acesso=1 WHERE usuario_id='00000000-0000-0000-0000-000000000001';
+INSERT INTO public.ew_niveis_permissoes SELECT '00000000-0000-0000-0000-000000000001'::uuid,n,k,true FROM (VALUES ('usuarios.gerenciar'),('auditoria.consultar')) f(k) CROSS JOIN generate_series(1,2) n;
+INSERT INTO public.usuarios_empresas VALUES('00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000200','administrador',1);
+INSERT INTO public.usuarios_login VALUES('00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000200','administrador',1,true,NULL);
+ALTER TABLE public.usuarios_empresas ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.usuarios_login ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ew_niveis_permissoes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ew_sessoes_unicas ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Consultar meus vinculos" ON public."usuarios_empresas" AS PERMISSIVE FOR SELECT TO authenticated USING (((usuario_id = ( SELECT auth.uid() AS uid)) AND ( SELECT ew_sessao_eh_atual() AS ew_sessao_eh_atual)));
+CREATE POLICY "Apenas sessao unica consulta cadastro" ON public."usuarios_login" AS RESTRICTIVE FOR SELECT TO authenticated USING (( SELECT ew_sessao_eh_atual() AS ew_sessao_eh_atual));
+CREATE POLICY "Usuario consulta proprio login e administrador consulta empresa" ON public."usuarios_login" AS PERMISSIVE FOR SELECT TO authenticated USING (((usuario_id = ( SELECT auth.uid() AS uid)) OR (EXISTS ( SELECT 1
+   FROM usuarios_empresas ue
+  WHERE ((ue.usuario_id = ( SELECT auth.uid() AS uid)) AND (ue.empresa_id = usuarios_login.empresa_id) AND (ue.perfil = ANY (ARRAY['administrador'::text, 'gerenciador'::text])))))));
+CREATE POLICY "ew_nivel_select_restrito" ON public."usuarios_login" AS RESTRICTIVE FOR SELECT TO authenticated USING (((usuario_id = ( SELECT auth.uid() AS uid)) OR ew_pode(empresa_id, 'usuarios.gerenciar'::text) OR ew_pode(empresa_id, 'auditoria.consultar'::text) OR ew_pode(empresa_id, 'relatorios.operacionais'::text)));
+GRANT SELECT ON public.usuarios_login TO authenticated;
+SET LOCAL ROLE authenticated;
+SET LOCAL test.session_id='00000000-0000-0000-0000-000000000099';
+DO $authrls$
+DECLARE n int;qtd bigint;u uuid;t text;
+BEGIN
+ FOR n IN 1..8 LOOP
+  u:=('00000000-0000-0000-0000-00000000000'||n)::uuid;
+  PERFORM set_config('test.uid',u::text,true);
+  SELECT count(*) INTO qtd FROM public.usuarios_empresas;
+  IF qtd<>1 THEN RAISE EXCEPTION 'Vínculo próprio nível %',n;END IF;
+  SELECT count(*) INTO qtd FROM public.usuarios_login WHERE usuario_id=u;
+  IF qtd<>1 THEN RAISE EXCEPTION 'Login próprio nível %',n;END IF;
+  SELECT count(*) INTO qtd FROM public.usuarios_login WHERE empresa_id='00000000-0000-0000-0000-000000000001' AND usuario_id<>u;
+  IF qtd<>(CASE WHEN n IN (1,2) THEN 7 ELSE 0 END) THEN RAISE EXCEPTION 'Consulta de outros logins nível %',n;END IF;
+  SELECT count(*) INTO qtd FROM public.usuarios_login WHERE empresa_id='00000000-0000-0000-0000-000000000002';
+  IF qtd<>0 THEN RAISE EXCEPTION 'Login de outra empresa nível %',n;END IF;
+ END LOOP;
+ PERFORM set_config('test.uid','00000000-0000-0000-0000-000000000001',true);
+ PERFORM set_config('test.session_id','00000000-0000-0000-0000-000000000098',true);
+ FOREACH t IN ARRAY ARRAY['usuarios_login','usuarios_empresas'] LOOP
+  EXECUTE format('SELECT count(*) FROM public.%I',t) INTO qtd;
+  IF qtd<>0 THEN RAISE EXCEPTION 'Sessão substituída acessa %',t;END IF;
+ END LOOP;
+ PERFORM set_config('test.session_id','00000000-0000-0000-0000-000000000099',true);
+ FOREACH t IN ARRAY ARRAY['ew_niveis_permissoes','ew_sessoes_unicas'] LOOP
+  BEGIN EXECUTE format('SELECT count(*) FROM public.%I',t);RAISE EXCEPTION 'Acesso direto indevido %',t;
+  EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+ END LOOP;
+ FOREACH t IN ARRAY ARRAY['usuarios_login','usuarios_empresas'] LOOP
+  BEGIN EXECUTE format('UPDATE public.%I SET nivel_acesso=8 WHERE usuario_id=$1',t) USING '00000000-0000-0000-0000-000000000001'::uuid;
+   RAISE EXCEPTION 'Alteração direta de nível permitida %',t;
+  EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+ END LOOP;
+END;$authrls$;
+RESET ROLE;
 ROLLBACK;
-SELECT 'PASS: 336 decisões RLS, 6 sessões substituídas, 2 logins inválidos, 6 consultas anônimas' resultado;
+SELECT 'PASS: 350 verificações operacionais e 38 verificações adicionais das dependências de autenticação' resultado;
