@@ -19,14 +19,17 @@ psql -X -qAt -v ON_ERROR_STOP=1 >"$tmp/a" 2>"$tmp/ae" <<SQL &
 begin;
 $admin
 select ew_acesso_interna.transicao_coordenada('$e','$op1','$u','desativar');
-select pg_sleep(3);
+select pg_sleep(5);
 commit;
 SQL
 a=$!
 esperar APLICADO "$tmp/a"
+PGAPPNAME=fixture_sessao_espera psql -X -qAt -v ON_ERROR_STOP=1 -c "$tecnico select ew_acesso_interna.controlar_sessao_coordenada('assumir');" >"$tmp/b" 2>"$tmp/be" &
+b=$!
+confirmar_espera() { for i in $(seq 1 40); do if test "$(psql -X -qAt -c "select count(*) from pg_stat_activity where application_name='$1' and wait_event_type='Lock' and wait_event='advisory';")" = 1; then return; fi; sleep 0.1; done; echo "Não comprovou espera em trava: $1" >&2; return 1; }
+confirmar_espera fixture_sessao_espera
 set +e
-psql -X -qAt -v ON_ERROR_STOP=1 -c "$tecnico select ew_acesso_interna.controlar_sessao_coordenada('assumir');" >"$tmp/b" 2>"$tmp/be"
-sb=$?
+wait "$b"; sb=$?
 wait "$a"; sa=$?
 set -e
 test "$sa" = 0
@@ -39,12 +42,16 @@ psql -X -qAt -v ON_ERROR_STOP=1 >"$tmp/c" 2>"$tmp/ce" <<SQL &
 begin;
 $tecnico
 select ew_acesso_interna.controlar_sessao_coordenada('assumir');
-select pg_sleep(3);
+select pg_sleep(5);
 commit;
 SQL
 c=$!
 esperar '"autorizado": true' "$tmp/c"
-psql -X -qAt -v ON_ERROR_STOP=1 -c "$admin select ew_acesso_interna.transicao_coordenada('$e','$op3','$u','desativar');" | grep -qx APLICADO
+PGAPPNAME=fixture_desativacao_espera psql -X -qAt -v ON_ERROR_STOP=1 -c "$admin select ew_acesso_interna.transicao_coordenada('$e','$op3','$u','desativar');" >"$tmp/d" 2>"$tmp/de" &
+d=$!
+confirmar_espera fixture_desativacao_espera
+wait "$d"
+grep -qx APLICADO "$tmp/d"
 wait "$c"
 test "$(psql -X -qAt -c "select count(*) from public.ew_sessoes_unicas where usuario_id='$u';")" = 0
 test "$(psql -X -qAt -c "select count(*) from public.usuarios_login where usuario_id='$u' and not ativo;")" = 1
