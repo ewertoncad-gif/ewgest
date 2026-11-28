@@ -1,0 +1,43 @@
+name: Verificar preflight de custos e recuperação sintética
+on:
+  pull_request:
+    paths:
+      - 'scripts/homologacao-conciliacao-custos-preflight.sql'
+      - 'scripts/test-preflight-custos-*'
+      - '.github/workflows/homologacao-preflight-custos.yml'
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: ewgest_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ewgest_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Conferir sincronização da consulta e fixture
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          q=Path("scripts/homologacao-conciliacao-custos-preflight.sql").read_text().strip()
+          s=Path("scripts/test-preflight-custos-setup.sql").read_text()
+          assert q in s, "Consulta da fixture desatualizada"
+          PY
+      - name: Testar conciliação e restauração da amostra
+        env:
+          FIXTURE_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          test -n "$FIXTURE_CONTAINER"
+          docker exec "$FIXTURE_CONTAINER" mkdir -p /tmp/ewgest-fixture
+          docker cp scripts "$FIXTURE_CONTAINER:/tmp/ewgest-fixture/scripts"
+          docker exec "$FIXTURE_CONTAINER" pg_dump --version
+          docker exec -e PGPASSWORD=fixture_only -w /tmp/ewgest-fixture "$FIXTURE_CONTAINER" bash scripts/test-preflight-custos-recuperacao.sh
