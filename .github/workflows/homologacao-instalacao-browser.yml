@@ -52,9 +52,14 @@ jobs:
           work="$(mktemp -d)"
           trap 'rm -rf "$work"' EXIT
           psql -XqAt -d ewgest_instalacao_ci -v ON_ERROR_STOP=1 -f scripts/test-homologacao-instalacao-integridade.sql > "$work/antes"
-          pg_dump -Fc -d ewgest_instalacao_ci -f "$work/backup.dump"
-          createdb ewgest_instalacao_restore_ci
-          pg_restore --exit-on-error -d ewgest_instalacao_restore_ci "$work/backup.dump"
+          # Use the actual PostgreSQL 17 service's client, never the runner's PG16 client.
+          pg_service="${{ job.services.postgres.id }}"
+          docker exec "$pg_service" pg_dump --version
+          docker exec "$pg_service" pg_dump -U postgres -Fc -d ewgest_instalacao_ci > "$work/backup.dump"
+          docker exec "$pg_service" createdb -U postgres ewgest_instalacao_restore_ci
+          docker exec -i "$pg_service" pg_restore -U postgres --exit-on-error -d ewgest_instalacao_restore_ci < "$work/backup.dump"
           psql -XqAt -d ewgest_instalacao_restore_ci -v ON_ERROR_STOP=1 -f scripts/test-homologacao-instalacao-integridade.sql > "$work/depois"
           diff -u "$work/antes" "$work/depois"
           echo "PASS: restauração lógica, históricos e ACL de funções equivalentes"
+      - name: Verificar contrato de recuperação Auth e objetos Storage sintéticos
+        run: node scripts/test-homologacao-instalacao-recuperacao-arquivos.mjs --self-test
