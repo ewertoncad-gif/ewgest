@@ -619,9 +619,40 @@ function renderProdutividadeConferida(r){
 function abasFinanceiras(compras,dre){
  return [['contas','Contas a pagar e receber'],['caixa','Caixa e planejamento'],...(compras?[['compras','Compras e fretes']]:[]),...(dre?[['dre','DRE e equilíbrio'],['industrial','Custos e produtividade'],['obras','Rentabilidade e obras'],['diretoria','Diretoria']]:[])];
 }
+function consultasFinanceiras(aba){
+ const dre=['dre','ew_dre_consultar',false];
+ if(aba==='dre')return [dre];
+ if(aba==='compras')return [['comprasFinanceiro','ew_fin_compras_previsao',true],['fretesHistorico','ew_fin_fretes_historico',true]];
+ if(aba==='industrial')return [dre,['rateio','ew_rateio_industrial_consultar',false],['indicadores','ew_indicadores_industriais',false],['produtividade','ew_industrial_produtividade',false],['horas','ew_industrial_horas_consultar',false],['cadIndustrial','ew_industrial_cadastros_consultar',true],['movIndustrial','ew_industrial_movimentos_consultar',true]].map(x=>x[0]==='cadIndustrial'?[x[0],x[1],false]:x);
+ return [];
+}
+function abaAutorizada(key){return abasFinanceiras(comprasFinanceiro(),drePermitido()).some(x=>x[0]===key);}
+function htmlAbaFinanceira(key,r){
+ if(key==='compras')return renderComprasFinanceiro(r.comprasFinanceiro)+renderFretesHistorico(r.fretesHistorico);
+ if(key==='dre')return '<div id="corpDre">'+renderDre(r.dre)+'</div>'+renderDreMensal()+renderFechamentoDre()+renderEquilibrioReal();
+ if(key==='industrial')return '<div id="corpRateio">'+renderRateio(r.rateio)+'</div>'+renderIndicadores(r.indicadores)+renderCoberturaIndustrial(r)+renderProdutividade(r.produtividade)+renderProdutividadeConferida(r)+renderHoras(r.horas,r.produtividade,r.centros)+renderSimCusto()+renderCadIndustrial(r.cadIndustrial,r.centros)+renderMovIndustrial(r.cadIndustrial,r.movIndustrial,r.centros)+renderConferenciaMes()+renderManutencao();
+ return '';
+}
+async function carregarAbaFinanceira(key,pane){
+ if(!pane||!scope||!state||!abaAutorizada(key)||!consultasFinanceiras(key).length||pane.dataset.carregamento==='pronto'||pane.dataset.carregamento==='carregando')return;
+ const ctx=scope,r=state;const vigente=()=>valid(ctx.n,ctx.id,ctx.uid)&&state===r&&pane.isConnected&&abaAutorizada(key);
+ pane.dataset.carregamento='carregando';pane.textContent='Carregando seção…';
+ try{
+ await ensureSession();if(!vigente())return;
+ const consultar=([k,rpc,semPeriodo])=>{
+ if(!ctx.consultas.has(k)){const body=semPeriodo?{p_empresa_id:ctx.id}:{p_empresa_id:ctx.id,p_inicio:ctx.inicio,p_fim:ctx.fim};const promise=request('/rest/v1/rpc/'+rpc,{method:'POST',token:session.access_token,timeoutMs:45000,body}).then(v=>{if(k==='dre')dreCalcular(v);if(k==='rateio')rateioValidar(v);if(v==null)throw Error('Consulta indisponível.');return v;}).catch(()=>{ctx.consultas.delete(k);return null;});ctx.consultas.set(k,promise);}return ctx.consultas.get(k).then(v=>[k,v]);};
+ const resultados=await Promise.all(consultasFinanceiras(key).map(consultar));if(!vigente())return;for(const [k,v] of resultados)r[k]=v;
+ pane.innerHTML=htmlAbaFinanceira(key,r);
+ if(key==='compras'){bindFrete();bindEstornos();}
+ if(key==='dre'){bindDre();bindDreMensal();bindFechamentoDre();bindEquilibrioReal();}
+ if(key==='industrial'){bindRateio();bindSimCusto();bindCadIndustrial();bindMovIndustrial();bindConferenciaMes();bindManutencao();}
+ pane.dataset.carregamento='pronto';
+ if(resultados.some(([,v])=>v===null)){const b=document.createElement('button');b.type='button';b.className='btn secondary';b.textContent='Recarregar consultas indisponíveis';b.onclick=()=>{if(vigente()){pane.dataset.carregamento='';void carregarAbaFinanceira(key,pane);}};pane.prepend(b);}
+ }catch(err){if(vigente()){pane.dataset.carregamento='';pane.textContent='Falha ao carregar a seção. Selecione a aba novamente para tentar.';}}
+}
 function bindAbasFinanceiras(){
  const root=el('corpConteudo'),tabs=[...root.querySelectorAll('[data-corp-aba]')],panes=[...root.querySelectorAll('[data-corp-painel]')];
- const abrir=key=>{if(!tabs.some(t=>t.dataset.corpAba===key))key='contas';for(const t of tabs){const ativo=t.dataset.corpAba===key;t.setAttribute('aria-pressed',String(ativo));t.classList.toggle('primary',ativo);t.classList.toggle('secondary',!ativo);}for(const p of panes)p.style.display=p.dataset.corpPainel===key?'':'none';if(scope)abaFinanceira={id:scope.id,uid:scope.uid,key};};
+ const abrir=key=>{if(!tabs.some(t=>t.dataset.corpAba===key))key='contas';for(const t of tabs){const ativo=t.dataset.corpAba===key;t.setAttribute('aria-pressed',String(ativo));t.classList.toggle('primary',ativo);t.classList.toggle('secondary',!ativo);}for(const p of panes)p.style.display=p.dataset.corpPainel===key?'':'none';if(scope)abaFinanceira={id:scope.id,uid:scope.uid,key};void carregarAbaFinanceira(key,panes.find(p=>p.dataset.corpPainel===key));};
  for(const t of tabs)t.onclick=()=>abrir(t.dataset.corpAba);abrir(abaFinanceira&&scope&&abaFinanceira.id===scope.id&&abaFinanceira.uid===scope.uid?abaFinanceira.key:'contas');
 }
 let abaFinanceira=null;
@@ -657,14 +688,14 @@ function render(){
  '<div class="section panel"><h2>Movimentos de caixa por centro de custo</h2>'+table(['Centro','Recebimentos','Pagamentos'],r.caixa_centros.map(c=>cells([c.centro_custo,money(c.entradas_centavos),money(c.saidas_centavos)])))+
  '<p class="hint">Movimentos pagos/recebidos, não rentabilidade nem custo industrial. Documentos de obra são inicialmente classificados no centro Geral.</p></div>'+
  (drePermitido()?renderFluxoProjetado()+renderCapitalGiro():''))+
- (comprasFinanceiro()?painel('compras',renderComprasFinanceiro(r.comprasFinanceiro)+renderFretesHistorico(r.fretesHistorico)):'')+
- (drePermitido()?painel('dre','<div id="corpDre">'+renderDre(r.dre)+'</div>'+renderDreMensal()+renderFechamentoDre()+renderEquilibrioReal())+painel('industrial','<div id="corpRateio">'+renderRateio(r.rateio)+'</div>'+renderIndicadores(r.indicadores)+renderCoberturaIndustrial(r)+renderProdutividade(r.produtividade)+renderProdutividadeConferida(r)+renderHoras(r.horas,r.produtividade,r.centros)+renderSimCusto()+renderCadIndustrial(r.cadIndustrial,r.centros)+renderMovIndustrial(r.cadIndustrial,r.movIndustrial,r.centros)+renderConferenciaMes()+renderManutencao())+painel('obras',renderPlanejamentoObras()+renderRentabilidadeObra()+renderHistoricoM2Obra()+renderConclusaoObras())+painel('diretoria',renderPainelDiretoria()):'');
+ (comprasFinanceiro()?painel('compras',''):'')+
+ (drePermitido()?painel('dre','')+painel('industrial','')+painel('obras',renderPlanejamentoObras()+renderRentabilidadeObra()+renderHistoricoM2Obra()+renderConclusaoObras())+painel('diretoria',renderPainelDiretoria()):'');
  if(el('corpForm')){
   el('corpOrigem').addEventListener('change',mudarOrigem);
   el('corpForm').addEventListener('submit',criar);
  }
  for(const id of ['corpFiltroTipo','corpFiltroSituacao'])el(id).addEventListener('change',renderTitulos);
- renderTitulos();if(comprasFinanceiro())bindFrete();if(drePermitido()){bindDre();bindRateio();bindSimCusto();bindCadIndustrial();bindMovIndustrial();bindConferenciaMes();bindManutencao();bindPlanejamentoObras();bindDreMensal();bindRentabilidadeObra();bindHistoricoM2Obra();bindFluxoProjetado();bindFechamentoDre();bindEquilibrioReal();bindPainelDiretoria();bindConclusaoObras();bindCapitalGiro();}bindEstornos();bindAbasFinanceiras();
+ renderTitulos();if(drePermitido()){bindPlanejamentoObras();bindRentabilidadeObra();bindHistoricoM2Obra();bindFluxoProjetado();bindPainelDiretoria();bindConclusaoObras();bindCapitalGiro();}bindAbasFinanceiras();
 }
 function mudarOrigem(){
  const f=el('corpOrigem').value,manual=f==='MANUAL',d=state.documentos.find(x=>x.origem_tipo+'|'+x.origem_id===f);
@@ -697,13 +728,11 @@ async function abrir(){
  const i=el('corpInicio'),f=el('corpFim');if(!f.value)f.value=todayLocal();if(!i.value)i.value=f.value.slice(0,7)+'-01';
  if(!i.value||!f.value||i.value>f.value){el('corpStatus').textContent='Informe um período válido.';return;}
  const n=++seq,id=currentCompany.id,uid=currentUser?.id;
- scope={id,uid,n};el('corpStatus').textContent='Consultando títulos e baixas…';
+ scope={id,uid,n,inicio:i.value,fim:f.value,consultas:new Map()};el('corpStatus').textContent='Consultando títulos e baixas…';
  try{await ensureSession();if(!valid(n,id,uid))return;
   const body={p_empresa_id:id,p_inicio:i.value,p_fim:f.value},args={method:'POST',token:session.access_token,timeoutMs:45000,body};
-  const [r,dre,rateio,indicadores,compras,produtividade,fretes,horas,cadIndustrial,movIndustrial]=await Promise.all([request('/rest/v1/rpc/ew_fin_empresa_consultar',args),drePermitido()?request('/rest/v1/rpc/ew_dre_consultar',args).catch(()=>null):null,drePermitido()?request('/rest/v1/rpc/ew_rateio_industrial_consultar',args).catch(()=>null):null,drePermitido()?request('/rest/v1/rpc/ew_indicadores_industriais',args).catch(()=>null):null,comprasFinanceiro()?request('/rest/v1/rpc/ew_fin_compras_previsao',{...args,body:{p_empresa_id:id}}).catch(()=>null):null,drePermitido()?request('/rest/v1/rpc/ew_industrial_produtividade',args).catch(()=>null):null,comprasFinanceiro()?request('/rest/v1/rpc/ew_fin_fretes_historico',{...args,body:{p_empresa_id:id}}).catch(()=>null):null,drePermitido()?request('/rest/v1/rpc/ew_industrial_horas_consultar',args).catch(()=>null):null,drePermitido()?request('/rest/v1/rpc/ew_industrial_cadastros_consultar',args).catch(()=>null):null,drePermitido()?request('/rest/v1/rpc/ew_industrial_movimentos_consultar',{...args,body:{p_empresa_id:id}}).catch(()=>null):null]);
-  if(!valid(n,id,uid))return;state=validate(r);state.dre=drePermitido()?dre:null;
-  if(state.dre){try{dreCalcular(state.dre);}catch(e){state.dre=null;}}
-  state.movIndustrial=drePermitido()?movIndustrial:null;state.cadIndustrial=drePermitido()?cadIndustrial:null;state.fretesHistorico=comprasFinanceiro()?fretes:null;state.horas=drePermitido()?horas:null;state.comprasFinanceiro=comprasFinanceiro()?compras:null;state.produtividade=drePermitido()?produtividade:null;state.indicadores=drePermitido()?indicadores:null;state.rateio=drePermitido()?rateio:null;if(state.rateio){try{rateioValidar(state.rateio);}catch(e){state.rateio=null;}}
+  const r=await request('/rest/v1/rpc/ew_fin_empresa_consultar',args);
+  if(!valid(n,id,uid))return;state=validate(r);
   render();el('corpStatus').textContent='Consulta concluída.';
  }catch(e){if(valid(n,id,uid)){state=null;el('corpConteudo').replaceChildren();el('corpStatus').textContent='Não foi possível carregar o financeiro: '+e.message;}}
 }
