@@ -40,16 +40,27 @@ WITH ativos AS (
  coalesce(bool_and(coalesce(e.destino_tipo='PRODUCAO' AND e.destino_id=c.obra_id AND e.destino_galpao=c.local_estoque AND l.evidencia AND e.custo_centavos>=0,false)),false) valido
  FROM c LEFT JOIN ew_compras_interna.custo_eventos e ON e.empresa_id=c.empresa_id AND e.operacao_id=c.operacao_custo AND e.estornado_em IS NULL LEFT JOIN ativos l ON l.empresa_id=e.empresa_id AND l.lote_id=e.lote_id
  GROUP BY c.movimento_id,c.empresa_id,c.quantidade,c.mid,c.quantidade_delta,c.origem
+), eventos_divergentes AS (
+ SELECT e.empresa_id,e.lote_id,e.evento_id
+ FROM ew_compras_interna.custo_eventos e
+ LEFT JOIN ativos l ON l.empresa_id=e.empresa_id AND l.lote_id=e.lote_id
+ LEFT JOIN ew_compras_interna.custo_fragmentos f ON f.empresa_id=e.empresa_id AND f.lote_id=e.lote_id AND f.fragmento_id=e.fragmento_origem
+ WHERE e.estornado_em IS NULL AND (
+ l.lote_id IS NULL OR f.fragmento_id IS NULL OR l.quantidade<=0 OR e.quantidade IS NULL OR e.quantidade<=0
+ OR f.inicio IS NULL OR f.fim IS NULL OR f.inicio<0 OR f.fim>l.quantidade OR f.fim<=f.inicio OR e.quantidade>f.fim-f.inicio
+ OR e.custo_centavos IS DISTINCT FROM (round(l.custo_centavos::numeric*(f.inicio+e.quantidade)/nullif(l.quantidade,0))-round(l.custo_centavos::numeric*f.inicio/nullif(l.quantidade,0)))::bigint
+ )
 ), totais AS (
  SELECT (SELECT count(*) FROM m) movimentos,
  (SELECT count(*) FROM m LEFT JOIN public.obras o ON o.id=m.obra_id AND o.empresa_id=m.empresa_id WHERE m.obra_id IS NOT NULL AND o.id IS NULL) vinculos_obra_invalidos,
  (SELECT count(*) FROM ativos) lotes_ativos,
  (SELECT count(*) FROM ativos WHERE NOT evidencia) lotes_sem_evidencia,
  (SELECT count(*) FROM saldos WHERE n=0 OR falhas>0 OR qtd<>quantidade OR cents<>custo_centavos) lotes_sem_conservacao,
+ (SELECT count(*) FROM eventos_divergentes) eventos_sem_conservacao,
  (SELECT count(*) FROM c) consumos_ativos,
  (SELECT count(*) FROM ev WHERE mid IS NULL OR quantidade_delta IS NULL OR origem IS NULL OR origem NOT IN ('PLANO_CORTE','PLANO_CORTE_LOTE') OR quantidade<>-quantidade_delta OR qtd<>quantidade OR NOT valido) consumos_divergentes
 )
-SELECT *, CASE WHEN vinculos_obra_invalidos+lotes_sem_evidencia+lotes_sem_conservacao+consumos_divergentes>0 THEN 'DIVERGENCIA' WHEN movimentos=0 OR lotes_ativos=0 OR consumos_ativos=0 THEN 'SEM_AMOSTRA_COMPLETA' ELSE 'SEM_DIVERGENCIAS_NOS_CRITERIOS' END resultado FROM totais;
+SELECT *, CASE WHEN vinculos_obra_invalidos+lotes_sem_evidencia+lotes_sem_conservacao+eventos_sem_conservacao+consumos_divergentes>0 THEN 'DIVERGENCIA' WHEN movimentos=0 OR lotes_ativos=0 OR consumos_ativos=0 THEN 'SEM_AMOSTRA_COMPLETA' ELSE 'SEM_DIVERGENCIAS_NOS_CRITERIOS' END resultado FROM totais;
 
 CREATE FUNCTION public.test_esperar(esperado text) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE v text; BEGIN SELECT resultado INTO v FROM public.test_preflight; IF v IS DISTINCT FROM esperado THEN RAISE EXCEPTION 'Esperado %, obtido %',esperado,v; END IF;END $$;
