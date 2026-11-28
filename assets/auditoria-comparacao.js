@@ -30,5 +30,13 @@ function comparar(anterior,atual){
  }
  return linhas;
 }
+function compararReferencias(x,y){
+ if(!x||!y||x.chave!==y.chave||x.grupo!==y.grupo||x.descricao!==y.descricao||x.registros<=0||y.registros<=0||x.evidencia_versao!==1||y.evidencia_versao!==1||x.evidencia_completa!==true||y.evidencia_completa!==true)return null;
+ const validar=z=>Array.isArray(z.referencias)&&z.referencias.length<=50&&z.referencias.length===z.divergencias&&z.referencias.every(i=>typeof i==='string'&&i.length>0)&&new Set(z.referencias).size===z.referencias.length;
+ if(!validar(x)||!validar(y))return null;
+ const a=new Set(x.referencias),b=new Set(y.referencias);
+ return {novas:[...b].filter(i=>!a.has(i)),persistentes:[...b].filter(i=>a.has(i)),nao_constam:[...a].filter(i=>!b.has(i))};
+}
+window.ewCompararReferenciasAuditoria=compararReferencias;
 window.ewCompararAuditorias=comparar;
 })();
