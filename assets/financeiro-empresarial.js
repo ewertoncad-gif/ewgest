@@ -80,20 +80,44 @@ const signed=n=>(n/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'}
 function renderManutencao(){
  return '<details class="panel section"><summary>Conciliação de manutenção com o financeiro</summary><p class="hint">Vincule o custo informado no almoxarifado a uma conta existente, classificada como custo indireto ou serviço direto, da mesma fábrica e competência. Não cria pagamento, título ou novo custo na DRE.</p><form id="corpManutMes"><label>Competência<input id="manutMes" type="month" value="'+esc(todayLocal().slice(0,7))+'" max="'+esc(todayLocal().slice(0,7))+'" required></label><button type="submit" class="btn secondary">Conferir manutenção</button></form><div id="manutResultado" role="status"></div></details>';
 }
+function manutencaoPaginacao(r,offset,limite){
+ const p=r?.paginacao;
+ if(!p||p.offset!==offset||p.limite!==limite||p.historico_da_pagina!==true)throw Error('Resposta paginada incompatível.');
+ const total=cents(p.total_ocorrencias);
+ if(r.ocorrencias.length!==Math.min(limite,Math.max(0,total-offset)))throw Error('Quantidade da página não confere.');
+ const ids=new Set(r.ocorrencias.map(x=>x.id));
+ if(ids.size!==r.ocorrencias.length||r.historico.some(x=>!ids.has(x.ocorrencia_id)))throw Error('Histórico ou ocorrências da página inconsistentes.');
+ return {total,offset,limite,anterior:Math.max(0,offset-limite),proxima:offset+limite,temAnterior:offset>0,temProxima:offset+limite<total};
+}
+function manutencaoNavegador(p){
+ if(!p)return '';
+ return '<div class="topactions"><button type="button" class="btn secondary" id="manutAnterior" '+(p.temAnterior?'':'disabled')+'>Anterior</button><span aria-live="polite">'+(p.total&&p.offset<p.total?String(p.offset+1)+'–'+String(Math.min(p.total,p.offset+p.limite)):'0')+' de '+String(p.total)+'</span><button type="button" class="btn secondary" id="manutProxima" '+(p.temProxima?'':'disabled')+'>Próxima</button><button type="button" class="btn secondary" id="manutAtualizar">Atualizar</button></div><p class="hint">Totais de toda a competência. O histórico abaixo corresponde à página. Alterações de outros usuários podem deslocar registros; atualize para reiniciar a conferência.</p>';
+}
 function bindManutencao(){
  const form=el('corpManutMes');if(!form)return;
- form.onsubmit=async ev=>{ev.preventDefault();if(!drePermitido()||!scope)return;const ctx=scope,mes=el('manutMes').value,out=el('manutResultado'),btn=form.querySelector('button[type=submit]');if(!mes||mes>todayLocal().slice(0,7))return;
+ let solicitacao=0;
+ const consultar=async(offset=0)=>{
+ if(!drePermitido()||!scope)return;
+ const ctx=scope,mes=el('manutMes').value,out=el('manutResultado'),btn=form.querySelector('button[type=submit]'),ticket=++solicitacao,paginado=state?.manutencao_paginada_versao===1,limite=50;
+ if(!mes||mes>todayLocal().slice(0,7))return;
+ const atual=()=>ticket===solicitacao&&valid(ctx.n,ctx.id,ctx.uid)&&out.isConnected&&el('manutMes').value===mes&&drePermitido();
  btn.disabled=true;out.textContent='Consultando…';
  try{await ensureSession();if(!valid(ctx.n,ctx.id,ctx.uid))return;
- const r=await request('/rest/v1/rpc/ew_manutencao_conciliar_consultar',{method:'POST',token:session.access_token,timeoutMs:45000,body:{p_empresa_id:ctx.id,p_competencia:mes+'-01'}});
- if(!valid(ctx.n,ctx.id,ctx.uid)||!out.isConnected||el('manutMes').value!==mes)return;if(!r||!['ocorrencias','titulos','historico'].every(k=>Array.isArray(r[k]))||cents(r.total_centavos)!==cents(r.conciliado_centavos)+cents(r.pendente_centavos))throw Error('Resposta de conciliação inválida.');
+ if(!atual())return;
+ const r=await request('/rest/v1/rpc/'+(paginado?'ew_manutencao_conciliar_pagina':'ew_manutencao_conciliar_consultar'),{method:'POST',token:session.access_token,timeoutMs:45000,body:{p_empresa_id:ctx.id,p_competencia:mes+'-01',...(paginado?{p_limite:limite,p_offset:offset}:{})}});
+ if(!atual())return;if(!r||!['ocorrencias','titulos','historico'].every(k=>Array.isArray(r[k]))||cents(r.total_centavos)!==cents(r.conciliado_centavos)+cents(r.pendente_centavos))throw Error('Resposta de conciliação inválida.');
+ const pagina=paginado?manutencaoPaginacao(r,offset,limite):null;
+ if(pagina&&offset>0&&offset>=pagina.total){void consultar(0);return;}
  const edit=dreEditar(),estornar=edit&&temPermissao('financeiro.cancelar_despesas');
- out.innerHTML='<div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))">'+kpi('Manutenção informada',money(r.total_centavos))+kpi('Conciliada com título',money(r.conciliado_centavos))+kpi('A conferir / revisar',money(r.pendente_centavos))+'</div>'+
+ out.innerHTML=manutencaoNavegador(pagina)+'<div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))">'+kpi('Manutenção informada',money(r.total_centavos))+kpi('Conciliada com título',money(r.conciliado_centavos))+kpi('A conferir / revisar',money(r.pendente_centavos))+'</div>'+
  table(['Item','Local','Custo','Situação','Título','Ação'],r.ocorrencias.map(x=>'<tr>'+[x.codigo+' · '+x.nome,x.local||'A atribuir',money(x.custo_centavos),x.situacao,x.titulo||'—'].map(v=>'<td>'+esc(v)+'</td>').join('')+'<td>'+(x.conciliacao_id&&estornar?'<button type="button" class="btn secondary" data-manut-estorno="'+esc(x.conciliacao_id)+'">Estornar vínculo</button>':!x.conciliacao_id&&edit?'<button type="button" class="btn secondary" data-manut-vincular="'+esc(x.id)+'">Vincular</button>':'')+'</td></tr>'))+'<div id="manutVinculo"></div><h3>Histórico de vínculos</h3>'+table(['Item','Título','Valor','Justificativa','Situação'],r.historico.map(x=>cells([r.ocorrencias.find(o=>o.id===x.ocorrencia_id)?.codigo||x.ocorrencia_id,r.titulos.find(t=>t.id===x.titulo_id)?.descricao||x.titulo_id,money(x.valor_centavos),x.motivo,x.estornado_em?'Estornado · '+x.estorno_motivo:'Ativo'])));
+ if(pagina){el('manutAnterior').onclick=()=>{if(atual()&&pagina.temAnterior)void consultar(pagina.anterior);};el('manutProxima').onclick=()=>{if(atual()&&pagina.temProxima)void consultar(pagina.proxima);};el('manutAtualizar').onclick=()=>{if(atual())void consultar(0);};}
  for(const b of out.querySelectorAll('[data-manut-vincular]'))b.onclick=()=>{if(!valid(ctx.n,ctx.id,ctx.uid)||!dreEditar())return;const o=r.ocorrencias.find(x=>x.id===b.dataset.manutVincular);if(!o)return;const ts=r.titulos.filter(t=>t.local_id===o.local_id&&cents(t.saldo_centavos)>=cents(o.custo_centavos));const p=el('manutVinculo');p.innerHTML=ts.length?'<form id="manutVincularForm"><h3>'+esc(o.codigo+' · '+o.nome)+'</h3><label>Título compatível<select id="manutTitulo" required>'+option('','Selecione')+ts.map(t=>option(t.id,t.descricao+' · saldo '+money(t.saldo_centavos))).join('')+'</select></label><label>Justificativa<input id="manutMotivo" required minlength="5" maxlength="400"></label><button type="submit" class="btn primary">Confirmar vínculo de '+esc(money(o.custo_centavos))+'</button></form>':'<p class="hint">Nenhum título classificado disponível com saldo e fábrica compatíveis. Cadastre/classifique o documento real no financeiro primeiro.</p>';if(el('manutVincularForm'))el('manutVincularForm').onsubmit=e=>{e.preventDefault();if(!valid(ctx.n,ctx.id,ctx.uid)||!dreEditar())return;const tid=el('manutTitulo').value,m=el('manutMotivo').value.trim();if(ts.some(t=>t.id===tid)&&m.length>=5)void gravar('ew_manutencao_conciliar',{p_ocorrencia_id:o.id,p_titulo_id:tid,p_motivo:m},e.currentTarget.querySelector('button'),'Vínculo de manutenção registrado.');};};
  for(const b of out.querySelectorAll('[data-manut-estorno]'))b.onclick=()=>{if(!valid(ctx.n,ctx.id,ctx.uid)||!dreEditar()||!temPermissao('financeiro.cancelar_despesas'))return;const m=window.prompt('Justificativa do estorno do vínculo:')?.trim();if(m&&m.length>=5&&m.length<=400&&window.confirm('Estornar somente o vínculo? O título e a DRE não serão alterados.'))void gravar('ew_manutencao_estornar_conciliacao',{p_conciliacao_id:b.dataset.manutEstorno,p_motivo:m},b,'Vínculo estornado.');};
- }catch(e){if(out.isConnected)out.textContent=e.message;}finally{if(btn.isConnected)btn.disabled=false;}
- };el('manutMes').onchange=()=>el('manutResultado').replaceChildren();
+ }catch(e){if(atual())out.textContent=e.message;}finally{if(ticket===solicitacao&&btn.isConnected)btn.disabled=false;}
+ };
+ form.onsubmit=ev=>{ev.preventDefault();void consultar(0);};
+ el('manutMes').onchange=()=>{solicitacao++;form.querySelector('button[type=submit]').disabled=false;el('manutResultado').replaceChildren();};
 }
 function planejamentoObra(x){
  const rec=cents(x.real_receita),mat=cents(x.real_material),ind=cents(x.real_industrial),real=rec-mat-ind,tem=Number(x.versao)>0;
