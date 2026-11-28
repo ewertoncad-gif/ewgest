@@ -10,6 +10,8 @@ on:
       - 'scripts/test-homologacao-dre-custos.sql'
       - 'database/test_support/20261128_proposta_homologacao_rateio_rentabilidade_fechamento.sql'
       - 'scripts/test-homologacao-rateio-rentabilidade-fechamento.sql'
+      - 'database/test_support/20261128_proposta_homologacao_guardas_estoque_financeiro.sql'
+      - 'scripts/test-homologacao-guardas-estoque-financeiro.sql'
       - '.github/workflows/homologacao-base-financeira.yml'
 jobs:
   base:
@@ -48,3 +50,8 @@ jobs:
         env:
           PGPASSWORD: fixture_only
         run: psql -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-rateio-rentabilidade-fechamento.sql
+
+      - name: Validar guardas de estoque e faturamento
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-guardas-estoque-financeiro.sql
