@@ -1,0 +1,17 @@
+# Gate de implantação piloto GVG — custos e recuperação
+
+## Evidências de 28/11/2026
+- Projeto de homologação ativo (ACTIVE_HEALTHY), sem confirmação de restauração recente.
+- Consulta agregada `scripts/homologacao-conciliacao-custos-preflight.sql` executada somente em homologação: 0 movimentos, 0 lotes ativos e 0 consumos integrados. Resultado SEM_AMOSTRA_COMPLETA, não aprovação.
+- Workflow `.github/workflows/backup.yml` configura dump de papéis, esquema e dados, criptografia AES256, verificação de leitura do arquivo e retenção de 30 dias. A configuração não comprova execução recente ou restauração. A interface disponível não lista as execuções agendadas/push; nenhuma cópia foi baixada ou restaurada. Verificar no Actions do repositório e no painel Supabase, sem compartilhar segredos.
+- PR #186 permanece bloqueado; não executar sua migração.
+
+## Critérios mínimos para o piloto
+1. Identificar backup da homologação anterior às mudanças: ambiente de origem, data/hora, execução concluída, artefato criptografado não expirado e responsável pela chave. Confirmar escopo de Auth e objetos do Storage separadamente; dump SQL não inclui necessariamente arquivos.
+2. Restaurar em destino isolado autorizado, sem sobrescrever produção ou a homologação atual. Conferir schema, funções, ACL, RLS, contagens e fluxos essenciais; documentar tempo de recuperação e perda aceitável acordados com responsável. Nenhuma restauração realizada nesta etapa.
+3. Aprovar PRs #190/#191/#192 no escopo real; resolver o gate #186 pelos meios autorizados. Comparar catálogo e dependências, sem copiar flags automaticamente.
+4. Executar uma obra sintética: 10 barras a R$100; receber 6+4, transferir 4 e devolver 1, consumir 2, verificar conservação de R$1000, custo reconhecido R$200 quando houver evidência e faturamento correspondente. Confirmar que transferência não gera novo custo; estorno preserva histórico e restaura saldo correto. Em seguida, faturar e cancelar respeitando lastro, conciliar DRE e rentabilidade. Valores são critérios de ensaio, não dados GVG.
+5. Executar o preflight antes/depois, exigindo amostra não vazia e zero divergências nos critérios. Verificar explicitamente estornos parciais e vínculos entre empresas, lotes e movimentos; o diagnóstico não prova todos os fluxos e não substitui testes de RPC, permissões ou conciliação de títulos.
+6. Validar oito níveis com contas sintéticas, sem alterar configurações atuais; registrar os impedimentos dos níveis 05/06 para DRE. Obter aceite dos responsáveis antes de piloto com dados reais. Se houver falha, interromper implantação, preservar evidências e seguir recuperação autorizada.
+
+Este PR contém apenas consulta de leitura e documentação, sem alteração de aplicação ou banco. Reversão: remover arquivos via revert; nenhuma migração a reverter.
