@@ -11,7 +11,7 @@ ROLLBACK;
 BEGIN;
 UPDATE ew_compras_interna.custo_eventos SET custo_centavos=custo_centavos+1;
 SELECT public.test_esperar('DIVERGENCIA');
-DO $BEGIN IF (SELECT eventos_sem_conservacao FROM public.test_preflight)<>1 THEN RAISE EXCEPTION 'Evento com centavo divergente não detectado';END IF;END$;
+DO $evento$BEGIN IF (SELECT eventos_sem_conservacao FROM public.test_preflight)<>1 THEN RAISE EXCEPTION 'Evento com centavo divergente não detectado';END IF;END$evento$;
 ROLLBACK;
 BEGIN;
 UPDATE ew_compras_interna.custo_eventos SET fragmento_origem=gen_random_uuid();
