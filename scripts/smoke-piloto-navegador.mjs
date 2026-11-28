@@ -19,13 +19,16 @@ assert.ok(rel.startsWith('..')||isAbsolute(rel),'Credenciais externas ao Git.');
 const info=await lstat(path);assert.ok(info.isFile()&&!info.isSymbolicLink());
 if(process.platform!=='win32')assert.equal(info.mode&0o077,0,'Permissões do arquivo de credenciais excessivas.');
 const accounts=(await readFile(path,'utf8')).trim().split(/\r?\n/).map(JSON.parse);
-assert.equal(accounts.length,11);
+const args=process.argv.slice(2);
+assert.ok(args.length===0||(args.length===1&&args[0]==='--admins-only'),'Modo de teste desconhecido.');
+const adminsOnly=args.length===1;
+assert.equal(accounts.length,adminsOnly?2:11);
 const company=accounts[0].empresa_id;
-assert.deepEqual(accounts.filter(x=>x.empresa_id===company).map(x=>x.nivel).sort((a,b)=>a-b),[1,2,3,4,5,6,7,8,9,10]);
+assert.deepEqual(accounts.filter(x=>x.empresa_id===company).map(x=>x.nivel).sort((a,b)=>a-b),adminsOnly?[1]:[1,2,3,4,5,6,7,8,9,10]);
 assert.equal(new Set(accounts.map(x=>x.empresa_id)).size,2);
 const secondary=accounts.filter(x=>x.empresa_id!==company);
 assert.equal(secondary.length,1);assert.equal(secondary[0].nivel,1);
-assert.equal(new Set(accounts.map(x=>x.id)).size,11);
+assert.equal(new Set(accounts.map(x=>x.id)).size,accounts.length);
 const mimes={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp'};
 const server=createServer(async(req,res)=>{
  try{
@@ -84,6 +87,6 @@ try{
    console.log('PASS navegador: empresa '+(x.empresa_id===company?'A':'B')+', nível interno '+x.nivel);
   }finally{await context.close();}
  }
- console.log('PASS: navegador real + Auth/PostgREST do projeto de homologação; sem expedição ou emissão fiscal.');
+ console.log(adminsOnly?'PASS PARCIAL: navegador real, administradores A/B; demais níveis não homologados.':'PASS: navegador real + Auth/PostgREST do projeto de homologação; sem expedição ou emissão fiscal.');
 }catch{console.error('Smoke test interrompido. Consulte o navegador em ambiente autorizado; não foram gravados tokens, senhas ou screenshots.');process.exitCode=1;}
 finally{await browser?.close();await new Promise(r=>server.close(r));}
