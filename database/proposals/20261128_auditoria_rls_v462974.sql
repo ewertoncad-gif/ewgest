@@ -41,8 +41,7 @@ BEGIN
       CASE WHEN t='ew_fornecedores' THEN '''cadastros.editar''::text))' ELSE '''estoque.gerenciar_locais''::text))' END
     THEN
       EXECUTE format('ALTER POLICY %I ON public.%I WITH CHECK (%s)',antiga,t,replace(p.with_check,'auth.uid()','(SELECT auth.uid())'));
-    ELSIF p.with_check NOT LIKE '((criado_por = ( SELECT auth.uid()%'
-    THEN RAISE EXCEPTION 'Expressão de cadastro divergente: %',t;
+    ELSE RAISE EXCEPTION 'Expressão de cadastro divergente: %',t;
     END IF;
   END LOOP;
 END $$;
