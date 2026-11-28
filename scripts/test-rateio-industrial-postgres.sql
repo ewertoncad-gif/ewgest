@@ -482,3 +482,26 @@ DO $$ DECLARE e uuid:='00000000-0000-0000-0000-000000000001';r jsonb; BEGIN
  IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'historico') x WHERE x->>'local' IS NOT NULL AND (x->>'custo_centavos')::bigint=12345) THEN RAISE EXCEPTION 'Local histórico ausente';END IF;
 END $$;
 SELECT 'OK: local histórico da manutenção' AS resultado;
+
+\ir ../database/proposals/20261128_metas_custo_obra_v462965.sql
+SET test.perm='yes';
+DO $$
+DECLARE e uuid:='00000000-0000-0000-0000-000000000001';o uuid;op uuid:=gen_random_uuid();r jsonb;negado boolean;
+BEGIN
+ SELECT id INTO o FROM public.obras WHERE empresa_id=e AND codigo='A';
+ r:=public.ew_meta_custo_obra_consultar(e,'2026-11-01');
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'obras') x WHERE x->>'id'=o::text AND (x->>'versao')::int=0 AND x->>'prev_receita' IS NULL) THEN RAISE EXCEPTION 'obra sem meta deveria estar sem previsão';END IF;
+ PERFORM public.ew_meta_custo_obra_salvar(e,op,o,'2026-11-01',0,10000,2000,3000,'Previsão inicial');
+ r:=public.ew_meta_custo_obra_salvar(e,op,o,'2026-11-01',0,10000,2000,3000,'Previsão inicial');
+ IF NOT (r->>'repetido')::boolean THEN RAISE EXCEPTION 'duplicidade';END IF;
+ negado:=false;BEGIN PERFORM public.ew_meta_custo_obra_salvar(e,gen_random_uuid(),o,'2026-11-01',0,10000,2000,3000,'Meta desatualizada');EXCEPTION WHEN OTHERS THEN negado:=SQLERRM LIKE 'Meta alterada%';END;
+ IF NOT negado THEN RAISE EXCEPTION 'versão desatualizada aceita';END IF;
+ PERFORM public.ew_meta_custo_obra_salvar(e,gen_random_uuid(),o,'2026-11-01',1,12000,2500,3000,'Revisão da meta');
+ r:=public.ew_meta_custo_obra_consultar(e,'2026-11-01');
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'obras') x WHERE x->>'id'=o::text AND (x->>'versao')::int=2 AND (x->>'prev_receita')::bigint=12000 AND (x->>'real_receita')::bigint=10000) THEN RAISE EXCEPTION 'previsão ou realizado incorreto %',r;END IF;
+ IF (SELECT count(*) FROM ew_financeiro_interna.metas_custo_obra WHERE empresa_id=e AND obra_id=o)<>2 THEN RAISE EXCEPTION 'histórico perdido';END IF;
+ IF has_function_privilege('anon','public.ew_meta_custo_obra_consultar(uuid,date)','EXECUTE') OR has_table_privilege('authenticated','ew_financeiro_interna.metas_custo_obra','SELECT') THEN RAISE EXCEPTION 'acesso indevido';END IF;
+ negado:=false;BEGIN PERFORM public.ew_meta_custo_obra_consultar(gen_random_uuid(),'2026-11-01');EXCEPTION WHEN OTHERS THEN negado:=true;END;
+ IF NOT negado THEN RAISE EXCEPTION 'acesso cruzado';END IF;
+END $$;
+SELECT 'OK: metas mensais, histórico versionado, realizado e isolamento' AS resultado;
