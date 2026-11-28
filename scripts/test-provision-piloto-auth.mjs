@@ -8,5 +8,7 @@ const wrong=spawnSync(process.execPath,[path],{env:{...process.env,EWGEST_PILOT_
 assert.notEqual(wrong.status,0);
 assert.match(wrong.stderr,/Somente projeto isolado/);
 const content=await readFile(path,'utf8');
-assert.ok(content.includes('/auth/v1/admin/users')&&content.includes("'wx',0o600")&&!/INSERT INTO auth\\.users/i.test(content.replace(/\\/\\/[^\\n]*/g,'')));
+const executable=content.split('\n').filter(line=>!line.trimStart().startsWith('//')).join('\n');
+assert.ok(content.includes('/auth/v1/admin/users')&&content.includes("'wx',0o600"));
+assert.doesNotMatch(executable,/\bINSERT\s+INTO\s+auth\s*\.\s*users\b/i,'Auth deve ser criado pela API administrativa, não por SQL.');
 console.log('PASS: validação estática do provisionador, bloqueio do projeto de produção, sem criação real nesta fixture.');
