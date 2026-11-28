@@ -5,6 +5,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 psql -X -v ON_ERROR_STOP=1 -f scripts/test-homologacao-coordenacao-sessoes-setup.sql
 psql -X -v ON_ERROR_STOP=1 -f scripts/test-homologacao-coordenacao-sessoes-validacoes.sql
+psql -X -v ON_ERROR_STOP=1 -f scripts/test-homologacao-diario-sessoes-integrados.sql
 e=00000000-0000-0000-0000-000000000001
 u=00000000-0000-0000-0000-000000000011
 admin="set test.uid='00000000-0000-0000-0000-000000000010'; set test.session_id='00000000-0000-0000-0000-000000000099'; set statement_timeout='15s';"
