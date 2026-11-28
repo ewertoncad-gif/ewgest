@@ -4,6 +4,7 @@ on:
     paths:
       - 'database/test_support/20261128_fixture_cancelamento_romaneio_vigente.sql'
       - 'database/test_support/20261128_proposta_guard_romaneio_legado.sql'
+      - 'database/test_support/20261128_proposta_guard_romaneio_lastro_alternativo.sql'
       - 'scripts/test-lastros-romaneios-legados.sql'
       - '.github/workflows/homologacao-lastros-romaneios-legados.yml'
 jobs:
