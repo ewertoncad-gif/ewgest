@@ -18,8 +18,9 @@ GRANT SELECT ON public.usuarios_login TO authenticated;
 INSERT INTO public.empresas VALUES('00000000-0000-0000-0000-000000000001'),('00000000-0000-0000-0000-000000000002');
 INSERT INTO auth.users SELECT ('00000000-0000-0000-0000-0000000000'||lpad(n::text,2,'0'))::uuid FROM generate_series(10,29) n;
 -- Demonstra que o guard recusa uma base preenchida sem apagar ou inventar datas.
-SAVEPOINT preenchido;
+SAVEPOINT antes_legado;
 INSERT INTO public.usuarios_login(usuario_id,empresa_id,perfil,login,nome) VALUES('00000000-0000-0000-0000-000000000010','00000000-0000-0000-0000-000000000001','consulta','legado','Legado');
+SAVEPOINT preenchido;
 \set ON_ERROR_STOP off
 \ir ../database/test_support/20261128_proposta_homologacao_cadastro_login.sql
 \set erro_guard :ERROR
@@ -30,6 +31,12 @@ ROLLBACK TO SAVEPOINT preenchido;
  \echo 'ERRO: guard permitiu cadastro preenchido'
  SELECT 1/0;
 \endif
+DO $preservado$
+BEGIN
+ IF (SELECT count(*) FROM public.usuarios_login WHERE login='legado' AND nome='Legado' AND nivel_acesso=8)<>1 THEN RAISE EXCEPTION 'Cadastro legado não preservado';END IF;
+ IF EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='usuarios_login' AND column_name IN ('login_chave','excluido_por','criado_em','atualizado_em')) THEN RAISE EXCEPTION 'Alteração parcial em cadastro preenchido';END IF;
+END;$preservado$;
+ROLLBACK TO SAVEPOINT antes_legado;
 \ir ../database/test_support/20261128_proposta_homologacao_cadastro_login.sql
 DO $test$
 DECLARE e uuid:='00000000-0000-0000-0000-000000000001';e2 uuid:='00000000-0000-0000-0000-000000000002';u uuid:='00000000-0000-0000-0000-000000000010';v uuid:='00000000-0000-0000-0000-000000000011';a uuid:='00000000-0000-0000-0000-000000000012';l text;nm text;pr text;negado boolean; n int;
@@ -54,11 +61,19 @@ BEGIN
  IF NOT negado THEN RAISE EXCEPTION 'Usuário duplicado permitido';END IF;
  INSERT INTO public.usuarios_login(usuario_id,empresa_id,perfil,login,nome) VALUES(v,e2,'consulta','distinto','Pessoa Dois');
  IF NOT EXISTS(SELECT 1 FROM public.usuarios_login WHERE usuario_id=v AND nivel_acesso=8) THEN RAISE EXCEPTION 'Nível padrão alterado';END IF;
+ -- Colisão por edição deve preservar o cadastro existente e seus metadados.
+ negado:=false;BEGIN UPDATE public.usuarios_login SET login='TESTE   LOGIN' WHERE usuario_id=v;EXCEPTION WHEN unique_violation THEN negado:=true;END;
+ IF NOT negado OR NOT EXISTS(SELECT 1 FROM public.usuarios_login WHERE usuario_id=v AND login='distinto' AND login_chave='distinto' AND nivel_acesso=8) THEN RAISE EXCEPTION 'Edição duplicada alterou cadastro';END IF;
+ UPDATE public.usuarios_login SET login='Outro  Login',atualizado_em=criado_em+interval '1 second' WHERE usuario_id=v;
+ IF NOT EXISTS(SELECT 1 FROM public.usuarios_login WHERE usuario_id=v AND login_chave='outro login' AND atualizado_em=criado_em+interval '1 second' AND nivel_acesso=8) THEN RAISE EXCEPTION 'Edição perdeu normalização ou histórico';END IF;
+ UPDATE public.usuarios_login SET login='distinto',atualizado_em=criado_em+interval '2 seconds' WHERE usuario_id=v;
+
  negado:=false;BEGIN UPDATE public.usuarios_login SET excluido_por=gen_random_uuid() WHERE usuario_id=v;EXCEPTION WHEN foreign_key_violation THEN negado:=true;END;
  IF NOT negado THEN RAISE EXCEPTION 'Autoria inexistente permitida';END IF;
  UPDATE public.usuarios_login SET ativo=false,excluido_em=now(),excluido_por=a WHERE usuario_id=v;
  negado:=false;BEGIN DELETE FROM auth.users WHERE id=v;EXCEPTION WHEN foreign_key_violation THEN negado:=true;END;
  IF NOT negado THEN RAISE EXCEPTION 'Exclusão física de usuário vinculado permitida';END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.usuarios_login WHERE usuario_id=v AND empresa_id=e2 AND NOT ativo AND excluido_em IS NOT NULL AND excluido_por=a AND login_chave='distinto' AND nivel_acesso=8) THEN RAISE EXCEPTION 'Histórico da exclusão lógica não preservado';END IF;
  negado:=false;BEGIN INSERT INTO public.usuarios_login(usuario_id,empresa_id,perfil,login,nome) VALUES(a,e,'consulta','DISTINTO','Pessoa Tres');EXCEPTION WHEN unique_violation THEN negado:=true;END;
  IF NOT negado THEN RAISE EXCEPTION 'Login de cadastro excluído reutilizado';END IF;
  IF NOT has_table_privilege('authenticated','public.usuarios_login','SELECT') OR has_table_privilege('authenticated','public.usuarios_login','INSERT,UPDATE,DELETE,TRUNCATE') OR has_table_privilege('anon','public.usuarios_login','SELECT,INSERT,UPDATE,DELETE,TRUNCATE') THEN RAISE EXCEPTION 'ACL alterada';END IF;
