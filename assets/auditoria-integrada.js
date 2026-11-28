@@ -78,6 +78,34 @@ function painelComparacao(out,historico){
  }
  anterior.addEventListener('change',renderComparacao);atual.addEventListener('change',renderComparacao);box.append(titulo,form,resultado);out.append(box);renderComparacao();
 }
+function painelTratamento(d,h,x,c){
+ const details=document.createElement('details'),s=document.createElement('summary'),out=document.createElement('div');s.textContent='Acompanhar tratamento · '+x.descricao;details.append(s,out);d.append(details);
+ const labels={EM_ANALISE:'Em análise',ENCAMINHADA:'Encaminhada ao setor',CORRECAO_INFORMADA:'Correção informada — requer nova auditoria'};
+ let busy=false,pend=null;
+ const active=()=>valido(c)&&out.isConnected&&details.open;
+ async function carregar(){
+  if(busy||!active())return;busy=true;out.replaceChildren(p('Consultando tratamento…'));
+  const base={p_empresa_id:c.empresa,p_auditoria_id:h.operacao_id,p_chave:x.chave};
+  try{await ensureSession();if(!active())return;const r=await request('/rest/v1/rpc/ew_auditoria_tratamentos',{method:'POST',token:session.access_token,timeoutMs:45000,body:base});if(!active())return;
+   if(r?.empresa_id!==c.empresa||r.auditoria_id!==h.operacao_id||r.chave!==x.chave||!Object.hasOwn(grupos,r.setor)||!Array.isArray(r.eventos)||r.eventos.length>50||typeof r.pode_registrar!=='boolean')throw Error('Resposta inválida.');
+   out.replaceChildren(p('Setor responsável: '+grupos[r.setor]),p('Acompanhamento consultivo; não altera estoque, custos ou faturamento. A confirmação exige nova auditoria.'));
+   if(!r.eventos.length)out.append(p('Nenhum tratamento registrado.'));
+   for(const e of r.eventos){if(!Object.hasOwn(labels,e.situacao)||typeof e.observacao!=='string'||typeof e.usuario_id!=='string')throw Error('Evento inválido.');out.append(p(new Date(e.criado_em).toLocaleString('pt-BR',{timeZone:'America/Recife'})+' · '+labels[e.situacao]+' · '+(e.usuario_id===c.uid?'Você':e.usuario_id)),p(e.observacao));}
+   if(r.pode_registrar){
+    const select=document.createElement('select'),nota=document.createElement('textarea'),btn=document.createElement('button'),status=p('');
+    for(const [k,v] of Object.entries(labels)){const o=document.createElement('option');o.value=k;o.textContent=v;select.append(o);}
+    nota.maxLength=1000;nota.placeholder='Descreva a providência (não inclua dados pessoais desnecessários)';nota.setAttribute('aria-label','Observação do tratamento');select.setAttribute('aria-label','Situação do tratamento');btn.type='button';btn.className='btn secondary';btn.textContent='Registrar providência';
+    if(pend){select.value=pend.situacao;nota.value=pend.nota;}
+    btn.onclick=async()=>{if(!active()||btn.disabled)return;const texto=nota.value.trim(),situacao=select.value;if(texto.length<3||texto.length>1000||!Object.hasOwn(labels,situacao)){status.textContent='Informe uma observação de 3 a 1000 caracteres.';return;}
+     if(!pend||pend.nota!==texto||pend.situacao!==situacao)pend={id:crypto.randomUUID(),nota:texto,situacao};const op=pend.id;btn.disabled=true;status.textContent='Registrando…';
+     try{await ensureSession();if(!active())return;const v=await request('/rest/v1/rpc/ew_auditoria_tratar',{method:'POST',token:session.access_token,timeoutMs:45000,body:{...base,p_operacao_id:op,p_situacao:situacao,p_observacao:texto}});if(!active())return;if(v?.empresa_id!==c.empresa||v.auditoria_id!==h.operacao_id||v.chave!==x.chave||v.operacao_id!==op)throw Error('Registro não confirmado.');pend=null;await carregar();}
+     catch(e){if(active())status.textContent='Não confirmado. Repita a mesma providência para conferir. '+(e?.message||'');}finally{if(active())btn.disabled=false;}
+    };out.append(select,nota,btn,status);
+   }else out.append(p('Somente gestores autorizados podem registrar providências.'));
+  }catch(e){if(active())out.replaceChildren(p('Tratamento indisponível. '+(e?.message||'')));}finally{busy=false;}
+ }
+ details.addEventListener('toggle',()=>{if(details.open)void carregar();else out.replaceChildren();});
+}
 async function historico(){
  const c=contexto();if(!valido(c))return;const btn=el('auditHistorico'),out=el('auditHistoricoConteudo'),status=el('auditHistoricoStatus');if(btn.disabled)return;btn.disabled=true;out.replaceChildren();status.textContent='Consultando histórico…';
  try{await ensureSession();if(!valido(c))return;const r=await request('/rest/v1/rpc/ew_auditoria_historico',{method:'POST',token:session.access_token,timeoutMs:45000,body:{p_empresa_id:c.empresa}});if(!valido(c))return;
@@ -86,7 +114,7 @@ async function historico(){
  if(!r.historico.length)out.append(p('Nenhuma auditoria registrada e visível.'));
  for(const h of r.historico){if(typeof h.operacao_id!=='string'||typeof h.usuario_id!=='string'||!Array.isArray(h.verificacoes)||!h.verificacoes.every(x=>typeof x.descricao==='string'&&Number.isSafeInteger(x.registros)&&Number.isSafeInteger(x.divergencias)&&x.divergencias>=0&&x.divergencias<=x.registros))throw Error('Registro inválido.');
   const d=document.createElement('details'),s=document.createElement('summary');s.textContent=new Date(h.consultado_em).toLocaleString('pt-BR',{timeZone:'America/Recife'})+' · '+h.verificacoes.filter(x=>x.divergencias>0).length+' verificações com divergências · '+h.verificacoes.length+' visíveis';d.append(s,p('Operação: '+h.operacao_id),p('Responsável: '+(h.usuario_id===c.uid?'Você':h.usuario_id)));
-  for(const x of h.verificacoes)d.append(p(x.descricao+' · '+x.registros+' registros/grupos · '+x.divergencias+' divergências'+(x.registros===0?' · Sem registros':'')));out.append(d);}
+  for(const x of h.verificacoes){d.append(p(x.descricao+' · '+x.registros+' registros/grupos · '+x.divergencias+' divergências'+(x.registros===0?' · Sem registros':'')));if(x.divergencias>0)painelTratamento(d,h,x,c);}out.append(d);}
  painelComparacao(out,r.historico);
  status.textContent='';
  }catch(e){if(valido(c)){out.replaceChildren();status.textContent='Histórico indisponível. '+(e?.message||'Tente novamente.');}}finally{if(valido(c))btn.disabled=false;}
