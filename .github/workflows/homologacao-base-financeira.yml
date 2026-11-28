@@ -6,6 +6,8 @@ on:
       - 'scripts/test-homologacao-base-financeira.sql'
       - 'database/test_support/20261128_proposta_homologacao_origens_baixas.sql'
       - 'scripts/test-homologacao-origens-baixas.sql'
+      - 'database/test_support/20261128_proposta_homologacao_dre_custos.sql'
+      - 'scripts/test-homologacao-dre-custos.sql'
       - '.github/workflows/homologacao-base-financeira.yml'
 jobs:
   base:
@@ -34,3 +36,8 @@ jobs:
         env:
           PGPASSWORD: fixture_only
         run: psql -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-origens-baixas.sql
+
+      - name: Validar DRE e reconhecimento de custo sobre base proposta
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-dre-custos.sql
