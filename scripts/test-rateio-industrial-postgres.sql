@@ -422,3 +422,30 @@ BEGIN
  IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'funcionarios') x WHERE x->>'id'=emp::text AND x->>'desligado_em' IS NOT NULL AND (x->>'ferramentas_pendentes')::bigint=antes) THEN RAISE EXCEPTION 'desligamento apagou pendências';END IF;
 END $$;
 SELECT 'OK: avaria na devolução, bloqueio operacional, pendências do RH e desligamento' AS resultado;
+
+\ir ../database/proposals/20261128_manutencao_conciliacao_v462961.sql
+SET test.perm='yes';
+DO $$
+DECLARE e uuid:='00000000-0000-0000-0000-000000000001';o uuid;g uuid;t uuid:=gen_random_uuid();op uuid:=gen_random_uuid();rev uuid:=gen_random_uuid();r jsonb;mes date:=date_trunc('month',now() AT TIME ZONE 'America/Recife')::date;negado boolean;
+BEGIN
+ SELECT id,local_id INTO o,g FROM ew_financeiro_interna.ferramentas_ocorrencias WHERE empresa_id=e AND custo_centavos=12345;
+ INSERT INTO ew_financeiro_interna.titulos VALUES(t,e,'PAGAR','MANUAL',NULL,mes,'Manutenção','Fábrica',12345,'Reparo de ferramenta',g);
+ PERFORM public.ew_dre_classificar_titulo(e,t,gen_random_uuid(),0,'CUSTO_INDIRETO','Manutenção classificada');
+ PERFORM public.ew_manutencao_conciliar(e,op,o,t,'Nota conferida pelo financeiro');
+ r:=public.ew_manutencao_conciliar(e,op,o,t,'Nota conferida pelo financeiro');
+ IF NOT (r->>'repetido')::boolean THEN RAISE EXCEPTION 'conciliação duplicada';END IF;
+ negado:=false;BEGIN PERFORM public.ew_manutencao_conciliar(e,gen_random_uuid(),o,t,'Vínculo repetido');EXCEPTION WHEN OTHERS THEN negado:=SQLERRM LIKE 'Ocorrência já vinculada%';END;
+ IF NOT negado THEN RAISE EXCEPTION 'permitiu duplicidade';END IF;
+ r:=public.ew_manutencao_conciliar_consultar(e,mes);
+ IF (r->>'conciliado_centavos')::bigint<>12345 OR (r->>'pendente_centavos')::bigint<>0 THEN RAISE EXCEPTION 'conciliação incorreta %',r;END IF;
+ PERFORM public.ew_dre_classificar_titulo(e,t,gen_random_uuid(),1,'DESPESA_ADMIN','Reclassificação de teste');
+ r:=public.ew_manutencao_conciliar_consultar(e,mes);
+ IF (r->>'pendente_centavos')::bigint<>12345 OR (r->>'conciliado_centavos')::bigint<>0 THEN RAISE EXCEPTION 'reclassificação não identificada';END IF;
+ PERFORM public.ew_manutencao_estornar_conciliacao(e,rev,op,'Vínculo incorreto');
+ r:=public.ew_manutencao_estornar_conciliacao(e,rev,op,'Vínculo incorreto');
+ IF NOT (r->>'repetido')::boolean OR (SELECT valor_centavos FROM ew_financeiro_interna.titulos WHERE id=t)<>12345 THEN RAISE EXCEPTION 'estorno alterou título';END IF;
+ IF has_table_privilege('authenticated','ew_financeiro_interna.manutencao_conciliacoes','SELECT') OR has_function_privilege('anon','public.ew_manutencao_conciliar(uuid,uuid,uuid,uuid,text)','EXECUTE') THEN RAISE EXCEPTION 'acesso indevido';END IF;
+ SET LOCAL test.perm='no';negado:=false;BEGIN PERFORM public.ew_manutencao_conciliar_consultar(e,mes);EXCEPTION WHEN OTHERS THEN negado:=true;END;
+ IF NOT negado THEN RAISE EXCEPTION 'consulta sem permissão';END IF;
+END $$;
+SELECT 'OK: conciliação de manutenção, reclassificação, estorno e título intacto' AS resultado;
