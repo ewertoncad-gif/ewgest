@@ -4,6 +4,7 @@ on:
     paths:
       - 'database/test_support/20261128_proposta_homologacao_diario_recuperacao_auth.sql'
       - 'scripts/test-homologacao-diario-recuperacao-auth.sql'
+      - 'scripts/test-homologacao-diario-concorrencia*'
       - 'scripts/test-homologacao-recuperacao-auth-protocolo.mjs'
       - '.github/workflows/homologacao-diario-recuperacao-auth.yml'
 jobs:
@@ -37,3 +38,7 @@ jobs:
         env:
           PGPASSWORD: fixture_only
         run: psql -X -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-diario-recuperacao-auth.sql
+      - name: Validar concorrência do diário em duas conexões
+        env:
+          PGPASSWORD: fixture_only
+        run: bash scripts/test-homologacao-diario-concorrencia.sh
