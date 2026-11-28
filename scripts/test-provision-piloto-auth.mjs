@@ -20,4 +20,10 @@ assert.ok(smoke.includes('for(const x of accounts){')&&smoke.includes('secondary
 assert.match(smoke,/args\.length===0\|\|\(args\.length===1&&args\[0\]==='--admins-only'\)/);
 assert.ok(smoke.includes('adminsOnly?2:11')&&smoke.includes('adminsOnly?[1]:[1,2,3,4,5,6,7,8,9,10]'));
 assert.ok(smoke.includes('PASS PARCIAL: navegador real, administradores A/B; demais níveis não homologados.'));
+assert.ok(executable.includes('EWGEST_PILOT_EXISTING_ADMINS_FILE'));
+assert.ok(executable.includes('assert.deepEqual(sort(catalog),sort(existing.map(({password,...x})=>x))'));
+assert.ok(executable.includes('existing.length?[[a,[2,3,4,5,6,7,8,9,10]]]'));
+assert.ok(executable.includes('accounts.length,existing.length?9:11'));
+assert.ok(executable.includes('const values=accounts.map')&&executable.includes('for(const row of existing){await handle.write'));
+assert.ok(executable.indexOf('Administradores não correspondem ao catálogo autorizado.')<executable.indexOf("apiAdmin('/auth/v1/admin/users'"));
 console.log('PASS: contratos de provisionamento, cobertura integral de 11 contas e smoke parcial explícito de 2 administradores; sem login real nesta fixture.');
