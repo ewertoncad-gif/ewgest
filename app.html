@@ -2941,19 +2941,25 @@ async function sessaoUnicaValidar(force=false){
  if(!session)return false;
  if(!force&&Date.now()-sessaoUnicaUltima<12000)return true;
  if(sessaoUnicaChecando)return sessaoUnicaChecando;
- sessaoUnicaChecando=(async()=>{
+ const epoch=panelSessionEpoch;
+ const vigente=()=>!!session&&epoch===panelSessionEpoch;
+ const consulta=Promise.resolve().then(async()=>{
+  if(!vigente())return false;
   try{
    const estado=await sessaoUnicaRPC('validar');
+   if(!vigente())return false;
    if(!estado.autorizado){sessaoUnicaExpulsar();return false;}
    sessaoUnicaUltima=Date.now();return true;
   }catch(e){
+   if(!vigente())return false;
    if(/EWGEST_SESSAO_SUBSTITUIDA|Sessão de autenticação expirada|Usuário sem acesso ativo/i.test(e.message)){
     sessaoUnicaExpulsar();return false;
    }
    throw e;
-  }finally{sessaoUnicaChecando=null;}
- })();
- return sessaoUnicaChecando;
+  }
+ }).finally(()=>{if(sessaoUnicaChecando===consulta)sessaoUnicaChecando=null;});
+ sessaoUnicaChecando=consulta;
+ return consulta;
 }
 function sessaoUnicaMonitorar(){
  if(sessaoUnicaTimer!==null)return;
