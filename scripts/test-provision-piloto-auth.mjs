@@ -17,4 +17,7 @@ assert.match(executable,/Já existem associações do piloto/);
 assert.ok(executable.indexOf('Já existem associações do piloto')<executable.indexOf("apiAdmin('/auth/v1/admin/users'"),'Bloqueios devem anteceder a criação de contas.');
 const smoke=await readFile('scripts/smoke-piloto-navegador.mjs','utf8');
 assert.ok(smoke.includes('for(const x of accounts){')&&smoke.includes('secondary[0].nivel,1')&&smoke.includes("x.empresa_id===company?'A':'B'"));
-console.log('PASS: proteção contra duplicação e contrato de cobertura das 11 contas; sem criação real nesta fixture.');
+assert.match(smoke,/args\.length===0\|\|\(args\.length===1&&args\[0\]==='--admins-only'\)/);
+assert.ok(smoke.includes('adminsOnly?2:11')&&smoke.includes('adminsOnly?[1]:[1,2,3,4,5,6,7,8,9,10]'));
+assert.ok(smoke.includes('PASS PARCIAL: navegador real, administradores A/B; demais níveis não homologados.'));
+console.log('PASS: contratos de provisionamento, cobertura integral de 11 contas e smoke parcial explícito de 2 administradores; sem login real nesta fixture.');
