@@ -103,6 +103,10 @@ jobs:
         env:
           PGPASSWORD: fixture_only
         run: psql -X -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-piloto-rh-funcoes.sql
+      - name: Verificar patrimônio de máquinas e ferramentas
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -X -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-piloto-ferramentas-patrimonio.sql
       - name: Preparar autorização sintética do navegador
         env:
           PGPASSWORD: fixture_only

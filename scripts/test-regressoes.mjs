@@ -3584,7 +3584,7 @@ console.log('OK: integração de movimentações industriais e conferência mens
 {
  const code=readFileSync(new URL('../assets/rh-ferramentas.js',import.meta.url),'utf8');new Function(code);
  assert.ok(source.includes("if(view==='rhPage')return temPermissao('rh.consultar')")&&source.includes("if(view==='toolsPage')return temPermissao('ferramentas.consultar')"));
- assert.ok(source.includes('rh-ferramentas.js?v=20261128aa'));
+ assert.ok(source.includes('rh-ferramentas.js?v=20261128ab'));
  assert.ok(code.includes('ew_rh_consultar')&&code.includes('ew_ferramenta_entregar')&&code.includes('ew_ferramenta_devolver')&&code.includes('ew_ferramenta_compor_maleta'));
  assert.ok(code.includes('Assinatura do funcionário — recebimento')&&code.includes('Assinatura do almoxarife — recebimento da devolução'));
  assert.ok(code.includes('x.pendentes.includes(i.id)'));

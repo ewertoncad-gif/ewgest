@@ -1027,7 +1027,7 @@
     <section id="rhPage" class="hidden"><div class="head"><div><h1>Recursos humanos</h1><p class="muted">Funcionários, horas-homem e folha gerencial.</p></div></div><div class="section panel"><div class="finFormRows"><label>De <input id="rhInicio" type="date"></label><label>Até <input id="rhFim" type="date"></label><button id="rhRefresh" type="button" class="btn secondary">Atualizar</button></div><p id="rhStatus" role="status" class="feedback"></p><div id="rhConteudo"></div></div></section>
     <section id="fiscalCadPage" class="hidden"><div class="head"><div><h1>Cadastros fiscais</h1><p class="muted">Preparação para homologação. Nenhum documento fiscal será emitido nesta tela.</p></div><button id="fiscalCadBack" type="button" class="btn secondary">Voltar a Cadastros</button></div><div class="section panel"><p id="fiscalCadStatus" class="feedback" role="status"></p><div id="fiscalCadConteudo"></div></div></section>
     <section id="rhFuncoesPage" class="hidden"><div class="head"><div><h1>Funções do RH</h1><p class="muted">Catálogo de funções por empresa. Nomes anteriores dos funcionários são preservados.</p></div><button id="rhFuncoesBack" class="btn secondary" type="button">Voltar ao RH</button></div><div class="section panel"><p id="rhFuncoesStatus" role="status" class="feedback"></p><div id="rhFuncoesConteudo"></div></div></section>
-    <section id="toolsPage" class="hidden"><div class="head"><div><h1>Ferramentas e máquinas</h1><p class="muted">Cadastros, maletas, custódia e romaneios de entrega e devolução.</p></div><button id="toolRefresh" type="button" class="btn secondary">Atualizar</button></div><div class="section panel"><p id="toolStatus" role="status" class="feedback"></p><div id="toolConteudo"></div></div></section>
+    <section id="toolsPage" class="hidden"><div class="head"><div><h1 id="toolTitulo">Ferramentas e máquinas</h1><p id="toolSubtitulo" class="muted">Custódia e romaneios de entrega e devolução.</p></div><div class="finFormRows"><button id="toolModo" type="button" class="btn secondary">Abrir cadastro de máquinas e ferramentas</button><button id="toolRefresh" type="button" class="btn secondary">Atualizar</button></div></div><div class="section panel"><p id="toolStatus" role="status" class="feedback"></p><div id="toolConteudo"></div></div></section>
     <section id="financeiroEmpresa" class="hidden">
       <div class="head"><div><h1>Financeiro empresarial</h1><p class="muted">Contas, vencimentos, pagamentos e recebimentos efetivos.</p></div></div>
       <div class="section panel">
@@ -9787,7 +9787,7 @@ node('navFinanceiro').addEventListener('click',()=>abrirFinanceiro());
 node('navFinanceiroEmpresa').addEventListener('click',()=>{if(permissaoParaTela('financeiroEmpresa'))setView('financeiroEmpresa');});
 node('navAuditoria').addEventListener('click',()=>{if(permissaoParaTela('auditoriaPage'))setView('auditoriaPage');});
 node('navRH').addEventListener('click',()=>{if(permissaoParaTela('rhPage'))setView('rhPage');});
-node('navFerramentas').addEventListener('click',()=>{if(permissaoParaTela('toolsPage'))setView('toolsPage');});
+node('navFerramentas').addEventListener('click',()=>{if(permissaoParaTela('toolsPage'))window.ewSetoresIndustriais?.abrirOperacaoFerramentas();});
 node('navRecebimento').addEventListener('click',()=>{
  if(!temPermissao('estoque.receber'))return;
  const submenu=node('navRecebimentoSubmenu'),expanded=submenu.classList.contains('hidden');
@@ -12083,7 +12083,7 @@ restaurarSessaoSalva().catch(e=>{
 <script src="/assets/painel-gerencial.js?v=20261128c"></script>
 <script src="/assets/financeiro-empresarial.js?v=20261128aj"></script>
 <script src="/assets/cadastros-fiscais.js?v=20261128a"></script>
-<script src="/assets/rh-ferramentas.js?v=20261128aa"></script>
+<script src="/assets/rh-ferramentas.js?v=20261128ab"></script>
 <script src="/assets/auditoria-comparacao.js?v=20261128b"></script>
 <script src="/assets/auditoria-integrada.js?v=20261128h"></script>
 <script src="/assets/relatorios-obras.js?v=20261125c"></script>
