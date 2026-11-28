@@ -23,5 +23,37 @@ try{
  assert.deepEqual((await readdir(out)).sort(),['_headers','app','app.html','assets','icons','index.html']);
  assert.equal(await readFile(resolve(out,'app/index.html'),'utf8'),app);
  assert.notEqual(run(approved,key(approved)).status,0,'Não sobrescrever um piloto existente');
+
+ // Exercise the exact parallel-read block from the compiled app, without real data or network.
+ const start=app.indexOf('  // Consultas independentes: mantêm');
+ const end=app.indexOf("\n  node('heading').textContent=currentCompany.nome;",start);
+ assert.ok(start>=0&&end>start,'Bloco de leitura paralelo ausente.');
+ const block=app.slice(start,end);
+ const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
+ const exercise=new AsyncFunction('apiGet','request','temPermissao','session','currentCompany',
+  "let releaseHistory,expedicaoAtivaMap,dispatchConfig,shipmentHistory,dispatchReady,dispatchLoadError,romaneios,romaneioItens,romaneioLoadError,romaneioMotoristas,romaneioVeiculos,romaneioTransportError;\n"+
+  block+"\nreturn {releaseHistory,dispatchReady,dispatchLoadError,romaneios,romaneioMotoristas,romaneioTransportError};");
+ function fixture(allow=true){
+  const pending=new Map();
+  const get=name=>new Promise((resolve,reject)=>{assert.ok(!pending.has(name));pending.set(name,{resolve,reject});});
+  const promise=exercise(get,()=>get('composicoes'),()=>allow,{access_token:'fixture'},{id:'fixture-company'});
+  return {pending,promise};
+ }
+ const first=fixture();
+ assert.deepEqual([...first.pending.keys()].sort(),['liberacoes_corte','esquadrias_saida_config','saidas_producao','composicoes','romaneios','romaneios_itens','romaneios_motoristas','romaneios_veiculos'].sort(),'Todas as leituras devem iniciar sem aguardar a anterior.');
+ for(const [name,op] of first.pending)op.resolve(name==='composicoes'?[{esquadria_id:'fixture'}]:[{id:name}]);
+ const good=await first.promise;
+ assert.equal(good.dispatchReady,true);assert.equal(good.releaseHistory[0].id,'liberacoes_corte');assert.equal(good.romaneios[0].id,'romaneios');
+ const restricted=fixture(false);
+ assert.ok(!restricted.pending.has('composicoes'),'Flag negada não deve chamar o RPC.');
+ for(const [name,op] of restricted.pending){if(name==='romaneios_motoristas')op.reject(Error('transporte indisponível'));else op.resolve([]);}
+ const partial=await restricted.promise;assert.equal(partial.dispatchReady,true);assert.equal(partial.romaneioTransportError,'transporte indisponível');assert.deepEqual(partial.romaneioMotoristas,[]);
+ const failure=fixture();let finished=false;
+ const outcome=failure.promise.then(()=>{finished=true;return null;},error=>{finished=true;return error;});
+ failure.pending.get('liberacoes_corte').reject(Error('liberação indisponível'));
+ await new Promise(resolve=>setImmediate(resolve));assert.equal(finished,false,'Não finalizar enquanto grupos ainda estão pendentes.');
+ for(const [name,op] of failure.pending)if(name!=='liberacoes_corte')op.resolve([]);
+ assert.equal((await outcome).message,'liberação indisponível');
+ console.log('PASS: carregamento paralelo, flag negada, falha opcional e barreira de conclusão em erro obrigatório.');
  console.log('PASS: destino isolado, bloqueio de produção e chave secreta, namespace de sessão, CSP e nenhuma publicação.');
 }finally{await rm(out,{recursive:true,force:true});}
