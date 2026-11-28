@@ -7,6 +7,8 @@ on:
       - 'scripts/test-homologacao-acesso-offline.mjs'
       - 'scripts/test-homologacao-acesso-falhas.mjs'
       - 'scripts/test-homologacao-edicao-usuario-atomica.sql'
+      - 'scripts/test-homologacao-transicoes-usuario-atomicas.sql'
+      - 'database/test_support/20261128_proposta_homologacao_transicoes_usuario_atomicas.sql'
       - 'database/test_support/20261128_proposta_homologacao_edicao_usuario_atomica.sql'
       - 'supabase/functions/ewgest-acesso/index.ts'
       - '.github/workflows/homologacao-cadastro-login.yml'
@@ -43,3 +45,7 @@ jobs:
         env:
           PGPASSWORD: fixture_only
         run: psql -X -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-edicao-usuario-atomica.sql
+      - name: Validar transições atômicas e recuperação no banco descartável
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -X -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-transicoes-usuario-atomicas.sql
