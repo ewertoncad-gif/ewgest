@@ -1,0 +1,63 @@
+name: Verificar base privada do financeiro empresarial
+on:
+  pull_request:
+    paths:
+      - 'database/test_support/20261128_proposta_homologacao_base_financeira.sql'
+      - 'scripts/test-homologacao-base-financeira.sql'
+      - 'database/test_support/20261128_proposta_homologacao_origens_baixas.sql'
+      - 'scripts/test-homologacao-origens-baixas.sql'
+      - 'database/test_support/20261128_proposta_homologacao_dre_custos.sql'
+      - 'scripts/test-homologacao-dre-custos.sql'
+      - 'database/test_support/20261128_proposta_homologacao_rateio_rentabilidade_fechamento.sql'
+      - 'scripts/test-homologacao-rateio-rentabilidade-fechamento.sql'
+      - 'database/test_support/20261128_proposta_homologacao_guardas_estoque_financeiro.sql'
+      - 'scripts/test-homologacao-guardas-estoque-financeiro.sql'
+      - 'scripts/test-homologacao-permissoes-financeiras-oito-niveis.sql'
+      - '.github/workflows/homologacao-base-financeira.yml'
+jobs:
+  base:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: ewgest_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ewgest_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validar base privada descartável
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-base-financeira.sql
+
+      - name: Validar origem, títulos e baixas em transação isolada
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-origens-baixas.sql
+
+      - name: Validar DRE e reconhecimento de custo sobre base proposta
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-dre-custos.sql
+
+      - name: Validar rateio, apropriação, rentabilidade e fechamento
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-rateio-rentabilidade-fechamento.sql
+
+      - name: Validar guardas de estoque e faturamento
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-guardas-estoque-financeiro.sql
+
+      - name: Validar matriz financeira dos oito níveis
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-permissoes-financeiras-oito-niveis.sql
