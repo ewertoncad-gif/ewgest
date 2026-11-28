@@ -17,6 +17,30 @@ UNION ALL SELECT 'manutencao',count(*),md5(coalesce(string_agg(to_jsonb(t)::text
 UNION ALL SELECT 'folha',count(*),md5(coalesce(string_agg(to_jsonb(t)::text,E'\n' ORDER BY t.id),'')) FROM ew_financeiro_interna.vinculos_origens_industriais t
 UNION ALL SELECT 'ocorrencias',count(*),md5(coalesce(string_agg(to_jsonb(t)::text,E'\n' ORDER BY t.id),'')) FROM ew_financeiro_interna.ferramentas_ocorrencias t
 ORDER BY 1;
-SELECT n.nspname,p.proname,pg_get_function_identity_arguments(p.oid),p.prosecdef,coalesce(p.proacl::text,'DEFAULT'),coalesce(p.proconfig::text,'')
+SELECT n.nspname,p.proname,pg_get_function_identity_arguments(p.oid),p.prosecdef,pg_get_userbyid(p.proowner),coalesce(p.proacl::text,'DEFAULT'),coalesce(p.proconfig::text,'')
 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('public','ew_financeiro_interna') AND p.proname LIKE 'ew_%' ORDER BY 1,2,3;
+-- Compare relation ACL, ownership, RLS flags and policies across restore.
+SELECT n.nspname,c.relname,c.relkind,pg_get_userbyid(c.relowner),c.relrowsecurity,c.relforcerowsecurity,coalesce(c.relacl::text,'DEFAULT')
+FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('public','ew_financeiro_interna','ew_compras_interna','auth') AND c.relkind IN ('r','p','v','m','S') ORDER BY 1,2;
+SELECT schemaname,tablename,policyname,permissive,roles::text,cmd,coalesce(qual,''),coalesce(with_check,'') FROM pg_policies WHERE schemaname IN ('public','ew_financeiro_interna','ew_compras_interna','auth') ORDER BY 1,2,3;
+DO $audit$ DECLARE role_name text; rel text; BEGIN
+ IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='ew_ci_fin_reader' AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication)) OR NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='ew_ci_fin_reader') THEN RAISE EXCEPTION 'Proprietário piloto inseguro';END IF;
+ IF (SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid='public.ew_fin_empresa_consultar_piloto(uuid,date,date)'::regprocedure)<>'ew_ci_fin_reader' THEN RAISE EXCEPTION 'Proprietário incorreto';END IF;
+ FOREACH role_name IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+ FOREACH rel IN ARRAY ARRAY['instalacao_apropriacoes','instalacao_lotes','manutencao_conciliacoes','vinculos_origens_industriais','ferramentas_ocorrencias','baixas'] LOOP
+ IF has_table_privilege(role_name,'ew_financeiro_interna.'||rel,'SELECT,INSERT,UPDATE,DELETE') THEN RAISE EXCEPTION 'Acesso direto indevido: % %',role_name,rel;END IF;
+ IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid=('ew_financeiro_interna.'||rel)::regclass) THEN RAISE EXCEPTION 'RLS ausente: %',rel;END IF;
+ END LOOP;END LOOP;
+END $audit$;
+-- Execute the restored boundary as authenticated, not postgres.
+SELECT set_config('test.uid','00000000-0000-0000-0000-000000000099',true) IS NOT NULL;
+SELECT set_config('test.nivel','1',true) IS NOT NULL;
+SET LOCAL ROLE authenticated;
+DO $isolation$ DECLARE d date:=(now() AT TIME ZONE 'America/Recife')::date; r jsonb; denied boolean:=false; BEGIN
+ r:=public.ew_fin_empresa_consultar_piloto('00000000-0000-0000-0000-000000000001',d,d);
+ IF NOT (r ? 'titulos') THEN RAISE EXCEPTION 'Consulta restaurada incompleta';END IF;
+ BEGIN PERFORM public.ew_fin_empresa_consultar_piloto('00000000-0000-0000-0000-000000000002',d,d);EXCEPTION WHEN insufficient_privilege THEN denied:=true;END;
+ IF NOT denied THEN RAISE EXCEPTION 'Isolamento restaurado falhou';END IF;
+END $isolation$;
+RESET ROLE;
 COMMIT;

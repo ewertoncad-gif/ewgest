@@ -8,3 +8,10 @@ A aprovação do CI não autoriza implantação. O ensaio usa PostgreSQL local d
 - Backup completo autorizado, incluindo banco, Auth e Storage; restauração isolada, verificação de anexos, chaves e integridade, RPO/RTO medidos e aceitos.
 - Homologação humana pelos setores RH, almoxarifado, compras, técnico, fabricação, expedição e financeiro, com obra de teste do início ao fim.
 - Plano de reversão aprovado, janela e responsável identificados. PR 186 continua bloqueado. Não executar migrações de produção nem mesclar por aprovação automática.
+
+## Recuperação integral — roteiro para ambiente isolado
+1. Inventariar versões, extensões, esquemas, políticas, funções, roles, configurações Auth, buckets e objetos Storage sem copiar segredos para Git ou CI.
+2. Exportar banco e metadados Auth por mecanismo autorizado do Supabase; preservar correspondência de UUID de usuários, identidades e empresas. Validar procedimento de redefinição/revogação de sessões e configuração de provedores no destino.
+3. Copiar objetos Storage separadamente via interface autorizada, com manifesto de caminho, bucket, tamanho e SHA-256; reconciliar metadados com bytes, incluindo anexos e políticas de acesso.
+4. Restaurar em projeto separado sem integrações externas ativas; validar login sintético, acesso por empresa, arquivos públicos/privados, downloads e bloqueio de acesso cruzado. Medir RPO/RTO e registrar evidência sem dados pessoais.
+5. Não promover ambiente restaurado nem alterar produção automaticamente. O ensaio local não comprova Auth/Storage reais.
