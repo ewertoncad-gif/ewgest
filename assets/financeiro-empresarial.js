@@ -804,7 +804,8 @@ async function abrir(){
  scope={id,uid,n,inicio:i.value,fim:f.value,consultas:new Map()};el('corpStatus').textContent='Consultando títulos e baixas…';
  try{await ensureSession();if(!valid(n,id,uid))return;
   const body={p_empresa_id:id,p_inicio:i.value,p_fim:f.value},args={method:'POST',token:session.access_token,timeoutMs:45000,body};
-  const r=await request('/rest/v1/rpc/ew_fin_empresa_consultar',args);
+  const piloto=el('financeiroEmpresa').dataset.endpointPiloto==='1';
+  const r=await request('/rest/v1/rpc/'+(piloto?'ew_fin_empresa_consultar_piloto':'ew_fin_empresa_consultar'),args);
   if(!valid(n,id,uid))return;state=validate(r);
   render();el('corpStatus').textContent='Consulta concluída.';
  }catch(e){if(valid(n,id,uid)){state=null;el('corpConteudo').replaceChildren();el('corpStatus').textContent='Não foi possível carregar o financeiro: '+e.message;}}
