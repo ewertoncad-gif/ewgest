@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 const pool=new pg.Pool({host:'127.0.0.1',port:5432,database:'ewgest_instalacao_ci',user:'postgres',password:'fixture_only'});
 const e='00000000-0000-0000-0000-000000000001',u='00000000-0000-0000-0000-000000000099';
 const routes={
+ ew_fin_empresa_consultar_piloto:['SELECT public.ew_fin_empresa_consultar_piloto($1,$2,$3) AS result',['p_empresa_id','p_inicio','p_fim']],
  ew_instalacao_catalogo_piloto:['SELECT public.ew_instalacao_catalogo_piloto($1) AS result',['p_empresa']],
  ew_rentabilidade_obra_piloto:['SELECT public.ew_rentabilidade_obra_piloto($1,$2,$3,$4) AS result',['p_empresa','p_obra','p_inicio','p_fim']],
  ew_instalacao_apropriar:['SELECT public.ew_instalacao_apropriar($1,$2,$3,$4,$5) AS result',['p_empresa','p_titulo','p_obra','p_op','p_motivo']],
@@ -71,7 +72,7 @@ try{
  const report=JSON.parse(await page.locator('#resultado').textContent());assert.equal(Number(report.servicos_instalacao_centavos),5001);
  assert.equal((await post('estornar',{empresa:e,lote:winner,op:crypto.randomUUID(),motivo:'Estorno de lote concorrente'})).status,200);
  assert.equal(Number((await post('consulta',consulta)).data.centavos),0);
- // Run actual EWGEST module. Legacy dashboard bootstrap is synthetic, all installation RPCs use PostgreSQL.
+ // Run actual EWGEST module. Dashboard and installation RPCs use PostgreSQL, with synthetic fixture data.
  const actual=await browser.newPage();
  await actual.route('**/*',r=>r.request().url().startsWith(origin+'/')?r.continue():r.abort());
  await actual.goto(origin);
@@ -80,13 +81,15 @@ try{
  document.querySelector('#corpInicio').value=day;document.querySelector('#corpFim').value=day;
  globalThis.currentCompany={id:e};globalThis.currentUser={id:'fixture'};globalThis.session={access_token:'fixture-1'};globalThis.temPermissao=()=>true;globalThis.todayLocal=()=>day;globalThis.ensureSession=async()=>{};
  globalThis.request=async(url,{body,token})=>{
- if(url.endsWith('/ew_fin_empresa_consultar_piloto'))return {titulos:[],documentos:[],centros:[],caixa_centros:[],escopo_completo:true,a_pagar_centavos:0,a_receber_centavos:0,vencido_pagar_centavos:0,vencido_receber_centavos:0,entradas_centavos:0,saidas_centavos:0,origens_pendentes:0,documentos_sem_programacao:0,titulos_total:0};
  const q=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(body)});const d=await q.json();if(!q.ok)throw Error(d.error);return d;
  };
  },{e,day:String(seed.dia).slice(0,10)});
  await actual.addScriptTag({content:fs.readFileSync('assets/financeiro-empresarial.js','utf8')});
  await actual.evaluate(()=>window.ewFinanceiroEmpresa.abrir());
  assert.equal(await actual.locator('#corpStatus').textContent(),'Consulta concluída.');
+ assert.ok((await actual.locator('#corpConteudo').textContent()).includes('Serviço sintético navegador'),'Título do banco não apareceu na abertura');
+ const painel=await post('ew_fin_empresa_consultar_piloto',{p_empresa_id:e,p_inicio:seed.dia,p_fim:seed.dia});
+ assert.equal(painel.status,200);assert.ok(painel.data.titulos.some(t=>t.id===seed.titulo));assert.ok(Number(painel.data.a_pagar_centavos)>=8000);
  await actual.locator('[data-corp-aba="obras"]').click();
  await actual.locator('#corpInstConsulta').evaluate(f=>f.closest('details').open=true);
  await actual.click('#corpInstCarregar');

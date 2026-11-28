@@ -4,6 +4,7 @@ on:
     paths:
       - 'scripts/test-fluxo-operacional-postgres.sql'
       - 'scripts/test-homologacao-instalacao-*'
+      - 'assets/financeiro-empresarial.js'
       - 'database/proposals/**'
       - 'database/test_support/**'
       - '.github/workflows/homologacao-instalacao-browser.yml'

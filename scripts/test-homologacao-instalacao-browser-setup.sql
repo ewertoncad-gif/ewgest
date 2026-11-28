@@ -20,6 +20,75 @@ DO $$ DECLARE x record; a uuid; b uuid; BEGIN
  INSERT INTO public.ew_obra_faturamentos_itens(faturamento_id,empresa_id,esquadria_id,quantidade,valor_unitario,valor_total,area_m2,preco_m2) VALUES(b,'00000000-0000-0000-0000-000000000001',a,1,100,100,x.area,100::numeric/x.area);
  END LOOP;
 END $$;
+-- Real versioned financial read function, adapted only through fixture source relations.
+ALTER TABLE ew_financeiro_interna.titulos ADD COLUMN origem_id uuid,ADD COLUMN contraparte text DEFAULT 'Fornecedor sintético',ADD COLUMN numero_documento text DEFAULT 'CI',ADD COLUMN vencimento date DEFAULT current_date,ADD COLUMN cancelamento_motivo text;
+CREATE TABLE ew_financeiro_interna.baixas(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),empresa_id uuid,titulo_id uuid,valor_centavos bigint,data_baixa date,meio text,observacoes text,estornado_em timestamptz,estorno_motivo text);
+CREATE TABLE ew_financeiro_interna.documentos_origem(empresa_id uuid,origem_tipo text,origem_id uuid,tipo text,descricao text,contraparte text,numero_documento text,categoria text,competencia date,valor_centavos bigint,valido boolean);
+ALTER TABLE ew_financeiro_interna.baixas ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ew_financeiro_interna.documentos_origem ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON ew_financeiro_interna.baixas,ew_financeiro_interna.documentos_origem FROM PUBLIC,anon,authenticated,service_role;
+CREATE OR REPLACE FUNCTION public.ew_fin_empresa_consultar(p_empresa_id uuid, p_inicio date, p_fim date)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+DECLARE v_ver_estoque boolean;v_result jsonb;
+BEGIN
+ PERFORM ew_financeiro_interna.exigir(p_empresa_id);
+ IF p_inicio IS NULL OR p_fim IS NULL OR p_fim<p_inicio OR p_fim-p_inicio>366 THEN RAISE EXCEPTION 'Selecione período de até 367 dias.';END IF;
+ v_ver_estoque:=public.ew_pode(p_empresa_id,'compras.consultar_valores');
+ WITH tit AS MATERIALIZED (
+  SELECT t.*,t.origem_tipo='MANUAL' OR coalesce(d.valido AND d.valor_centavos=t.valor_centavos,false) origem_valida,
+   coalesce(b.pago,0)::bigint baixado_centavos,
+   t.valor_centavos-coalesce(b.pago,0)::bigint saldo_centavos
+  FROM ew_financeiro_interna.titulos t LEFT JOIN ew_financeiro_interna.documentos_origem d ON d.empresa_id=t.empresa_id AND d.origem_tipo=t.origem_tipo AND d.origem_id=t.origem_id
+  LEFT JOIN LATERAL (SELECT sum(valor_centavos) pago FROM ew_financeiro_interna.baixas b WHERE b.empresa_id=t.empresa_id AND b.titulo_id=t.id AND b.estornado_em IS NULL) b ON true
+  WHERE t.empresa_id=p_empresa_id AND (v_ver_estoque OR t.origem_tipo<>'NOTA_ESTOQUE')
+ ), docs AS MATERIALIZED (
+  SELECT d.* FROM ew_financeiro_interna.documentos_origem d WHERE d.empresa_id=p_empresa_id AND d.valido AND d.valor_centavos>0 AND (v_ver_estoque OR d.origem_tipo<>'NOTA_ESTOQUE')
+   AND NOT EXISTS(SELECT 1 FROM tit t WHERE t.origem_tipo=d.origem_tipo AND t.origem_id=d.origem_id AND t.cancelado_em IS NULL)
+ ), caixa AS MATERIALIZED (
+  SELECT t.tipo,t.centro_custo,b.valor_centavos,b.data_baixa
+  FROM tit t JOIN ew_financeiro_interna.baixas b ON b.empresa_id=t.empresa_id AND b.titulo_id=t.id
+  WHERE b.estornado_em IS NULL AND b.data_baixa BETWEEN p_inicio AND p_fim
+ ), centros AS (
+  SELECT centro_custo,coalesce(sum(valor_centavos) FILTER(WHERE tipo='PAGAR'),0) saidas_centavos,coalesce(sum(valor_centavos) FILTER(WHERE tipo='RECEBER'),0) entradas_centavos FROM caixa GROUP BY centro_custo
+ ), listados AS (
+  SELECT id,tipo,origem_tipo,origem_id,descricao,contraparte,numero_documento,categoria,centro_custo,competencia,vencimento,valor_centavos,baixado_centavos,saldo_centavos,origem_valida,cancelado_em,cancelamento_motivo,
+   CASE WHEN cancelado_em IS NOT NULL THEN 'CANCELADO' WHEN NOT origem_valida THEN 'ORIGEM PENDENTE' WHEN saldo_centavos=0 THEN 'LIQUIDADO' WHEN baixado_centavos>0 THEN 'PARCIAL' ELSE 'ABERTO' END situacao,
+   (SELECT coalesce(jsonb_agg(jsonb_build_object('id',b.id,'valor_centavos',b.valor_centavos,'data_baixa',b.data_baixa,'meio',b.meio,'observacoes',b.observacoes,'estornado_em',b.estornado_em,'estorno_motivo',b.estorno_motivo) ORDER BY b.data_baixa DESC,b.id),'[]'::jsonb)
+    FROM ew_financeiro_interna.baixas b WHERE b.empresa_id=t.empresa_id AND b.titulo_id=t.id) baixas
+  FROM tit t
+  ORDER BY (cancelado_em IS NOT NULL), (saldo_centavos=0),vencimento,id LIMIT 500
+ )
+ SELECT jsonb_build_object(
+  'escopo_completo',v_ver_estoque,
+  'a_pagar_centavos',coalesce((SELECT sum(saldo_centavos) FROM tit WHERE cancelado_em IS NULL AND origem_valida AND tipo='PAGAR'),0),
+  'a_receber_centavos',coalesce((SELECT sum(saldo_centavos) FROM tit WHERE cancelado_em IS NULL AND origem_valida AND tipo='RECEBER'),0),
+  'vencido_pagar_centavos',coalesce((SELECT sum(saldo_centavos) FROM tit WHERE cancelado_em IS NULL AND origem_valida AND tipo='PAGAR' AND vencimento<current_date),0),
+  'vencido_receber_centavos',coalesce((SELECT sum(saldo_centavos) FROM tit WHERE cancelado_em IS NULL AND origem_valida AND tipo='RECEBER' AND vencimento<current_date),0),
+  'entradas_centavos',coalesce((SELECT sum(valor_centavos) FROM caixa WHERE tipo='RECEBER'),0),
+  'saidas_centavos',coalesce((SELECT sum(valor_centavos) FROM caixa WHERE tipo='PAGAR'),0),
+  'origens_pendentes',(SELECT count(*) FROM tit WHERE cancelado_em IS NULL AND NOT origem_valida),
+  'documentos_sem_programacao',(SELECT count(*) FROM docs),
+  'titulos_total',(SELECT count(*) FROM tit),
+  'titulos',coalesce((SELECT jsonb_agg(to_jsonb(l) ORDER BY (l.cancelado_em IS NOT NULL),(l.saldo_centavos=0),l.vencimento,l.id) FROM listados l),'[]'::jsonb),
+  'documentos',coalesce((SELECT jsonb_agg(to_jsonb(d) ORDER BY d.competencia DESC,d.origem_id) FROM (SELECT origem_tipo,origem_id,tipo,descricao,contraparte,numero_documento,categoria,competencia,valor_centavos FROM docs ORDER BY competencia DESC,origem_id LIMIT 500)d),'[]'::jsonb),
+  'centros',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'nome',nome) ORDER BY nome,id) FROM public.ew_locais_fisicos WHERE empresa_id=p_empresa_id AND ativo),'[]'::jsonb),
+  'caixa_centros',coalesce((SELECT jsonb_agg(to_jsonb(c) ORDER BY centro_custo) FROM centros c),'[]'::jsonb)) INTO v_result;
+ RETURN v_result;
+END $function$;
+
+-- Pilot boundary delegates to the actual versioned financial query; no simulated JSON in the browser.
+CREATE FUNCTION public.ew_fin_empresa_consultar_piloto(p_empresa_id uuid,p_inicio date,p_fim date) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $fn$
+BEGIN
+ PERFORM public.ew_exigir_sessao_atual();
+ IF auth.uid() IS NULL OR NOT coalesce(public.ew_pode(p_empresa_id,'financeiro.consultar'),false) OR NOT coalesce(public.ew_pode(p_empresa_id,'relatorios.financeiros'),false) THEN RAISE EXCEPTION 'Sem acesso' USING ERRCODE='42501';END IF;
+ RETURN public.ew_fin_empresa_consultar(p_empresa_id,p_inicio,p_fim);
+END $fn$;
+REVOKE ALL ON FUNCTION public.ew_fin_empresa_consultar(uuid,date,date),public.ew_fin_empresa_consultar_piloto(uuid,date,date) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.ew_fin_empresa_consultar_piloto(uuid,date,date) TO authenticated;
 -- Synthetic matrix: financial level 5 receives cost consultation in this scenario, not a production flag change.
 CREATE OR REPLACE FUNCTION public.ew_pode(uuid,text) RETURNS boolean LANGUAGE sql STABLE AS $$
  SELECT $1='00000000-0000-0000-0000-000000000001'::uuid AND auth.uid()='00000000-0000-0000-0000-000000000099'::uuid AND CASE
