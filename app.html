@@ -3108,8 +3108,6 @@ async function loadPanel(){
             apiGet('saidas_producao',{select:'id,esquadria_id,tipo,quantidade,data_saida,composicao_revisao_id,componente_id,componente_nome,equivalente_expedido',cancelado_em:'is.null',order:'data_saida.desc',limit:'1000'}),
             podeComposicao?request('/rest/v1/rpc/ew_composicoes_obra',{method:'POST',token:session.access_token,body:{p_empresa_id:currentCompany.id,p_obra_id:null}}):[]
           ]);
-  // Mesmo em caso de falha, aguarda os grupos para evitar escritas tardias no estado.
-  for(const result of panelReads)if(result.status==='rejected')throw result.reason;
           if(!Array.isArray(estados))throw Error('Composições de expedição indisponíveis.');
           expedicaoAtivaMap=new Map(estados.map(x=>[x.esquadria_id,x]));
           dispatchConfig=config||[];shipmentHistory=history||[];dispatchReady=true;dispatchLoadError='';
@@ -3135,6 +3133,8 @@ async function loadPanel(){
         }catch(err){romaneioMotoristas=[];romaneioVeiculos=[];romaneioTransportError=err.message;}
     })()
   ]);
+  // Mesmo em caso de falha, aguarda os grupos para evitar escritas tardias no estado.
+  for(const result of panelReads)if(result.status==='rejected')throw result.reason;
 
   node('heading').textContent=currentCompany.nome;
   let displayLogin=currentUser.email||'Usuário';
