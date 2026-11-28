@@ -393,3 +393,32 @@ BEGIN
  IF (SELECT coalesce(sum((x->>'manutencoes_com_custo')::bigint),0) FROM jsonb_array_elements(r->'fabrica') x)<>1 THEN RAISE EXCEPTION 'contagem duplicada';END IF;
 END $$;
 SELECT 'OK: custos de manutenção informados sem duplicação financeira' AS resultado;
+
+\ir ../database/proposals/20261128_ferramentas_conferencia_v462960.sql
+SET test.tools='yes';
+SET test.rh='yes';
+DO $$
+DECLARE e uuid:='00000000-0000-0000-0000-000000000001';g uuid;emp uuid;f uuid:=gen_random_uuid();en uuid:=gen_random_uuid();dv uuid:=gen_random_uuid();r jsonb;d jsonb;negado boolean;antes bigint;
+BEGIN
+ SELECT id INTO g FROM public.ew_locais_fisicos WHERE empresa_id=e LIMIT 1;
+ SELECT id INTO emp FROM ew_financeiro_interna.funcionarios_industriais WHERE empresa_id=e AND matricula='F002';
+ r:=public.ew_rh_consultar(e,'2026-11-01','2026-11-30');
+ SELECT (x->>'ferramentas_pendentes')::bigint INTO antes FROM jsonb_array_elements(r->'funcionarios') x WHERE x->>'id'=emp::text;
+ PERFORM public.ew_ferramenta_cadastrar(e,f,'AVARIA-RET-1','Ferramenta devolvida','FERRAMENTA',g);
+ PERFORM public.ew_ferramenta_entregar(e,en,emp,ARRAY[f],'Entrega para teste');
+ r:=public.ew_rh_consultar(e,'2026-11-01','2026-11-30');
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'funcionarios') x WHERE x->>'id'=emp::text AND (x->>'ferramentas_pendentes')::bigint=antes+1) THEN RAISE EXCEPTION 'RH não recebeu pendência';END IF;
+ d:=jsonb_build_array(jsonb_build_object('id',f,'condicao','Carcaça quebrada','estado_retorno','AVARIA'));
+ PERFORM public.ew_ferramenta_devolver(e,dv,en,d);
+ r:=public.ew_ferramenta_devolver(e,dv,en,d);
+ IF NOT (r->>'repetido')::boolean OR (SELECT count(*) FROM ew_financeiro_interna.ferramentas_ocorrencias WHERE empresa_id=e AND devolucao_id=dv)<>1 THEN RAISE EXCEPTION 'ocorrência duplicada';END IF;
+ IF ew_financeiro_interna.ferramenta_estado(e,f)<>'AVARIA' THEN RAISE EXCEPTION 'avaria não registrada';END IF;
+ negado:=false;BEGIN PERFORM public.ew_ferramenta_entregar(e,gen_random_uuid(),emp,ARRAY[f],'Tentativa após avaria');EXCEPTION WHEN OTHERS THEN negado:=SQLERRM LIKE 'Ferramenta bloqueada%';END;
+ IF NOT negado THEN RAISE EXCEPTION 'entregou item avariado';END IF;
+ r:=public.ew_rh_consultar(e,'2026-11-01','2026-11-30');
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'funcionarios') x WHERE x->>'id'=emp::text AND (x->>'ferramentas_pendentes')::bigint=antes) THEN RAISE EXCEPTION 'pendência não baixada';END IF;
+ PERFORM public.ew_industrial_movimentar(e,gen_random_uuid(),'FUNCIONARIO',emp,'DESLIGAMENTO','2026-11-28',NULL,'Desligamento com pendências');
+ r:=public.ew_rh_consultar(e,'2026-11-01','2026-11-30');
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'funcionarios') x WHERE x->>'id'=emp::text AND x->>'desligado_em' IS NOT NULL AND (x->>'ferramentas_pendentes')::bigint=antes) THEN RAISE EXCEPTION 'desligamento apagou pendências';END IF;
+END $$;
+SELECT 'OK: avaria na devolução, bloqueio operacional, pendências do RH e desligamento' AS resultado;
