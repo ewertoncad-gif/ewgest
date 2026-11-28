@@ -12,7 +12,7 @@ BEGIN
  r:=public.ew_rateio_industrial_criar(e,t,l,1,gen_random_uuid(),10000,'Rateio sintético');rid:=(r->>'id')::uuid;
  antes:=public.ew_dre_consultar(e,mes,fim);
  r:=public.ew_rentabilidade_obra_consultar(e,mes,fim);
- IF (r->>'resultado_provisorio')::boolean IS DISTINCT FROM false OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'obras') j WHERE j->>'id'=o::text AND (j->>'industrial')::int=10000) THEN RAISE EXCEPTION 'Rateio inicialmente válido %',r;END IF;
+ IF (r->>'resultado_provisorio')::boolean IS DISTINCT FROM true OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'obras') j WHERE j->>'id'=o::text AND (j->>'industrial')::int=10000) THEN RAISE EXCEPTION 'Rateio inicialmente válido %',r;END IF;
  -- Simulação de dado legado incompatível exclusivamente na fixture.
  ALTER TABLE ew_financeiro_interna.folhas_industriais DISABLE TRIGGER guardar_origem_folha_vinculada;
  UPDATE ew_financeiro_interna.folhas_industriais SET salarios=salarios+1 WHERE empresa_id=e AND id=f;
@@ -26,7 +26,7 @@ BEGIN
  IF (SELECT sum(valor_centavos) FROM ew_financeiro_interna.rateios_industriais WHERE empresa_id=e AND estornado_em IS NULL)<>10000 THEN RAISE EXCEPTION 'Histórico alterado';END IF;
  PERFORM public.ew_rateio_industrial_estornar(e,rid,gen_random_uuid(),'Estorno sintético');
  r:=public.ew_rentabilidade_obra_consultar(e,mes,fim);
- IF (r->>'origens_divergentes_centavos')::int IS DISTINCT FROM 0 OR (r->>'rateios_pendentes')::int IS DISTINCT FROM 0 OR (r->>'industrial_sem_rateio_bruto')::int IS DISTINCT FROM 30000 THEN RAISE EXCEPTION 'Saldo após estorno %',r;END IF;
+ IF (r->>'origens_divergentes_centavos')::int IS DISTINCT FROM 0 OR (r->>'rateios_pendentes')::int IS DISTINCT FROM 0 OR (r->>'industrial_sem_rateio_bruto')::int IS DISTINCT FROM 30000 OR (r->>'vinculos_divergentes')::int IS DISTINCT FROM 1 OR (r->>'resultado_provisorio')::boolean IS DISTINCT FROM true THEN RAISE EXCEPTION 'Saldo após estorno %',r;END IF;
  IF NOT EXISTS(SELECT 1 FROM ew_financeiro_interna.vinculos_industriais_estado WHERE empresa_id=e AND id=v AND estado='DIVERGENTE') THEN RAISE EXCEPTION 'Origem ainda divergente foi ocultada';END IF;
  IF (public.ew_dre_consultar(e,mes,fim)->'classes') IS DISTINCT FROM antes->'classes' THEN RAISE EXCEPTION 'DRE mudou';END IF;
  SET LOCAL test.perm='no';
