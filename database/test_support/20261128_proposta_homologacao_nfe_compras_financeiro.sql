@@ -41,6 +41,7 @@ BEGIN
  ON CONFLICT(empresa_id,chave_nfe) DO UPDATE SET chave_nfe=excluded.chave_nfe;
  IF EXISTS(SELECT 1 FROM ew_financeiro_interna.titulos t WHERE t.empresa_id=NEW.empresa_id AND t.documento_chave_nfe=k AND t.cancelado_em IS NULL
  AND (NEW.origem_tipo<>'MANUAL' OR t.origem_tipo<>'MANUAL')) THEN RAISE EXCEPTION 'NF-e já possui programação financeira incompatível';END IF;
+ IF EXISTS(SELECT 1 FROM ew_financeiro_interna.nfe_programacao_legada l WHERE l.empresa_id=NEW.empresa_id AND l.chave=k) THEN RAISE EXCEPTION 'NF-e com programação legada; revise antes de criar novo título';END IF;
  NEW.documento_chave_nfe:=k;
  RETURN NEW;
 END;$fn$;
