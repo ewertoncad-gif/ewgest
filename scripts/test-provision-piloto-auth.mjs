@@ -32,3 +32,15 @@ assert.match(storage,/p_acao:'consultar'/);
 assert.ok(storage.includes('if(acquired)ok(await rpc')&&storage.includes('/auth/v1/logout?scope=local'));
 assert.ok(storage.includes("access.flags?.['obras.consultar'],x.nivel<=7")&&storage.includes("access.flags?.['obras.importar'],x.nivel<=3"));
 console.log('PASS: contratos de provisionamento, cobertura integral de 11 contas e smoke parcial explícito de 2 administradores; sem login real nesta fixture.');
+
+const classifier='scripts/classificar-fornecedores-piloto.mjs';
+const syntax=spawnSync(process.execPath,['--check',classifier],{encoding:'utf8'});
+assert.equal(syntax.status,0,syntax.stderr);
+const rejected=spawnSync(process.execPath,[classifier,'--apply'],{env:{...process.env,EWGEST_PILOT_PROJECT_REF:'knsmefqcdvxacvdauezu'},encoding:'utf8'});
+assert.notEqual(rejected.status,0);assert.match(rejected.stderr,/Somente projeto isolado/);
+const classification=await readFile(classifier,'utf8');
+assert.doesNotMatch(classification,/p_acao:'assumir'|service_role|\/auth\/v1\/admin/);
+assert.ok(classification.includes("p_acao:'consultar'")&&classification.includes('/auth/v1/logout?scope=local'));
+assert.ok(classification.includes("if(apply)")&&classification.includes("ew_compras_salvar_grupos_fornecedor")&&classification.includes("Consulta cruzada não foi negada."));
+assert.ok(classification.includes('...f.grupos,group')&&classification.includes('Vínculos anteriores alterados.'));
+console.log('PASS: contratos do classificador sintético; projeto isolado, sessão preservada, modo explícito de escrita e vínculos anteriores protegidos.');
