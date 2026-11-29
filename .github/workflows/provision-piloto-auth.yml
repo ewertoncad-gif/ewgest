@@ -5,6 +5,7 @@ on:
       - 'scripts/provision-piloto-auth.mjs'
       - 'scripts/smoke-piloto-navegador.mjs'
       - 'scripts/smoke-piloto-storage-hospedado.mjs'
+      - 'scripts/classificar-fornecedores-piloto.mjs'
       - 'scripts/test-provision-piloto-auth.mjs'
       - '.github/workflows/provision-piloto-auth.yml'
 permissions:
