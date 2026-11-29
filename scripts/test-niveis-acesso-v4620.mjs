@@ -13,7 +13,7 @@ const reports=read('../assets/relatorios-obras.js');
 assert.doesNotThrow(()=>new Function(ui),'Editor de flags deve compilar');
 assert.doesNotThrow(()=>new Function(reports),'Relatórios devem compilar');
 assert.match(app,/EWGEST <strong>· v\d+\.\d+(?:\.\d+)?<\/strong>/);
-assert.match(app,/niveis-acesso\.js\?v=20261128gvg1/);
+assert.match(app,/niveis-acesso\.js\?v=20261128gvg2/);
 assert.match(ui,/const numeroExibido=n=>\(\{8:6,6:7,7:8\}\)/);
 assert.match(app,/niveis-acesso\.css\?v=20261124c/);
 for(const token of ['id="createUserLevel"','id="userEditLevel"','id="userLevelsPanel"',
@@ -66,3 +66,13 @@ assert.ok(!app.includes('class="btn secondary loginBackHome"'));
 assert.ok(app.includes('id="installEwgest"')&&app.includes('/pwa-install.js?v=25'));
 assert.ok(ui.includes('p_nivel:nivel')&&ui.includes('p_empresa_id:company')&&ui.includes('dirty()'));
 console.log('OK: entrada direta, menu exclusivo de níveis e ações de edição protegidas.');
+
+const ten=read('../database/proposals/20261128_dez_niveis_nomes_candidato.sql');
+assert.match(ten,/p_nivel NOT BETWEEN 2 AND 10/);
+assert.match(ten,/ew_pode\(p_empresa_id,'niveis\.gerenciar'\)/);
+assert.match(ten,/ew_renomear_nivel/);
+assert.match(ui,/\[8,10\]\.includes\(rows\.length\)/);
+assert.match(app,/id="userLevelsName"/);
+assert.match(app,/id="userLevelsRename"/);
+assert.match(edge,/9:'consulta',10:'consulta'/);
+assert.match(edge,/requireConfiguredLevel/);
