@@ -60,8 +60,8 @@ function normalizeLevel(value: unknown, legacyRole: unknown) {
  return ({administrador:1,gerenciador:2,tecnico:3,almoxarife:4,consulta:6} as Record<string,number>)[role]||8;
 }
 async function requireConfiguredLevel(caller, nivel:number){
- const {data,error}=await admin.from('ew_niveis_acesso').select('nivel').eq('empresa_id',caller.account.empresa_id).eq('nivel',nivel).maybeSingle();
- if(error||!data)throw new Error('Nível não provisionado para esta empresa.');
+ const {data,error}=await caller.scoped.rpc('ew_niveis_rotulos',{p_empresa_id:caller.account.empresa_id});
+ if(error||!Array.isArray(data)||!data.some(x=>Number(x.nivel)===nivel))throw new Error('Nível não provisionado para esta empresa.');
 }
 function publicAccount(a) {
   return {
@@ -96,11 +96,10 @@ async function accountForToken(req) {
   if (sessionError) throw new Error('Não foi possível consultar o controle de sessões. Tente novamente.');
   if (active?.sessao_auth_id !== sid)
     throw new Error('Sessão substituída por outro dispositivo. Entre novamente.');
-  const {data:grants,error:grantError}=await admin.from('ew_niveis_permissoes')
-    .select('chave').eq('empresa_id',account.empresa_id)
-    .eq('nivel',account.nivel_acesso).eq('permitido',true);
-  if(grantError)throw new Error('Não foi possível validar as permissões do nível.');
-  return { user, account, member, flags:new Set((grants||[]).map(x=>x.chave)) };
+  const scoped=createClient(URL_BASE,ANON_KEY,{auth:{persistSession:false,autoRefreshToken:false},global:{headers:{Authorization:header}}});
+  const {data:grants,error:grantError}=await scoped.rpc('ew_meu_nivel',{p_empresa_id:account.empresa_id});
+  if(grantError||Number(grants?.nivel)!==Number(account.nivel_acesso)||!grants?.flags||typeof grants.flags!=='object')throw new Error('Não foi possível validar as permissões do nível.');
+  return { user, account, member, scoped, flags:new Set(Object.keys(grants.flags).filter(k=>grants.flags[k]===true)) };
 }
 function isFullAdmin(caller) {
   return caller.member.perfil === 'administrador' && caller.account.perfil === 'administrador' && caller.account.nivel_acesso === 1 && caller.member.nivel_acesso === 1;
