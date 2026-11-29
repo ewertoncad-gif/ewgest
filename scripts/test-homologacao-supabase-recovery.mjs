@@ -162,8 +162,18 @@ sql(`INSERT INTO public.ew_niveis_permissoes
  CROSS JOIN generate_series(1,10) n CROSS JOIN (VALUES ('estoque.consultar'),('compras.consultar')) AS flags(k);
  NOTIFY pgrst,'reload schema';`);
 const stockRead=(token,t)=>request('/rest/v1/'+t+'?select=empresa_id,descricao',{token});
-let stockReady=false;for(let i=0;i<20;i++){if((await stockRead(ra.access_token,stockTables[0])).ok){stockReady=true;break;}await new Promise(r=>setTimeout(r,500));}
-assert.ok(stockReady,'Cache PostgREST das tabelas de estoque');
+// Cache reload is asynchronous; check every relation, not just the first.
+// Retry only the known missing-schema-cache response, never authorization errors.
+async function waitSchema(label,probe){
+ for(let i=0;i<40;i++){
+  const q=await probe();
+  if(q.ok)return;
+  assert.ok((q.status===404&&q.data?.code==='PGRST205')||(q.status===404&&q.data?.code==='PGRST202'),label+' HTTP '+q.status+' código '+String(q.data?.code||'ausente'));
+  await new Promise(r=>setTimeout(r,500));
+ }
+ throw Error('Cache PostgREST não atualizado: '+label);
+}
+for(const t of stockTables)await waitSchema(t,()=>stockRead(ra.access_token,t));
 for(const t of stockTables){
  assert.deepEqual(expect(await stockRead(ra.access_token,t),'Estoque A'),[{empresa_id:ea,descricao:'sintetico A'}]);
  assert.deepEqual(expect(await stockRead(rb.access_token,t),'Estoque B'),[{empresa_id:eb,descricao:'sintetico B'}]);
@@ -229,8 +239,7 @@ UPDATE public.usuarios_login SET perfil='administrador' WHERE usuario_id='${a.id
 INSERT INTO public.ew_niveis_permissoes VALUES ('${ea}',2,'estoque.receber',true);
 NOTIFY pgrst,'reload schema';`);
 const receipt=(token,company,work)=>request('/rest/v1/rpc/ew_quantidades_recebidas_obra',{method:'POST',token,body:{p_empresa_id:company,p_obra_id:work}});
-let receiptReady=false;for(let i=0;i<20;i++){if((await receipt(ra.access_token,ea,obraA)).ok){receiptReady=true;break;}await new Promise(r=>setTimeout(r,500));}
-assert.ok(receiptReady,'RPC de recebimento indisponível');
+await waitSchema('RPC de recebimento',()=>receipt(ra.access_token,ea,obraA));
 const expectedReceipt=[{variacao_id:variation,comprimento_mm:6000,unidade:'BARRA',quantidade:10}];
 assert.deepEqual(expect(await receipt(ra.access_token,ea,obraA),'Recebimento autorizado'),expectedReceipt);
 deny(await receipt(ra.access_token,ea,obraB),'Obra cruzada');
