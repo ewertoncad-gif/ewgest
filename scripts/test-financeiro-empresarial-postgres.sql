@@ -1,4 +1,6 @@
 -- Banco descartável. Fontes documentais mínimas, sem dados reais.
+-- Datas do cenário seguem o mesmo calendário comercial da projeção.
+SET TIME ZONE 'America/Recife';
 CREATE ROLE anon NOLOGIN;
 CREATE ROLE authenticated NOLOGIN;
 CREATE SCHEMA auth;
