@@ -22,7 +22,7 @@ async function gravar(name,body,btn,operation=true){
  const key=JSON.stringify([c.empresa,c.uid,name,body]);if(!ops.has(key))ops.set(key,crypto.randomUUID());
  try{await rpc(c,name,operation?{...body,p_operacao_id:ops.get(key)}:body);ops.delete(key);if(valid(c)){await abrir(c.page);status(scope,'Operação registrada.');}}catch(e){status(c,e.message+' Confira o histórico antes de repetir.');}finally{busy=false;if(btn.isConnected)btn.disabled=false;}
 }
-const label=(id,l,type='text',extra='')=>'<label>'+esc(l)+'<input id="'+id+'" type="'+type+'" '+extra+' required></label>',select=(id,l,opts)=>'<label>'+esc(l)+'<select id="'+id+'" required>'+opt('','Selecione')+opts+'</select></label>',form=(id,title,content,button)=>'<details class="section panel"><summary>'+esc(title)+'</summary><form id="'+id+'"><div class="finFormRows">'+content+'</div><button type="submit" class="btn primary">'+esc(button)+'</button></form></details>';
+const label=(id,l,type='text',extra='')=>'<label>'+esc(l)+'<input id="'+id+'" type="'+type+'" '+extra+' required></label>',select=(id,l,opts)=>'<label>'+esc(l)+'<select id="'+id+'" required>'+opt('','Selecione')+opts+'</select></label>',form=(id,title,content,button)=>'<details class="section panel industrialExpandable"><summary>'+esc(title)+'</summary><form id="'+id+'"><div class="finFormRows">'+content+'</div><button type="submit" class="btn primary">'+esc(button)+'</button></form></details>';
 function bind(id,name,body,operation=true){const f=el(id);if(f)f.onsubmit=e=>{e.preventDefault();try{const b=body();if(b)void gravar(name,b,f.querySelector('button[type=submit]'),operation);}catch(err){status(scope,err.message);}};}
 function renderRH(r){
  if(!r||!['locais','funcionarios','horas','folhas'].every(k=>Array.isArray(r[k])))throw Error('Dados de RH incompletos.');
@@ -123,7 +123,7 @@ function indicadoresManutencao(itens,estados,ocorrencias,inicio,fim){
 }
 function renderManutencaoIndicadores(r){
  const fim=today(),inicio=fim.slice(0,8)+'01';
- return '<details class="section panel"><summary>Indicadores de manutenção e disponibilidade</summary><p class="hint">Disponibilidade e custódia são a posição atual. Ocorrências e custos são do período escolhido, por local registrado no evento. Custódia pode coexistir com avaria ou extravio. Custo informado não é uma nova despesa da DRE.</p><form id="toolIndForm"><div class="finFormRows">'+label('toolIndInicio','De','date','value="'+inicio+'" max="'+fim+'"')+label('toolIndFim','Até','date','value="'+fim+'" max="'+fim+'"')+'</div><button type="submit" class="btn secondary">Atualizar indicadores</button></form><div id="toolIndResult" role="status"></div></details>';
+ return '<details class="section panel industrialExpandable"><summary>Indicadores de manutenção e disponibilidade</summary><p class="hint">Disponibilidade e custódia são a posição atual. Ocorrências e custos são do período escolhido, por local registrado no evento. Custódia pode coexistir com avaria ou extravio. Custo informado não é uma nova despesa da DRE.</p><form id="toolIndForm"><div class="finFormRows">'+label('toolIndInicio','De','date','value="'+inicio+'" max="'+fim+'"')+label('toolIndFim','Até','date','value="'+fim+'" max="'+fim+'"')+'</div><button type="submit" class="btn secondary">Atualizar indicadores</button></form><div id="toolIndResult" role="status"></div></details>';
 }
 function bindManutencaoIndicadores(r){
  const form=el('toolIndForm'),out=el('toolIndResult');if(!form)return;
