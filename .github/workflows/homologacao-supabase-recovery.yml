@@ -7,6 +7,7 @@ on:
       - 'database/pilot/09_storage_importacoes_sinteticas.sql'
       - 'database/pilot/13_leitura_estoque_fornecedores_sinteticos.sql'
       - 'database/pilot/15_flag_recebimento_legado.sql'
+      - 'database/pilot/16_flag_expedicao_legado.sql'
       - '.github/workflows/homologacao-supabase-recovery.yml'
       - 'docs/HOMOLOGACAO_RECUPERACAO_PILOTO_219.md'
 permissions:
