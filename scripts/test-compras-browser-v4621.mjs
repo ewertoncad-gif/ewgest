@@ -289,13 +289,15 @@ try{
  await levels.addStyleTag({content:readFileSync(new URL('../assets/niveis-acesso.css',import.meta.url),'utf8')});
  await levels.addStyleTag({content:'*{box-sizing:border-box}body{margin:0;padding:12px}.hidden{display:none!important}main,section{max-width:100%}input{max-width:100%}'});
  await levels.evaluate(()=>{
-  window.currentAccessLevel=1;window.currentCompany={id:'empresa-sintetica'};
+  window.currentAccessLevel=1;window.currentCompany={id:'empresa-sintetica'};window.currentUser={id:'usuario-sintetico'};
   window.session={access_token:'MOCK'};window.isFullAdminUser=()=>window.currentAccessLevel===1;
   window.temPermissao=()=>window.currentAccessLevel===1;window.ensureSession=async()=>{};
   window.confirm=()=>true;
   window._levels={saved:[],data:{niveis:Array.from({length:8},(_,i)=>({nivel:i+1,nome:'Perfil '+(i+1),flags:{'estoque.consultar':i===0||i===1,'financeiro.consultar':i===0}})),catalogo:[{chave:'estoque.consultar',grupo:'Estoque',descricao:'Consultar estoque',ordem:1},{chave:'financeiro.consultar',grupo:'Financeiro',descricao:'Consultar financeiro',ordem:2}]}};
   window.request=async(path,opts)=>{
    if(path.endsWith('ew_listar_niveis'))return structuredClone(window._levels.data);
+   if(path.endsWith('ew_niveis_rotulos'))return structuredClone(window._levels.data.niveis.map(({nivel,nome})=>({nivel,nome})));
+   if(path.endsWith('ew_renomear_nivel')){const row=window._levels.data.niveis.find(x=>x.nivel===opts.body.p_nivel);row.nome=opts.body.p_nome;return {nivel:row.nivel,nome:row.nome};}
    if(!path.endsWith('ew_salvar_nivel'))throw Error('RPC inesperada');
    window._levels.saved.push(opts.body);
    const flags=Object.fromEntries(window._levels.data.catalogo.map(x=>[x.chave,opts.body.p_flags.includes(x.chave)]));
@@ -326,11 +328,24 @@ try{
  assert.equal(await levels.locator('[data-flag]:checked').count(),0);
  await levels.locator('#userLevelsAll').click();
  assert.equal(await levels.locator('[data-flag]:checked').count(),2);
+ await levels.evaluate(()=>{window._levels.data.versao_niveis=2;for(const nivel of [9,10])window._levels.data.niveis.push({nivel,nome:'Reserva '+nivel,flags:{'estoque.consultar':false,'financeiro.consultar':false}});return window.nivelAcessoPreparar();});
+ assert.deepEqual(await levels.locator('[data-level]').evaluateAll(es=>es.map(e=>Number(e.dataset.level))),[1,2,3,4,5,8,6,7,9,10]);
+ assert.equal(await levels.locator('#createUserLevel option').count(),10);
+ await levels.locator('[data-level="10"]').click();
+ assert.equal(await levels.locator('[data-flag]:checked').count(),0);
+ await levels.locator('#userLevelsName').fill('Patrimônio');
+ await levels.locator('#userLevelsRename').click();
+ await levels.waitForFunction(()=>document.querySelector('#userLevelsStatus').textContent.includes('Nome atualizado'));
+ assert.equal(await levels.locator('[data-level="10"] span').textContent(),'Patrimônio');
+ assert.match(await levels.locator('#createUserLevel option[value="10"]').textContent(),/Patrimônio/);
+ assert.equal(await levels.locator('[data-flag]:checked').count(),0);
+ await levels.evaluate(()=>window.nivelAcessoPreparar());
+ assert.equal(await levels.locator('#userLevelsName').inputValue(),'Patrimônio');
  await levels.setViewportSize({width:390,height:844});
  assert.ok(await levels.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'Editor de níveis transbordou mobile');
  await levels.evaluate(()=>{window.currentAccessLevel=2;return window.nivelAcessoPreparar()});
  assert.ok(!(await levels.locator('#userLevelsPanel').isVisible()));
- console.log('PASS Chromium: oito níveis, proteção ADM, filtro, flags, salvar, ações em massa e acesso restrito.');
+ console.log('PASS Chromium: compatibilidade com oito níveis, dez níveis reais, nome persistido, proteção ADM, flags e acesso restrito.');
  await levels.close();
 
  // v46.28: tela real de cotação — agrupamento, fornecedores e preços independentes.
