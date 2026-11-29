@@ -250,3 +250,45 @@ deny(await receipt(ra.access_token,ea,obraA),'Perfil sem flag de recebimento');
 sql(`UPDATE public.ew_niveis_permissoes SET permitido=true WHERE empresa_id='${ea}' AND nivel=2 AND chave='estoque.receber';`);
 assert.deepEqual(expect(await receipt(ra.access_token,ea,obraA),'Flag restaurada'),expectedReceipt);
 console.log('PASS: recebimento legado respeita sessão, flag, perfil, empresa/obra e exclui entradas estornadas. Fixture local.');
+
+ // Exact candidate shipment routine, disposable fixture with real local Auth.
+const shipmentMigration=await readFile(new URL('../database/pilot/16_flag_expedicao_legado.sql',import.meta.url),'utf8');
+const shipmentDefinition=shipmentMigration.match(/CREATE OR REPLACE FUNCTION public\.registrar_saida_producao[\s\S]*?\$function\$\s*;/)?.[0];
+assert.ok(shipmentDefinition,'Definição de saída ausente');
+const itemA=randomUUID(),itemB=randomUUID(),tipA=randomUUID(),tipB=randomUUID(),shipmentId=randomUUID();
+sql(`CREATE TABLE public.tipologias(id uuid PRIMARY KEY,empresa_id uuid);
+CREATE TABLE public.esquadrias(id uuid PRIMARY KEY,empresa_id uuid,obra_id uuid,tipologia_id uuid,descricao text,qtd_liberada integer);
+CREATE TABLE public.saidas_producao(id uuid PRIMARY KEY,esquadria_id uuid,tipo text,quantidade integer,data_saida date,usuario_id uuid,cancelado_em timestamptz);
+CREATE TABLE public.esquadrias_saida_config(esquadria_id uuid PRIMARY KEY,folhas_por_unidade integer,configurado_por uuid);
+CREATE TABLE public.liberacoes_corte(esquadria_id uuid,tipo_componente text,quantidade integer,data_liberacao date,cancelado_em timestamptz);
+CREATE TABLE public.romaneios(id uuid PRIMARY KEY,empresa_id uuid,obra_id uuid,criado_por uuid,status text,criado_em timestamptz);
+CREATE SCHEMA ew_expedicao_interna;
+CREATE FUNCTION ew_expedicao_interna.estado_item(uuid) RETURNS text LANGUAGE sql AS 'SELECT NULL::text';
+DO $acl$ DECLARE t text; BEGIN FOREACH t IN ARRAY ARRAY['tipologias','esquadrias','saidas_producao','esquadrias_saida_config','liberacoes_corte','romaneios'] LOOP
+ EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY',t);
+ EXECUTE format('REVOKE ALL ON public.%I FROM PUBLIC,anon,authenticated,service_role',t);
+END LOOP; END $acl$;
+INSERT INTO public.tipologias VALUES ('${tipA}','${ea}'),('${tipB}','${eb}');
+INSERT INTO public.esquadrias VALUES ('${itemA}','${ea}','${obraA}','${tipA}','Janela sintética',2),('${itemB}','${eb}','${obraB}','${tipB}','Janela sintética',2);
+INSERT INTO public.liberacoes_corte VALUES ('${itemA}','completo',2,current_date,NULL),('${itemB}','completo',2,current_date,NULL);
+${shipmentDefinition}
+REVOKE ALL ON FUNCTION public.registrar_saida_producao(uuid,uuid,text,integer,date,integer) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.registrar_saida_producao(uuid,uuid,text,integer,date,integer) TO authenticated;
+INSERT INTO public.ew_niveis_permissoes VALUES ('${ea}',2,'romaneios.emitir',false);
+NOTIFY pgrst,'reload schema';`);
+const shipmentDate=sql('SELECT current_date;');
+const shipment=(token,item,id=shipmentId,qty=1)=>request('/rest/v1/rpc/registrar_saida_producao',{method:'POST',token,body:{p_registro_id:id,p_esquadria_id:item,p_tipo:'completo',p_quantidade:qty,p_data_saida:shipmentDate,p_folhas_por_unidade:null}});
+// Start with the flag enabled solely in the disposable local test.
+sql(`UPDATE public.ew_niveis_permissoes SET permitido=true WHERE empresa_id='${ea}' AND nivel=2 AND chave='romaneios.emitir';`);
+await waitSchema('RPC de saída',()=>shipment(ra.access_token,itemA));
+assert.equal(expect(await shipment(ra.access_token,itemA),'Repetição idempotente').repetido,true);
+assert.equal(sql('SELECT count(*) FROM public.saidas_producao;'),'1');
+deny(await shipment(ra.access_token,itemB,randomUUID()),'Saída cruzada');
+deny(await shipment(rb.access_token,itemA,randomUUID()),'Empresa cruzada');
+deny(await shipment(ANON_KEY,itemA,randomUUID()),'Anônimo');
+deny(await shipment(ra.access_token,itemA,randomUUID(),2),'Excesso de liberação');
+sql(`UPDATE public.ew_niveis_permissoes SET permitido=false WHERE empresa_id='${ea}' AND nivel=2 AND chave='romaneios.emitir';`);
+deny(await shipment(ra.access_token,itemA,randomUUID()),'Perfil sem flag de emissão');
+deny(await shipment(ra.access_token,itemA),'Repetição sem flag');
+assert.equal(sql('SELECT count(*) FROM public.saidas_producao;'),'1');
+console.log('PASS: saída legada respeita flag de emissão, empresa, idempotência e saldo liberado. Fixture local.');
