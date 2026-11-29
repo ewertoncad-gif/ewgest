@@ -2268,7 +2268,7 @@ for(const id of ['navUnidades','unidadesPage','unidadeForm','unidadeCodigo','uni
 }
 assert.ok(source.includes('unidades-medida.js?v=20261125a')&&
  source.includes("'insumosPage','unidadesPage'")&&
- source.includes("'insumosPage','unidadesPage','cadastroLocaisEstoque','manageWorks'].includes(ativo)")&&
+ source.includes("'insumosPage','unidadesPage','cadastroLocaisEstoque','manageWorks','rhFuncoesPage','fiscalCadPage'].includes(ativo)")&&
  source.includes('Voltar para cadastros')&&
  unidadesJS.includes("byId('navUnidades').addEventListener('click',abrir)")&&
  unidadesJS.includes('window.ewUnidadesMedida={lista,ativa,nome,carregar}')&&
@@ -3584,7 +3584,7 @@ console.log('OK: integração de movimentações industriais e conferência mens
 {
  const code=readFileSync(new URL('../assets/rh-ferramentas.js',import.meta.url),'utf8');new Function(code);
  assert.ok(source.includes("if(view==='rhPage')return temPermissao('rh.consultar')")&&source.includes("if(view==='toolsPage')return temPermissao('ferramentas.consultar')"));
- assert.ok(source.includes('rh-ferramentas.js?v=20261128y'));
+ assert.ok(source.includes('rh-ferramentas.js?v=20261128ab'));
  assert.ok(code.includes('ew_rh_consultar')&&code.includes('ew_ferramenta_entregar')&&code.includes('ew_ferramenta_devolver')&&code.includes('ew_ferramenta_compor_maleta'));
  assert.ok(code.includes('Assinatura do funcionário — recebimento')&&code.includes('Assinatura do almoxarife — recebimento da devolução'));
  assert.ok(code.includes('x.pendentes.includes(i.id)'));
@@ -3639,7 +3639,7 @@ console.log('OK: setores RH e ferramentas, permissões de navegação, impressã
 
 {const fin=readFileSync(new URL('../assets/financeiro-empresarial.js',import.meta.url),'utf8'),rh=readFileSync(new URL('../assets/rh-ferramentas.js',import.meta.url),'utf8');new Function(fin);new Function(rh);for(const id of ['corpHorasForm','corpFuncionario','corpFolha','data-horas-estorno','data-folha-estorno'])assert.ok(!fin.includes(id));for(const rpc of ['ew_industrial_registrar_horas','ew_industrial_estornar_horas','ew_industrial_estornar_folha','ew_industrial_movimentar'])assert.ok(rh.includes(rpc));assert.ok(fin.includes("tipo!=='ATIVO'||e!=='TRANSFERENCIA'"));assert.ok(fin.includes('Cadastro, folha e estornos são realizados no RH'));}
 
-{const code=readFileSync(new URL('../assets/financeiro-empresarial.js',import.meta.url),'utf8');new Function(code);const calc=new Function(code.slice(code.indexOf('function consultasFinanceiras('),code.indexOf('function abaAutorizada('))+';return consultasFinanceiras;')();assert.deepEqual(calc('contas'),[]);assert.deepEqual(calc('caixa'),[]);assert.equal(calc('dre').length,1);assert.equal(calc('compras').length,2);assert.equal(calc('industrial').length,7);assert.equal(calc('industrial').find(x=>x[0]==='cadIndustrial')[2],false);const abrir=code.slice(code.indexOf('async function abrir(){'),code.indexOf('async function gravar('));assert.ok(abrir.includes("await request('/rest/v1/rpc/ew_fin_empresa_consultar'")&&!abrir.includes('Promise.all')&&abrir.includes('consultas:new Map()'));assert.ok(code.includes('state===r&&pane.isConnected&&abaAutorizada(key)')&&code.includes('ctx.consultas.delete(k)'));}
+{const code=readFileSync(new URL('../assets/financeiro-empresarial.js',import.meta.url),'utf8');new Function(code);const calc=new Function(code.slice(code.indexOf('function consultasFinanceiras('),code.indexOf('function abaAutorizada('))+';return consultasFinanceiras;')();assert.deepEqual(calc('contas'),[]);assert.deepEqual(calc('caixa'),[]);assert.equal(calc('dre').length,1);assert.equal(calc('compras').length,2);assert.equal(calc('industrial').length,7);assert.equal(calc('industrial').find(x=>x[0]==='cadIndustrial')[2],false);const abrir=code.slice(code.indexOf('async function abrir(){'),code.indexOf('async function gravar('));assert.ok(abrir.includes("dataset.endpointPiloto==='1'")&&abrir.includes("piloto?'ew_fin_empresa_consultar_piloto':'ew_fin_empresa_consultar'")&&!abrir.includes('Promise.all')&&abrir.includes('consultas:new Map()'));assert.ok(code.includes('state===r&&pane.isConnected&&abaAutorizada(key)')&&code.includes('ctx.consultas.delete(k)'));}
 
 {const audit=readFileSync(new URL('../assets/auditoria-integrada.js',import.meta.url),'utf8');new Function(audit);
  assert.ok(source.includes("if(view==='auditoriaPage')return temPermissao('auditoria.consultar')")&&source.includes("setNavPermission('navAuditoria',temPermissao('auditoria.consultar'))"));

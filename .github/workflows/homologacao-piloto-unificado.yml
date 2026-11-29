@@ -1,0 +1,120 @@
+name: Verificar fixture unificada e ACL dos endpoints
+on:
+  pull_request:
+    paths:
+      - 'database/test_support/**'
+      - 'scripts/test-homologacao-piloto-*'
+      - 'assets/financeiro-empresarial.js'
+      - '.github/workflows/homologacao-piloto-unificado.yml'
+permissions:
+  contents: read
+jobs:
+  carga:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: ewgest_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ewgest_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ee2ec35973be320b5ea687ca452f47902c446c26
+          path: deps192
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 3332c32d0a1fd5b28655cbfde2e7109f58fea3db
+          path: deps200
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 7871bd9c5fa5a3af559b6f52763ec66a15289a33
+          path: deps201
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 2a2f8651cd52ed3cf4d508b222218a7f1c1fbdb2
+          path: deps202
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: de00edda5ffc1259df2617f56e2c66d96ae17e8c
+          path: deps203
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 5db3ae69d79ff87b97fa8ced911a82878b74c120
+          path: deps204
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: a7f1be8f5de5431a0ff08220d24773c814d04e1c
+          path: deps205
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 68a78b759de5d6e44410a882b1beb4e23c0df979
+          path: deps206
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 60e5aca55100389473aa230a7265e4e6185d5aba
+          path: deps208
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 4dc514540d54ac02c72b94fc5825a2990b0ac24e
+          path: deps209
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 71a0559be32a19a2184e25deb36c46c17526db04
+          path: deps210
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 9e15fecd8689c28ea56a7d9d32e05329f58d060c
+          path: deps212
+          persist-credentials: false
+      - name: Executar fixture e ACL
+        env:
+          PGPASSWORD: fixture_only
+        run: |
+          psql -X -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-piloto-unificado-setup.sql
+          psql -X -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-piloto-acl.sql
+      - name: Executar invariantes operacionais financeiras e RH
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -X -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-piloto-operacional.sql
+      - name: Verificar catálogo RH com funções reais
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -X -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-piloto-rh-funcoes.sql
+      - name: Verificar patrimônio de máquinas e ferramentas
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -X -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-piloto-ferramentas-patrimonio.sql
+      - name: Preparar autorização sintética do navegador
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -X -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-piloto-browser-grants.sql
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --ignore-scripts playwright@1.56.1 pg@8.16.3
+      - run: npx playwright install --with-deps chromium
+      - name: Executar navegador HTTP PostgreSQL
+        run: node scripts/test-homologacao-piloto-browser-postgres.mjs

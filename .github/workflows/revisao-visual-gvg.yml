@@ -1,0 +1,27 @@
+name: Verificar ajustes solicitados na revisão visual GVG
+on:
+  pull_request:
+    paths:
+      - 'app.html'
+      - 'assets/niveis-acesso.js'
+      - 'assets/rh-ferramentas.js'
+      - 'assets/cadastros-hub.js'
+      - 'scripts/test-revisao-visual-gvg.mjs'
+      - '.github/workflows/revisao-visual-gvg.yml'
+permissions:
+  contents: read
+jobs:
+  interface:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          node --check assets/niveis-acesso.js
+          node --check assets/rh-ferramentas.js
+          node --check assets/cadastros-hub.js
+          node scripts/test-revisao-visual-gvg.mjs

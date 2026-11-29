@@ -13,7 +13,7 @@ const reports=read('../assets/relatorios-obras.js');
 assert.doesNotThrow(()=>new Function(ui),'Editor de flags deve compilar');
 assert.doesNotThrow(()=>new Function(reports),'Relatórios devem compilar');
 assert.match(app,/EWGEST <strong>· v\d+\.\d+(?:\.\d+)?<\/strong>/);
-assert.match(app,/niveis-acesso\.js\?v=20261128w/);
+assert.match(app,/niveis-acesso\.js\?v=20261128aa/);
 assert.match(app,/niveis-acesso\.css\?v=20261124c/);
 for(const token of ['id="createUserLevel"','id="userEditLevel"','id="userLevelsPanel"',
  'id="userLevelsSave"','id="userLevelsGroups"','id="userLevelsTabs"']){
@@ -34,7 +34,10 @@ assert.match(base,/public\.ew_sessao_eh_atual\(\)/,'Verificar sessão ativa no s
 assert.ok(ui.includes("window.nivelAcessoPreparar=nivelAcessoPreparar")&&
  ui.includes("'/rest/v1/rpc/ew_salvar_nivel'")&&ui.includes('userLevelsGroups'));
 assert.ok(ui.includes("nivel===1?")&&ui.includes("'Nível 01 protegido"));
-assert.match(app,/request\('\/rest\/v1\/rpc\/ew_meu_nivel'/);
+assert.match(app,/panelRequest\('\/rest\/v1\/rpc\/ew_meu_nivel'/);
+assert.match(app,/const panelToken=session\.access_token;/);
+assert.match(app,/const value=await request\(path,\{\.\.\.options,token:panelToken\}\);/);
+assert.match(app,/active\(\);return value;/);
 assert.match(app,/temPermissao\('financeiro\.consultar'\)/);
 assert.match(reports,/temPermissao\('relatorios\.financeiros'\)/);
 assert.match(reports,/el\('reportType'\)\.value='estoque'/,'Nível 07 nunca vê relatório financeiro');

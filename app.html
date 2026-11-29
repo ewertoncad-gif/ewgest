@@ -773,6 +773,12 @@
   .cadastrosList{max-height:300px;overflow:auto}
   .cadastrosListRow{padding:9px 5px;border-bottom:1px solid #e2eaf3;display:flex;justify-content:space-between}
   #cadastroLocaisLista .btn:disabled,#cadastroLocaisLista .btn:disabled:hover,#cadastroLocaisLista .btn:disabled:focus{opacity:.48;cursor:not-allowed;transform:none;box-shadow:none;background:#f4f7fa;color:#536781;border-color:#dce4ed}
+    :is(#rhConteudo,#toolConteudo) details.industrialExpandable>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;list-style:none;padding:12px 14px;border:1px solid #52718a;border-radius:8px;font-weight:650;min-height:44px;box-sizing:border-box}
+    :is(#rhConteudo,#toolConteudo) details.industrialExpandable>summary::-webkit-details-marker{display:none}
+    :is(#rhConteudo,#toolConteudo) details.industrialExpandable>summary:focus-visible{outline:2px solid #75dfba;outline-offset:3px}
+    :is(#rhConteudo,#toolConteudo) details.industrialExpandable>summary::after{content:"Abrir +";font-size:13px;white-space:nowrap;color:#b9d5e5;font-weight:600}
+    :is(#rhConteudo,#toolConteudo) details.industrialExpandable[open]>summary::after{content:"Recolher −"}
+    :is(#rhConteudo,#toolConteudo) details.industrialExpandable[open]>summary{margin-bottom:12px}
   </style>
   <link rel="stylesheet" href="/assets/orcamento-niveis.css?v=20261120c">
   <link rel="stylesheet" href="/assets/precificacao-importacao.css?v=20261126d">
@@ -1019,7 +1025,9 @@
     </section>
     <section id="auditoriaPage" class="hidden"><div class="head"><div><h1>Central de auditoria</h1><p class="muted">Verificações integradas de consistência por setor, sem alteração de dados.</p></div><button id="auditRefresh" type="button" class="btn secondary">Conferir novamente</button></div><div class="section panel"><p id="auditStatus" role="status" class="feedback"></p><div id="auditConteudo"></div></div><div class="section panel"><h2>Histórico de conferências</h2><p class="hint">Registre uma nova conferência para guardar seus resultados e autoria. A consulta normal não cria registros.</p><div class="finFormRows"><button id="auditRegistrar" type="button" class="btn primary">Registrar auditoria</button><button id="auditHistorico" type="button" class="btn secondary">Consultar histórico</button></div><p id="auditHistoricoStatus" role="status" class="feedback"></p><div id="auditHistoricoConteudo"></div></div></section>
     <section id="rhPage" class="hidden"><div class="head"><div><h1>Recursos humanos</h1><p class="muted">Funcionários, horas-homem e folha gerencial.</p></div></div><div class="section panel"><div class="finFormRows"><label>De <input id="rhInicio" type="date"></label><label>Até <input id="rhFim" type="date"></label><button id="rhRefresh" type="button" class="btn secondary">Atualizar</button></div><p id="rhStatus" role="status" class="feedback"></p><div id="rhConteudo"></div></div></section>
-    <section id="toolsPage" class="hidden"><div class="head"><div><h1>Ferramentas e máquinas</h1><p class="muted">Cadastros, maletas, custódia e romaneios de entrega e devolução.</p></div><button id="toolRefresh" type="button" class="btn secondary">Atualizar</button></div><div class="section panel"><p id="toolStatus" role="status" class="feedback"></p><div id="toolConteudo"></div></div></section>
+    <section id="fiscalCadPage" class="hidden"><div class="head"><div><h1>Cadastros fiscais</h1><p class="muted">Preparação para homologação. Nenhum documento fiscal será emitido nesta tela.</p></div><button id="fiscalCadBack" type="button" class="btn secondary">Voltar a Cadastros</button></div><div class="section panel"><p id="fiscalCadStatus" class="feedback" role="status"></p><div id="fiscalCadConteudo"></div></div></section>
+    <section id="rhFuncoesPage" class="hidden"><div class="head"><div><h1>Funções do RH</h1><p class="muted">Catálogo de funções por empresa. Nomes anteriores dos funcionários são preservados.</p></div><button id="rhFuncoesBack" class="btn secondary" type="button">Voltar ao RH</button></div><div class="section panel"><p id="rhFuncoesStatus" role="status" class="feedback"></p><div id="rhFuncoesConteudo"></div></div></section>
+    <section id="toolsPage" class="hidden"><div class="head"><div><h1 id="toolTitulo">Ferramentas e máquinas</h1><p id="toolSubtitulo" class="muted">Custódia e romaneios de entrega e devolução.</p></div><div class="finFormRows"><button id="toolModo" type="button" class="btn secondary">Abrir cadastro de máquinas e ferramentas</button><button id="toolRefresh" type="button" class="btn secondary">Atualizar</button></div></div><div class="section panel"><p id="toolStatus" role="status" class="feedback"></p><div id="toolConteudo"></div></div></section>
     <section id="financeiroEmpresa" class="hidden">
       <div class="head"><div><h1>Financeiro empresarial</h1><p class="muted">Contas, vencimentos, pagamentos e recebimentos efetivos.</p></div></div>
       <div class="section panel">
@@ -1361,8 +1369,8 @@
             <div><label for="createUserLevel">Nível de acesso</label>
               <select id="createUserLevel" required><option value="1">01 — Administrador</option><option value="2">02 — Gerência</option>
                 <option value="3" selected>03 — Técnico</option><option value="4">04 — Almoxarifado</option>
-                <option value="5">05 — Financeiro</option><option value="8">08 — RH</option>
-                 <option value="6">06 — Consulta completa</option><option value="7">07 — Consulta sem financeiro</option></select></div>
+                <option value="5">05 — Financeiro</option><option value="8">06 — RH</option>
+                 <option value="6">07 — Consulta completa</option><option value="7">08 — Consulta sem financeiro</option></select></div>
             <div class="hidden"><label for="createUserRole">Perfil interno de compatibilidade</label>
               <select id="createUserRole" required>
                 <option value="tecnico">Técnico</option>
@@ -1409,7 +1417,9 @@
           <button id="userLevelsReload" type="button" class="btn secondary">Atualizar níveis</button>
         </div>
         <div id="userLevelsTabs" class="accessLevelTabs"></div>
+        <p class="hint">A numeração exibida segue a ordem de trabalho. Os identificadores internos das permissões são preservados para manter os acessos já configurados.</p>
         <p id="userLevelsInfo" class="hint"></p>
+        <div class="accessLevelTools"><label for="userLevelsName">Nome do nível <input id="userLevelsName" minlength="2" maxlength="80" disabled></label><button id="userLevelsRename" type="button" class="btn secondary" disabled>Salvar nome</button></div>
         <div class="accessLevelTools">
           <label for="userLevelsSearch">Buscar permissão <input id="userLevelsSearch" type="search" placeholder="Ex.: estoque, estornar, relatórios"></label>
           <div class="accessLevelToolButtons"><button id="userLevelsAll" type="button" class="btn secondary">Marcar todas</button><button id="userLevelsNone" type="button" class="btn secondary">Desmarcar todas</button></div>
@@ -1519,6 +1529,9 @@
         <button id="navVidros" type="button" class="cadastrosTile"><strong>Vidros</strong><span>Catálogo e unidades dos vidros</span></button>
         <button id="navOutrosInsumos" type="button" class="cadastrosTile"><strong>Outros insumos</strong><span>Catálogo de insumos diversos</span></button>
         <button id="navUnidades" type="button" class="cadastrosTile"><strong>Unidades de medida</strong><span>Litros, metros, peças e outras unidades</span></button>
+        <button id="cadastroJumpFiscal" type="button" class="cadastrosTile hidden"><strong>Cadastros fiscais</strong><span>Empresas emissoras, destinatários e obras</span></button>
+        <button id="cadastroJumpRhFuncoes" type="button" class="cadastrosTile hidden"><strong>Funções do RH</strong><span>Lista de cargos e funções dos funcionários</span></button>
+        <button id="cadastroJumpFerramentas" type="button" class="cadastrosTile hidden"><strong>Máquinas e ferramentas</strong><span>Cadastro individual, componentes e maletas</span></button>
         <button id="navUsers" type="button" class="cadastrosTile"><strong>Usuários</strong><span>Cadastro e gestão de contas</span></button>
       </div>
       <div id="cadastroGruposCompra" class="section panel hidden"></div>
@@ -2666,8 +2679,8 @@
       <label for="userEditLevel">Nível de acesso</label>
       <select id="userEditLevel" required><option value="1">01 — Administrador</option><option value="2">02 — Gerência</option>
                 <option value="3" selected>03 — Técnico</option><option value="4">04 — Almoxarifado</option>
-                <option value="5">05 — Financeiro</option><option value="8">08 — RH</option>
-                 <option value="6">06 — Consulta completa</option><option value="7">07 — Consulta sem financeiro</option></select>
+                <option value="5">05 — Financeiro</option><option value="8">06 — RH</option>
+                 <option value="6">07 — Consulta completa</option><option value="7">08 — Consulta sem financeiro</option></select>
       <label for="userEditRole" class="hidden">Perfil interno</label>
       <select id="userEditRole" class="hidden">
         <option value="gerenciador">Gerenciador — não altera ADM</option>
@@ -2726,6 +2739,8 @@ function permissaoParaTela(view){
  if(view==='manageWorks'&&manageWorksUndoMode)return modoObrasPermitido('workUndo');
  if(view==='auditoriaPage')return temPermissao('auditoria.consultar');
  if(view==='rhPage')return temPermissao('rh.consultar');
+ if(view==='rhFuncoesPage')return temPermissao('rh.consultar')&&temPermissao('rh.funcionarios');
+ if(view==='fiscalCadPage')return temPermissao('cadastros.consultar')&&temPermissao('financeiro.consultar')&&temPermissao('relatorios.financeiros');
  if(view==='toolsPage')return temPermissao('ferramentas.consultar');
  if(view==='financeiroEmpresa')return temPermissao('financeiro.consultar')&&temPermissao('relatorios.financeiros');
  if(view==='relatorios')return podeVerRelatorios();
@@ -2793,7 +2808,7 @@ function setView(view){
   node('startup').classList.add('hidden');
   if(view!=='login'&&view!=='dashboard'&&view!=='myPassword'&&accessReady&&!permissaoParaTela(view))
     view='dashboard';
-  for(const id of ['login','dashboard','worksPage','detail','workPendingPage','manageWorks','romaneiosPage','compras','recebimento','almoxNotas','cadastros','fornecedoresPage','galpoesPage','insumosPage','unidadesPage','typologies','manufacturers','materials','stock','financeiro','financeiroEmpresa','rhPage','toolsPage','auditoriaPage','relatorios','cemImport','users','accessLevels','cadastroLocaisEstoque','myPassword'])
+  for(const id of ['login','dashboard','worksPage','detail','workPendingPage','manageWorks','romaneiosPage','compras','recebimento','almoxNotas','cadastros','fornecedoresPage','galpoesPage','insumosPage','unidadesPage','typologies','manufacturers','materials','stock','financeiro','financeiroEmpresa','rhPage','rhFuncoesPage','toolsPage','fiscalCadPage','auditoriaPage','relatorios','cemImport','users','accessLevels','cadastroLocaisEstoque','myPassword'])
     node(id).classList.toggle('hidden',id!==view);
   node('logout').classList.toggle('hidden',view==='login');
   node('myPasswordHeader').classList.toggle('hidden',view==='login');
@@ -2801,7 +2816,7 @@ function setView(view){
   if(view!=='dashboard')window.ewGerencial?.limpar();
   if(view!=='financeiroEmpresa')window.ewFinanceiroEmpresa?.limpar();
   if(view!=='auditoriaPage')window.ewAuditoriaIntegrada?.limpar();
- if(!['rhPage','toolsPage'].includes(view))window.ewSetoresIndustriais?.limpar();
+ if(!['rhPage','rhFuncoesPage','toolsPage'].includes(view))window.ewSetoresIndustriais?.limpar();
   if(!autenticado){expCompSeq++;expCompCtx=null;romaneioComposicaoSeq++;romaneioComposicoes=new Map();expedicaoAtivaMap=new Map();node('expCompOverlay').classList.add('hidden');node('expCompPicker').classList.add('hidden');node('expCompRows').replaceChildren();node('expCompSimilar').replaceChildren();node('romaneioModal').classList.add('hidden');node('typologyEditOverlay').classList.add('hidden');}
   node('workspaceNav').classList.toggle('hidden',!autenticado);
   document.querySelector('.wrap').classList.toggle('workspaceOpen',autenticado);
@@ -2830,14 +2845,15 @@ function setView(view){
       ['navTypologies','typologies'],['navManufacturers','manufacturers'],['navMaterials','materials'],['navStock','stock'],['navFinanceiro','financeiro'],['navFinanceiroEmpresa','financeiroEmpresa'],['navRH','rhPage'],['navFerramentas','toolsPage'],['navAuditoria','auditoriaPage'],['navRelatorios','relatorios'],['navCem','cemImport'],['navUsers','users'],['navAccessLevels','accessLevels']]){
     const button=node(id);
     const selecionado=!button.disabled&&(ativo===target||(id==='navCadastros'&&
-      ['materials','typologies','manufacturers','users','fornecedoresPage','galpoesPage','insumosPage','unidadesPage','cadastroLocaisEstoque','manageWorks'].includes(ativo)));
+      ['materials','typologies','manufacturers','users','fornecedoresPage','galpoesPage','insumosPage','unidadesPage','cadastroLocaisEstoque','manageWorks','rhFuncoesPage','fiscalCadPage'].includes(ativo)));
     button.classList.toggle('active',selecionado);
     if(selecionado)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');
   }
   if(view==='dashboard')void window.ewGerencial?.abrir();
   if(view==='financeiroEmpresa')void window.ewFinanceiroEmpresa?.abrir();
+ if(view==='fiscalCadPage')void window.ewFiscalCadastros?.abrir();else window.ewFiscalCadastros?.limpar();
   if(view==='auditoriaPage')void window.ewAuditoriaIntegrada?.abrir();
- if(['rhPage','toolsPage'].includes(view))void window.ewSetoresIndustriais?.abrir(view);
+ if(['rhPage','rhFuncoesPage','toolsPage'].includes(view))void window.ewSetoresIndustriais?.abrir(view);
 }
 function invalidateAppSession(reason){
   cemDescartarRascunho();
@@ -2905,7 +2921,8 @@ async function userApi(payload,authenticated=true) {
 }
 let sessaoUnicaUltima=0,sessaoUnicaTimer=null,sessaoUnicaChecando=null;
 const SESSAO_SUBSTITUIDA='Sua conta foi acessada em outro dispositivo. Esta sessão foi encerrada.';
-function sessaoUnicaParar(){if(sessaoUnicaTimer!==null){clearInterval(sessaoUnicaTimer);sessaoUnicaTimer=null;}sessaoUnicaUltima=0;sessaoUnicaChecando=null;}
+let panelSessionEpoch=0;
+function sessaoUnicaParar(){panelSessionEpoch++;if(sessaoUnicaTimer!==null){clearInterval(sessaoUnicaTimer);sessaoUnicaTimer=null;}sessaoUnicaUltima=0;sessaoUnicaChecando=null;}
 async function sessaoUnicaRPC(acao){
  if(!session?.access_token)throw new Error('É necessário entrar novamente.');
  return request('/rest/v1/rpc/ew_controlar_sessao_unica',{method:'POST',token:session.access_token,body:{p_acao:acao},timeoutMs:12000});
@@ -2924,19 +2941,25 @@ async function sessaoUnicaValidar(force=false){
  if(!session)return false;
  if(!force&&Date.now()-sessaoUnicaUltima<12000)return true;
  if(sessaoUnicaChecando)return sessaoUnicaChecando;
- sessaoUnicaChecando=(async()=>{
+ const epoch=panelSessionEpoch;
+ const vigente=()=>!!session&&epoch===panelSessionEpoch;
+ const consulta=Promise.resolve().then(async()=>{
+  if(!vigente())return false;
   try{
    const estado=await sessaoUnicaRPC('validar');
+   if(!vigente())return false;
    if(!estado.autorizado){sessaoUnicaExpulsar();return false;}
    sessaoUnicaUltima=Date.now();return true;
   }catch(e){
+   if(!vigente())return false;
    if(/EWGEST_SESSAO_SUBSTITUIDA|Sessão de autenticação expirada|Usuário sem acesso ativo/i.test(e.message)){
     sessaoUnicaExpulsar();return false;
    }
    throw e;
-  }finally{sessaoUnicaChecando=null;}
- })();
- return sessaoUnicaChecando;
+  }
+ }).finally(()=>{if(sessaoUnicaChecando===consulta)sessaoUnicaChecando=null;});
+ sessaoUnicaChecando=consulta;
+ return consulta;
 }
 function sessaoUnicaMonitorar(){
  if(sessaoUnicaTimer!==null)return;
@@ -2956,23 +2979,43 @@ function saveSession(data){
 async function ensureSession(){
  if(!session)throw new Error('Sua sessão expirou. Entre novamente.');
  if(Number(session.expires_at)<Math.floor(Date.now()/1000)+60){
+  const epoch=panelSessionEpoch,previous=session;
   const data=await request('/auth/v1/token?grant_type=refresh_token',{method:'POST',body:{refresh_token:session.refresh_token}});
+  if(epoch!==panelSessionEpoch||session!==previous)throw new Error('Sessão alterada durante a renovação.');
   saveSession(data);
  }
  if(!await sessaoUnicaValidar())throw new Error(SESSAO_SUBSTITUIDA);
  return session;
 }
-async function loadPanel(){
+// Serializa atualizações e impede que uma consulta da sessão anterior reabra o painel.
+let panelLoadQueue=Promise.resolve();
+function loadPanel(){
+  const epoch=panelSessionEpoch;
+  const run=panelLoadQueue.then(()=>loadPanelForSession(epoch));
+  panelLoadQueue=run.catch(()=>{});
+  return run;
+}
+async function loadPanelForSession(epoch){
+  const active=()=>{if(!session||epoch!==panelSessionEpoch)throw new Error('Sessão alterada durante a atualização.');};
+  active();
   await ensureSession();
-  currentUser = session.user || await request('/auth/v1/user',{token:session.access_token});
-  const rel=await apiGet('usuarios_empresas',{select:'empresa_id,perfil,nivel_acesso',usuario_id:'eq.'+currentUser.id});
+  active();
+  const panelToken=session.access_token;
+  const panelRequest=async(path,options={})=>{
+    active();
+    const value=await request(path,{...options,token:panelToken});
+    active();return value;
+  };
+  const panelGet=(table,params)=>panelRequest('/rest/v1/'+table+'?'+new URLSearchParams(params).toString());
+  currentUser = session.user || await panelRequest('/auth/v1/user',{token:session.access_token});
+  const rel=await panelGet('usuarios_empresas',{select:'empresa_id,perfil,nivel_acesso',usuario_id:'eq.'+currentUser.id});
   if(!rel?.length)throw new Error('Seu usuário não está vinculado a uma empresa. Confira o cadastro no Supabase.');
   const ids=rel.map(r=>r.empresa_id);
-  const comps=await apiGet('empresas',{select:'id,nome',id:'in.('+ids.join(',')+')'});
+  const comps=await panelGet('empresas',{select:'id,nome',id:'in.('+ids.join(',')+')'});
   if(!comps?.length)throw new Error('Nenhuma empresa autorizada foi encontrada para seu usuário.');
   currentCompany=comps.find(e=>e.nome==='GVG ESQUADRIAS')||comps[0];
   membership=rel.find(r=>r.empresa_id===currentCompany.id);
-  const acesso=await request('/rest/v1/rpc/ew_meu_nivel',{
+  const acesso=await panelRequest('/rest/v1/rpc/ew_meu_nivel',{
     method:'POST',token:session.access_token,body:{p_empresa_id:currentCompany.id}});
   currentAccessLevel=Number(acesso?.nivel)||8;
   currentAccessFlags=acesso?.flags||Object.create(null);accessReady=true;
@@ -3027,20 +3070,20 @@ async function loadPanel(){
   setNavPermission('navAccessLevels',currentAccessLevel===1&&temPermissao('niveis.gerenciar'));
   node('cadastroJumpLocaisEstoque').disabled=!temPermissao('estoque.gerenciar_locais');
   node('openRomaneioHub').classList.toggle('hidden',!podeEmitirRomaneio()||somenteRomaneios);
-  node('topTag').textContent='Nível '+String(currentAccessLevel).padStart(2,'0')+
+  node('topTag').textContent='Nível '+String(numeroNivelExibicao(currentAccessLevel)).padStart(2,'0')+
    ' · '+(somenteRomaneios?'Almoxarifado':'Gestão de obras');
   node('openTypologies').classList.toggle('hidden',!temPermissao('cadastros.consultar'));
   node('openManufacturers').classList.toggle('hidden',!temPermissao('cadastros.consultar'));
   node('openUsers').classList.toggle('hidden',!temPermissao('usuarios.gerenciar'));
   const [w,e,tips]=await Promise.all([
-    apiGet('obras',{select:'id,empresa_id,codigo,nome,cliente,situacao,prazo_previsto,cadastro_manual',empresa_id:'eq.'+currentCompany.id,arquivada_em:'is.null',order:'nome.asc'}),
-    apiGet('esquadrias',{select:'id,empresa_id,obra_id,codigo,descricao,localizacao,largura_mm,altura_mm,quantidade,qtd_liberada,qtd_fabricada,tipologia_id,rotulo_tipologia_relatorio,quantidade_modulos,modulacao_id',empresa_id:'eq.'+currentCompany.id}),
+    panelGet('obras',{select:'id,empresa_id,codigo,nome,cliente,situacao,prazo_previsto,cadastro_manual',empresa_id:'eq.'+currentCompany.id,arquivada_em:'is.null',order:'nome.asc'}),
+    panelGet('esquadrias',{select:'id,empresa_id,obra_id,codigo,descricao,localizacao,largura_mm,altura_mm,quantidade,qtd_liberada,qtd_fabricada,tipologia_id,rotulo_tipologia_relatorio,quantidade_modulos,modulacao_id',empresa_id:'eq.'+currentCompany.id}),
     somenteRomaneios?Promise.resolve([]):
-      apiGet('tipologias',{select:'id,codigo,descricao,provisoria,fabricante,tipologia_principal_id,quantidade_modulos',empresa_id:'eq.'+currentCompany.id})
+      panelGet('tipologias',{select:'id,codigo,descricao,provisoria,fabricante,tipologia_principal_id,quantidade_modulos',empresa_id:'eq.'+currentCompany.id})
   ]);
   works=w||[];elements=(e||[]).filter(item=>works.some(w=>w.id===item.obra_id));typologyCatalog=tips||[];
   try{
-    typologyAbbreviations=await apiGet('tipologias_abreviacoes',{
+    typologyAbbreviations=await panelGet('tipologias_abreviacoes',{
       select:'tipologia_id,descricao_base,atualizado_em',
       empresa_id:'eq.'+currentCompany.id,limit:'1000'
     })||[];
@@ -3051,24 +3094,24 @@ async function loadPanel(){
   manufacturerCatalog=[];manufacturerLoadError='';
   if(canAdministrate()){
     try{
-      manufacturerCatalog=await apiGet('fabricantes',{
+      manufacturerCatalog=await panelGet('fabricantes',{
         select:'id,empresa_id,nome',empresa_id:'eq.'+currentCompany.id,order:'nome.asc'
       });
     }catch(err){manufacturerLoadError=err.message;manufacturerCatalog=[];}
   }
   // Códigos das variações também são usados por técnico e consulta; só o ADM pode editá-los.
   if(!somenteRomaneios)try{
-    modulationCatalog=await apiGet('tipologias_modulacoes',{
+    modulationCatalog=await panelGet('tipologias_modulacoes',{
       select:'id,empresa_id,tipologia_principal_id,codigo_interno,descricao,quantidade_modulos,tipologia_legada_id,numero_variacao',
       empresa_id:'eq.'+currentCompany.id,order:'numero_variacao.asc'
     });
   }catch(e){modulationCatalog=[];throw new Error('Não foi possível carregar as variações técnicas: '+e.message);}
   if(canAdministrate()){
     try{
-      typologyOrigins=await apiGet('tipologias_origens',{select:'tipologia_id,codigo_origem,descricao_origem,ativo,tipo_chave_origem',empresa_id:'eq.'+currentCompany.id});
+      typologyOrigins=await panelGet('tipologias_origens',{select:'tipologia_id,codigo_origem,descricao_origem,ativo,tipo_chave_origem',empresa_id:'eq.'+currentCompany.id});
       typologyOriginReady=true;
       try {
-        typologyCroquis=await apiGet('tipologias_croquis',{
+        typologyCroquis=await panelGet('tipologias_croquis',{
           select:'tipologia_id,imagem_base64,origem,codigo_esquadria_referencia,tamanho_bytes',
           order:'atualizado_em.desc'
         });
@@ -3079,42 +3122,57 @@ async function loadPanel(){
       typologyOrigins=[];typologyOriginReady=false;
     }
   }
-  releaseHistory=await apiGet('liberacoes_corte',{select:'esquadria_id,quantidade,data_liberacao,fabrica,tipo_componente',cancelado_em:'is.null',order:'data_liberacao.desc'});
-  try{
-    const podeComposicao=temPermissao('obras.consultar')||temPermissao('romaneios.consultar')||temPermissao('romaneios.emitir')||temPermissao('financeiro.consultar');
-    const [config,history,estados]=await Promise.all([
-      apiGet('esquadrias_saida_config',{select:'esquadria_id,folhas_por_unidade'}),
-      apiGet('saidas_producao',{select:'id,esquadria_id,tipo,quantidade,data_saida,composicao_revisao_id,componente_id,componente_nome,equivalente_expedido',cancelado_em:'is.null',order:'data_saida.desc',limit:'1000'}),
-      podeComposicao?request('/rest/v1/rpc/ew_composicoes_obra',{method:'POST',token:session.access_token,body:{p_empresa_id:currentCompany.id,p_obra_id:null}}):[]
-    ]);
-    if(!Array.isArray(estados))throw Error('Composições de expedição indisponíveis.');
-    expedicaoAtivaMap=new Map(estados.map(x=>[x.esquadria_id,x]));
-    dispatchConfig=config||[];shipmentHistory=history||[];dispatchReady=true;dispatchLoadError='';
-  }catch(err){dispatchConfig=[];shipmentHistory=[];expedicaoAtivaMap=new Map();dispatchReady=false;dispatchLoadError=err.message;}
-  try{
-    const [headers,lines]=await Promise.all([
-      apiGet('romaneios',{select:'id,obra_id,numero,data_saida,motorista,placa,observacoes,criado_em,status,cancelado_em,motivo_cancelamento',
-        empresa_id:'eq.'+currentCompany.id,order:'data_saida.desc',limit:'1000'}),
-      apiGet('romaneios_itens',{select:'id,romaneio_id,sequencia,natureza,esquadria_id,saida_producao_id,codigo,localizacao,descricao,descricao_impressao_definida,medida,quantidade,unidade,area_m2,fabrica,prazo_liberacao_saida_dias,tipo_saida,composicao_revisao_id,componente_id,componente_nome,equivalente_expedido',order:'sequencia.asc',limit:'3000'})
-    ]);
-    romaneios=headers||[];romaneioItens=lines||[];romaneioLoadError='';
-  }catch(err){romaneios=[];romaneioItens=[];romaneioLoadError=err.message;}
-  try{
-    const [motoristas,veiculos]=await Promise.all([
-      apiGet('romaneios_motoristas',{select:'id,nome,ativo',empresa_id:'eq.'+currentCompany.id,ativo:'eq.true',order:'nome.asc'}),
-      apiGet('romaneios_veiculos',{select:'id,placa,ativo',empresa_id:'eq.'+currentCompany.id,ativo:'eq.true',order:'placa.asc'})
-    ]);
-    romaneioMotoristas=motoristas||[];romaneioVeiculos=veiculos||[];romaneioTransportError='';
-  }catch(err){romaneioMotoristas=[];romaneioVeiculos=[];romaneioTransportError=err.message;}
+  // Consultas independentes: mantêm os tratamentos de erro e aguardam todas antes de abrir o painel.
+  const panelReads=await Promise.allSettled([
+    (async()=>{
+      releaseHistory=await panelGet('liberacoes_corte',{select:'esquadria_id,quantidade,data_liberacao,fabrica,tipo_componente',cancelado_em:'is.null',order:'data_liberacao.desc'});
+    })(),
+    (async()=>{
+      try{
+          const podeComposicao=temPermissao('obras.consultar')||temPermissao('romaneios.consultar')||temPermissao('romaneios.emitir')||temPermissao('financeiro.consultar');
+          const [config,history,estados]=await Promise.all([
+            panelGet('esquadrias_saida_config',{select:'esquadria_id,folhas_por_unidade'}),
+            panelGet('saidas_producao',{select:'id,esquadria_id,tipo,quantidade,data_saida,composicao_revisao_id,componente_id,componente_nome,equivalente_expedido',cancelado_em:'is.null',order:'data_saida.desc',limit:'1000'}),
+            podeComposicao?panelRequest('/rest/v1/rpc/ew_composicoes_obra',{method:'POST',token:session.access_token,body:{p_empresa_id:currentCompany.id,p_obra_id:null}}):[]
+          ]);
+          if(!Array.isArray(estados))throw Error('Composições de expedição indisponíveis.');
+          expedicaoAtivaMap=new Map(estados.map(x=>[x.esquadria_id,x]));
+          dispatchConfig=config||[];shipmentHistory=history||[];dispatchReady=true;dispatchLoadError='';
+        }catch(err){dispatchConfig=[];shipmentHistory=[];expedicaoAtivaMap=new Map();dispatchReady=false;dispatchLoadError=err.message;}
+    })(),
+    (async()=>{
+      try{
+          const [headers,lines]=await Promise.all([
+            panelGet('romaneios',{select:'id,obra_id,numero,data_saida,motorista,placa,observacoes,criado_em,status,cancelado_em,motivo_cancelamento',
+              empresa_id:'eq.'+currentCompany.id,order:'data_saida.desc',limit:'1000'}),
+            panelGet('romaneios_itens',{select:'id,romaneio_id,sequencia,natureza,esquadria_id,saida_producao_id,codigo,localizacao,descricao,descricao_impressao_definida,medida,quantidade,unidade,area_m2,fabrica,prazo_liberacao_saida_dias,tipo_saida,composicao_revisao_id,componente_id,componente_nome,equivalente_expedido',order:'sequencia.asc',limit:'3000'})
+          ]);
+          romaneios=headers||[];romaneioItens=lines||[];romaneioLoadError='';
+        }catch(err){romaneios=[];romaneioItens=[];romaneioLoadError=err.message;}
+    })(),
+    (async()=>{
+      try{
+          const [motoristas,veiculos]=await Promise.all([
+            panelGet('romaneios_motoristas',{select:'id,nome,ativo',empresa_id:'eq.'+currentCompany.id,ativo:'eq.true',order:'nome.asc'}),
+            panelGet('romaneios_veiculos',{select:'id,placa,ativo',empresa_id:'eq.'+currentCompany.id,ativo:'eq.true',order:'placa.asc'})
+          ]);
+          romaneioMotoristas=motoristas||[];romaneioVeiculos=veiculos||[];romaneioTransportError='';
+        }catch(err){romaneioMotoristas=[];romaneioVeiculos=[];romaneioTransportError=err.message;}
+    })()
+  ]);
+  // Mesmo em caso de falha, aguarda os grupos para evitar escritas tardias no estado.
+  for(const result of panelReads)if(result.status==='rejected')throw result.reason;
 
+  active();
   node('heading').textContent=currentCompany.nome;
   let displayLogin=currentUser.email||'Usuário';
   try{
-    const myAccounts=await apiGet('usuarios_login',{
+    const myAccounts=await panelGet('usuarios_login',{
       select:'nome,login,ativo',usuario_id:'eq.'+currentUser.id
     });
     if(myAccounts?.[0])displayLogin=myAccounts[0].nome+' · '+myAccounts[0].login;
   }catch(e){}
+  active();
   node('userline').textContent=displayLogin+' · '+membership.perfil;
   node('panelError').textContent='';
   if(somenteRomaneios){
@@ -5156,8 +5214,9 @@ function accessLogClear(){
 let managedAccounts=[];
 let editingManagedAccount=null;
 function canManageUsers(){return temPermissao('usuarios.gerenciar');}
-function levelLabel(value){return ({1:'Administrador',2:'Gerência',3:'Técnico',4:'Almoxarifado',
- 5:'Financeiro',6:'Consulta completa',7:'Consulta sem financeiro',8:'RH'})[Number(value)]||'Sem nível';}
+function numeroNivelExibicao(value){return ({8:6,6:7,7:8})[Number(value)]??Number(value);}
+function levelLabel(value){return window.ewNomeNivel?.(value)||({1:'Administrador',2:'Gerência',3:'Técnico',4:'Almoxarifado',
+ 5:'Financeiro',6:'Consulta completa',7:'Consulta sem financeiro',8:'RH',9:'Reserva 09',10:'Reserva 10'})[Number(value)]||'Sem nível';}
 function roleLabel(value){
   return ({administrador:'Administrador',gerenciador:'Gerenciador',supervisor:'Supervisor',tecnico:'Técnico',almoxarife:'Almoxarife',consulta:'Consulta'})[value]||value;
 }
@@ -5174,7 +5233,7 @@ function renderManagedAccounts(){
     return '<button type="button" class="userCard" data-user-id="'+escapeHTML(user.usuario_id)+'"'+
       (protectedAdm?' disabled title="Conta ADM protegida: não pode ser alterada pelo Gerenciador"':'')+'>'+
       '<div><div class="userCardName">'+escapeHTML(user.nome)+'</div>'+
-      '<div class="userCardLogin">Login: '+escapeHTML(user.login)+' · Nível '+String(user.nivel_acesso||8).padStart(2,'0')+
+      '<div class="userCardLogin">Login: '+escapeHTML(user.login)+' · Nível '+String(numeroNivelExibicao(user.nivel_acesso||8)).padStart(2,'0')+
      ' · '+escapeHTML(levelLabel(user.nivel_acesso))+'</div></div>'+
       '<span class="userStatus '+(user.ativo?'':'disabled')+'">'+
         (protectedAdm?'ADM protegido':user.ativo?'Ativo':'Desativado')+'</span></button>';
@@ -5202,6 +5261,7 @@ async function openManagedUsersPage(){
     // Uma troca recente de senha pode ter invalidado os tokens antigos.
     await userApi({acao:'meu_perfil'});
     setView('users');
+    await window.nivelAcessoCarregarRotulos?.();
     await reloadManagedUsers();
     if(typeof window.nivelAcessoConfigurarSeletores==='function')window.nivelAcessoConfigurarSeletores();
   }catch(e){
@@ -9769,7 +9829,7 @@ node('navFinanceiro').addEventListener('click',()=>abrirFinanceiro());
 node('navFinanceiroEmpresa').addEventListener('click',()=>{if(permissaoParaTela('financeiroEmpresa'))setView('financeiroEmpresa');});
 node('navAuditoria').addEventListener('click',()=>{if(permissaoParaTela('auditoriaPage'))setView('auditoriaPage');});
 node('navRH').addEventListener('click',()=>{if(permissaoParaTela('rhPage'))setView('rhPage');});
-node('navFerramentas').addEventListener('click',()=>{if(permissaoParaTela('toolsPage'))setView('toolsPage');});
+node('navFerramentas').addEventListener('click',()=>{if(permissaoParaTela('toolsPage'))window.ewSetoresIndustriais?.abrirOperacaoFerramentas();});
 node('navRecebimento').addEventListener('click',()=>{
  if(!temPermissao('estoque.receber'))return;
  const submenu=node('navRecebimentoSubmenu'),expanded=submenu.classList.contains('hidden');
@@ -12057,19 +12117,20 @@ restaurarSessaoSalva().catch(e=>{
 <script src="/assets/precificacao-core.js?v=20261126d"></script>
 <script src="/assets/precificacao-importacao.js?v=20261126d"></script>
 <script src="/assets/recebimento-manual.js?v=20261126a"></script>
-<script src="/assets/cadastros-hub.js?v=20261125g"></script>
+<script src="/assets/cadastros-hub.js?v=20261128c"></script>
 <script src="/assets/insumos-fisicos.js?v=20261125c"></script>
 <script src="/assets/entregas-producao.js?v=20261125c"></script>
 <script src="/assets/romaneios-transferencia.js?v=20261125a"></script>
 <script src="/assets/relatorios-custos-empresa.js?v=20261124a"></script>
 <script src="/assets/painel-gerencial.js?v=20261128c"></script>
 <script src="/assets/financeiro-empresarial.js?v=20261128aj"></script>
-<script src="/assets/rh-ferramentas.js?v=20261128y"></script>
+<script src="/assets/cadastros-fiscais.js?v=20261128a"></script>
+<script src="/assets/rh-ferramentas.js?v=20261128ab"></script>
 <script src="/assets/auditoria-comparacao.js?v=20261128b"></script>
 <script src="/assets/auditoria-integrada.js?v=20261128h"></script>
 <script src="/assets/relatorios-obras.js?v=20261125c"></script>
 <script src="/assets/unidades-medida.js?v=20261125a"></script>
-<script src="/assets/niveis-acesso.js?v=20261128w"></script>
+<script src="/assets/niveis-acesso.js?v=20261128aa"></script>
 <script src="/assets/compras-estoque.js?v=20261128j"></script>
 <script src="/assets/compras-comprovante-transferencia.js?v=20261124a"></script>
 <script src="/assets/compras-conciliacao-nfe.js?v=20261124b"></script>
