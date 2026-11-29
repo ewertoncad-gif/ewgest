@@ -49,15 +49,19 @@ function normalizeProfile(value) {
   return role;
 }
 const levelProfiles: Record<number,string>={1:'administrador',2:'gerenciador',3:'tecnico',
- 4:'almoxarife',5:'consulta',6:'consulta',7:'consulta',8:'consulta'};
+ 4:'almoxarife',5:'consulta',6:'consulta',7:'consulta',8:'consulta',9:'consulta',10:'consulta'};
 function normalizeLevel(value: unknown, legacyRole: unknown) {
  if(value!==undefined&&value!==null&&value!==''){
   const number=Number(value);
-  if(!Number.isInteger(number)||number<1||number>8)throw new Error('Nível de acesso deve ser 01 a 08.');
+  if(!Number.isInteger(number)||number<1||number>10)throw new Error('Nível de acesso deve ser 01 a 10.');
   return number;
  }
  const role=normalizeProfile(legacyRole);
  return ({administrador:1,gerenciador:2,tecnico:3,almoxarife:4,consulta:6} as Record<string,number>)[role]||8;
+}
+async function requireConfiguredLevel(caller, nivel:number){
+ const {data,error}=await admin.from('ew_niveis_acesso').select('nivel').eq('empresa_id',caller.account.empresa_id).eq('nivel',nivel).maybeSingle();
+ if(error||!data)throw new Error('Nível não provisionado para esta empresa.');
 }
 function publicAccount(a) {
   return {
@@ -209,6 +213,7 @@ Deno.serve(async (req) => {
       const perfil=levelProfiles[nivel];
       if (!isFullAdmin(caller) && nivel<=2)
         throw new Error('Somente o ADM pode criar outro Administrador.');
+      await requireConfiguredLevel(caller,nivel);
       const senha = validPassword(payload.senha);
       const { data: existing } = await admin.from('usuarios_login')
         .select('usuario_id').eq('login_chave', login.toLocaleLowerCase('pt-BR')).maybeSingle();
@@ -247,6 +252,7 @@ Deno.serve(async (req) => {
       if (!isFullAdmin(caller) && nivel<=2)
         throw new Error('O Gerenciador não pode conceder nível 01 ou 02.');
       if (target.usuario_id === caller.user.id) nivel=caller.member.nivel_acesso;
+      await requireConfiguredLevel(caller,nivel);
       const perfil=levelProfiles[nivel];
       const { data: collision } = await admin.from('usuarios_login')
         .select('usuario_id').eq('login_chave', login.toLocaleLowerCase('pt-BR'))
