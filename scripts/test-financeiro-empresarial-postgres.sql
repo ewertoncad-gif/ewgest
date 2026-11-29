@@ -1,4 +1,6 @@
 -- Banco descartável. Fontes documentais mínimas, sem dados reais.
+-- Datas documentais e projeção usam o mesmo dia civil de Recife, inclusive após 00h UTC.
+SET TIME ZONE 'America/Recife';
 CREATE ROLE anon NOLOGIN;
 CREATE ROLE authenticated NOLOGIN;
 CREATE SCHEMA auth;
