@@ -140,6 +140,40 @@ deny(await importPut(rb.access_token,importPath(ea,'cross')),'Envio cruzado B');
 deny(await importPut(ra.access_token,pilotBucket+'/invalido/importacoes/teste.txt'),'Prefixo inválido');
 deny(await importGet(second.access_token,basePath),'Sessão antiga');
 deny(await importGet(ANON_KEY,basePath),'Anônimo');
+// Exact SELECT policies from migration 13; disposable tables and real local Auth only.
+// This is not a hosted login test, nor a full stock-movement schema test.
+const stockMigration=await readFile(new URL('../database/pilot/13_leitura_estoque_fornecedores_sinteticos.sql',import.meta.url),'utf8');
+const stockTables=['ew_estoque_movimentacoes','ew_estoque_obras_movimentos','ew_locais_fisicos'];
+const stockPolicies=[...stockMigration.matchAll(/CREATE POLICY piloto_(?:estoque_leitura|estoque_obra_leitura|locais_leitura)[\s\S]*?;/g)].map(m=>m[0]);
+assert.equal(stockPolicies.length,3);
+for(const t of stockTables){
+ sql(`CREATE TABLE public.${t}(empresa_id uuid NOT NULL, descricao text NOT NULL);
+ ALTER TABLE public.${t} ENABLE ROW LEVEL SECURITY;
+ REVOKE ALL ON public.${t} FROM PUBLIC,anon,authenticated,service_role;
+ GRANT SELECT ON public.${t} TO authenticated;
+ INSERT INTO public.${t} VALUES ('${ea}','sintetico A'),('${eb}','sintetico B');`);
+}
+sql(stockPolicies.join('\n'));
+const stockLevels=[1,2,3,4,6,7]; // internal level identifiers, not display order
+// Minimal fixture flags representing the currently configured stock and purchasing roles.
+sql(`INSERT INTO public.ew_niveis_permissoes
+ SELECT e,n,k,CASE WHEN k='estoque.consultar' THEN n IN(1,2,3,4,6,7) ELSE n<=7 END
+ FROM (VALUES ('${ea}'::uuid),('${eb}'::uuid)) AS empresas(e)
+ CROSS JOIN generate_series(1,10) n CROSS JOIN (VALUES ('estoque.consultar'),('compras.consultar')) AS flags(k);
+ NOTIFY pgrst,'reload schema';`);
+const stockRead=(token,t)=>request('/rest/v1/'+t+'?select=empresa_id,descricao',{token});
+let stockReady=false;for(let i=0;i<20;i++){if((await stockRead(ra.access_token,stockTables[0])).ok){stockReady=true;break;}await new Promise(r=>setTimeout(r,500));}
+assert.ok(stockReady,'Cache PostgREST das tabelas de estoque');
+for(const t of stockTables){
+ assert.deepEqual(expect(await stockRead(ra.access_token,t),'Estoque A'),[{empresa_id:ea,descricao:'sintetico A'}]);
+ assert.deepEqual(expect(await stockRead(rb.access_token,t),'Estoque B'),[{empresa_id:eb,descricao:'sintetico B'}]);
+ deny(await stockRead(ANON_KEY,t),'Estoque anônimo');
+ deny(await request('/rest/v1/'+t,{method:'POST',token:ra.access_token,body:{empresa_id:ea,descricao:'escrita indevida'}}),'Escrita direta negada');
+}
+sql(`UPDATE public.ew_niveis_permissoes SET permitido=false WHERE empresa_id='${ea}' AND nivel=2 AND chave='estoque.consultar';`);
+assert.deepEqual(expect(await stockRead(ra.access_token,stockTables[0]),'Flag revogada'),[]);
+sql(`UPDATE public.ew_niveis_permissoes SET permitido=true WHERE empresa_id='${ea}' AND nivel=2 AND chave='estoque.consultar';`);
+assert.deepEqual(expect(await stockRead(ra.access_token,stockTables[0]),'Flag restaurada'),[{empresa_id:ea,descricao:'sintetico A'}]);
 for(let n=1;n<=10;n++){
  const email='nivel-'+n+'-'+suffix+'@example.com';
  const u=expect(await admin('/auth/v1/admin/users','POST',{email,password,email_confirm:true}),'Criar nível '+n);
@@ -149,6 +183,10 @@ for(let n=1;n<=10;n++){
  const session=await login(email),token=session.access_token;
  assert.equal(session.user.id,u.id);
  assert.equal(expect(await controle(token,'assumir'),'Sessão nível '+n).autorizado,true);
+ for(const t of stockTables){
+  const permitted=t==='ew_locais_fisicos'?n<=7:stockLevels.includes(n);
+  assert.deepEqual(expect(await stockRead(token,t),'Leitura estoque nível '+n+' '+t),permitted?[{empresa_id:ea,descricao:'sintetico A'}]:[]);
+ }
  const get=await importGet(token,basePath);
  if(n<=7){assert.ok(get.ok,'Leitura nível '+n);assert.deepEqual(get.buffer,body);}else deny(get,'Leitura nível '+n);
  const put=await importPut(token,importPath(ea,'nivel-'+n));
@@ -156,5 +194,8 @@ for(let n=1;n<=10;n++){
  deny(await importPut(token,importPath(eb,'cross-'+n)),'Envio outra empresa nível '+n);
  expect(await request('/auth/v1/logout?scope=global',{method:'POST',token}),'Logout nível '+n);
  deny(await importGet(token,basePath),'Sessão revogada nível '+n);
+ for(const t of stockTables){const revoked=await stockRead(token,t);if(revoked.ok)assert.deepEqual(revoked.data,[]);else deny(revoked,'Estoque após logout nível '+n);}
 }
 console.log('PASS: políticas de importação da migração 09 em Auth/Storage local reais, dez níveis, empresas cruzadas e sessão revogada. Não é homologação hospedada.');
+
+console.log('PASS: políticas exatas de leitura de estoque 13, Auth local real, dez níveis, isolamento A/B, revogação e negação de escrita direta.');
