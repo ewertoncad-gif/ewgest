@@ -199,3 +199,45 @@ for(let n=1;n<=10;n++){
 console.log('PASS: políticas de importação da migração 09 em Auth/Storage local reais, dez níveis, empresas cruzadas e sessão revogada. Não é homologação hospedada.');
 
 console.log('PASS: políticas exatas de leitura de estoque 13, Auth local real, dez níveis, isolamento A/B, revogação e negação de escrita direta.');
+
+ // Test the exact legacy receipt RPC against real local Auth, never hosted data.
+const receiptMigration=await readFile(new URL('../database/pilot/15_flag_recebimento_legado.sql',import.meta.url),'utf8');
+const receiptDefinition=receiptMigration.match(/CREATE OR REPLACE FUNCTION public\.ew_quantidades_recebidas_obra[\s\S]*?\$function\$;/)?.[0];
+assert.ok(receiptDefinition,'Definição candidata ausente');
+const obraA=randomUUID(),obraB=randomUUID(),expense=randomUUID(),expenseItem=randomUUID(),variation=randomUUID();
+sql(`CREATE TABLE public.obras(id uuid PRIMARY KEY,empresa_id uuid NOT NULL);
+CREATE TABLE public.ew_obra_despesas(id uuid PRIMARY KEY,empresa_id uuid,status text);
+CREATE TABLE public.ew_obra_despesas_itens(id uuid PRIMARY KEY,empresa_id uuid,despesa_id uuid);
+CREATE TABLE public.ew_nfe_recebimentos(empresa_id uuid,obra_id uuid,despesa_item_id uuid,variacao_id uuid,comprimento_mm integer,unidade text,quantidade numeric,estornado_em timestamptz);
+ALTER TABLE public.obras ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ew_obra_despesas ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ew_obra_despesas_itens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ew_nfe_recebimentos ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.obras,public.ew_obra_despesas,public.ew_obra_despesas_itens,public.ew_nfe_recebimentos FROM PUBLIC,anon,authenticated,service_role;
+INSERT INTO public.obras VALUES ('${obraA}','${ea}'),('${obraB}','${eb}');
+INSERT INTO public.ew_obra_despesas VALUES ('${expense}','${ea}','aprovada');
+INSERT INTO public.ew_obra_despesas_itens VALUES ('${expenseItem}','${ea}','${expense}');
+INSERT INTO public.ew_nfe_recebimentos VALUES
+ ('${ea}','${obraA}','${expenseItem}','${variation}',6000,'BARRA',3,NULL),
+ ('${ea}','${obraA}','${expenseItem}','${variation}',6000,'BARRA',7,NULL),
+ ('${ea}','${obraA}','${expenseItem}','${variation}',6000,'BARRA',100,now());
+${receiptDefinition}
+REVOKE ALL ON FUNCTION public.ew_quantidades_recebidas_obra(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.ew_quantidades_recebidas_obra(uuid,uuid) TO authenticated;
+UPDATE public.usuarios_empresas SET perfil='administrador' WHERE usuario_id='${a.id}';
+UPDATE public.usuarios_login SET perfil='administrador' WHERE usuario_id='${a.id}';
+INSERT INTO public.ew_niveis_permissoes VALUES ('${ea}',2,'estoque.receber',true);
+NOTIFY pgrst,'reload schema';`);
+const receipt=(token,company,work)=>request('/rest/v1/rpc/ew_quantidades_recebidas_obra',{method:'POST',token,body:{p_empresa_id:company,p_obra_id:work}});
+let receiptReady=false;for(let i=0;i<20;i++){if((await receipt(ra.access_token,ea,obraA)).ok){receiptReady=true;break;}await new Promise(r=>setTimeout(r,500));}
+assert.ok(receiptReady,'RPC de recebimento indisponível');
+const expectedReceipt=[{variacao_id:variation,comprimento_mm:6000,unidade:'BARRA',quantidade:10}];
+assert.deepEqual(expect(await receipt(ra.access_token,ea,obraA),'Recebimento autorizado'),expectedReceipt);
+deny(await receipt(ra.access_token,ea,obraB),'Obra cruzada');
+deny(await receipt(rb.access_token,ea,obraA),'Empresa cruzada');
+deny(await receipt(ANON_KEY,ea,obraA),'Anônimo');
+sql(`UPDATE public.ew_niveis_permissoes SET permitido=false WHERE empresa_id='${ea}' AND nivel=2 AND chave='estoque.receber';`);
+deny(await receipt(ra.access_token,ea,obraA),'Perfil sem flag de recebimento');
+sql(`UPDATE public.ew_niveis_permissoes SET permitido=true WHERE empresa_id='${ea}' AND nivel=2 AND chave='estoque.receber';`);
+assert.deepEqual(expect(await receipt(ra.access_token,ea,obraA),'Flag restaurada'),expectedReceipt);
+console.log('PASS: recebimento legado respeita sessão, flag, perfil, empresa/obra e exclui entradas estornadas. Fixture local.');
