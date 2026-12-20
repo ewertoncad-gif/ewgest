@@ -2244,8 +2244,8 @@
     <p id="romaneioCancelInfo" class="muted"></p>
     <p class="hint">O documento ficará CANCELADO e as saídas relacionadas serão estornadas logicamente, preservando o histórico. Isto não registra retorno físico dos materiais.</p>
     <form id="romaneioCancelForm">
-      <label for="romaneioCancelReason">Motivo do cancelamento (10 a 400 caracteres)</label>
-      <textarea id="romaneioCancelReason" rows="4" minlength="10" maxlength="400" required placeholder="Ex.: Romaneio emitido para teste, sem saída efetiva de materiais."></textarea>
+      <label for="romaneioCancelReason">Motivo do cancelamento (5 a 400 caracteres)</label>
+      <textarea id="romaneioCancelReason" rows="4" minlength="5" maxlength="400" required placeholder="Ex.: Romaneio emitido para teste, sem saída efetiva de materiais."></textarea>
       <p class="hint" id="romaneioCancelCounter">0 / 400 caracteres</p>
       <div id="romaneioCancelError" class="feedback" role="alert"></div>
       <div class="modalbuttons">
@@ -3513,7 +3513,7 @@ function fecharCancelamentoRomaneio(){
 }
 function onRomaneioCancelInput(){
   const len=node('romaneioCancelReason').value.trim().length;
-  node('romaneioCancelCounter').textContent=len+' / 400 caracteres'+(len<10?' · mínimo 10':'');
+  node('romaneioCancelCounter').textContent=len+' / 400 caracteres'+(len<5?' · mínimo 5':'');
   node('romaneioCancelError').textContent='';
 }
 async function confirmarCancelamentoRomaneio(event){
@@ -3521,8 +3521,8 @@ async function confirmarCancelamentoRomaneio(event){
   const original=romaneioCancelSelecionado;
   if(!original||!canAdministrate()||!temPermissao('romaneios.cancelar'))return;
   const texto=node('romaneioCancelReason').value.trim();
-  if(texto.length<10||texto.length>400){
-    node('romaneioCancelError').textContent='Informe um motivo de 10 a 400 caracteres.';
+  if(texto.length<5||texto.length>400){
+    node('romaneioCancelError').textContent='Informe um motivo de 5 a 400 caracteres.';
     node('romaneioCancelReason').focus();return;
   }
   const possuiMateriais=romaneioItens.some(i=>i.romaneio_id===original.id&&i.natureza==='material');
