@@ -29,7 +29,7 @@ export function validarRetorno(expected,actual){
 const MAX=12*1024*1024,NS='http://schemas.openxmlformats.org/spreadsheetml/2006/main',REL='http://schemas.openxmlformats.org/officeDocument/2006/relationships',PKG='http://schemas.openxmlformats.org/package/2006/relationships';
 const xml=s=>String(s??'').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
 const crc32=b=>{let c=0xffffffff;for(const v of b){c^=v;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^0xffffffff)>>>0;};
-function zip(files){
+export function zip(files){
  const enc=new TextEncoder(),chunks=[],central=[];let offset=0,size=0;
  for(const [name,value] of Object.entries(files)){
   const n=enc.encode(name),b=enc.encode(value),crc=crc32(b);

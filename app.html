@@ -882,6 +882,7 @@
         <button id="openRomaneioHub" type="button" class="btn secondary">Romaneios</button><button id="refresh" class="btn secondary">Atualizar dados</button></div></div>
       <div id="panelError" class="error"></div>
       <div id="gerencialPanel" class="section panel hidden">
+        <button type="button" class="btn primary" id="diretoriaAbrir">Painel da diretoria</button>
         <div class="rowHead"><div><h2 style="margin:0">Visão gerencial</h2><p class="hint">Consolidação dos registros da empresa no EWGEST.</p></div><button id="gerencialAtualizar" type="button" class="btn secondary">Atualizar indicadores</button></div>
         <div class="finFormRows"><label>De <input type="date" id="gerencialInicio"></label><label>Até <input type="date" id="gerencialFim"></label></div>
         <p class="feedback" id="gerencialStatus" role="status" aria-live="polite"></p>
@@ -1127,6 +1128,7 @@
         <label class="reportsCheck" id="reportCancelledWrap"><input id="reportCancelled" type="checkbox"> Incluir documentos cancelados (separados dos totais ativos)</label>
         <div class="topactions reportActions">
           <button id="reportGenerate" class="btn primary" type="button">Gerar relatório</button>
+          <button id="reportExcel" class="btn secondary" type="button" disabled>Excel de conferência</button>
           <button id="reportCsv" class="btn secondary" type="button" disabled>Exportar CSV</button>
           <button id="reportPrint" class="btn secondary" type="button" disabled>Imprimir relatório</button>
         </div>
@@ -12072,12 +12074,12 @@ restaurarSessaoSalva().catch(e=>{
 <script src="/assets/entregas-producao.js?v=20261125c"></script>
 <script src="/assets/romaneios-transferencia.js?v=20261125a"></script>
 <script src="/assets/relatorios-custos-empresa.js?v=20261124a"></script>
-<script src="/assets/painel-gerencial.js?v=20261128c"></script>
+<script src="/assets/painel-gerencial.js?v=20261220a"></script>
 <script src="/assets/financeiro-empresarial.js?v=20261128aj"></script>
 <script src="/assets/rh-ferramentas.js?v=20261128gvg1"></script>
 <script src="/assets/auditoria-comparacao.js?v=20261128b"></script>
 <script src="/assets/auditoria-integrada.js?v=20261128h"></script>
-<script src="/assets/relatorios-obras.js?v=20261125c"></script>
+<script src="/assets/relatorios-obras.js?v=20261220a"></script>
 <script src="/assets/unidades-medida.js?v=20261125a"></script>
 <script src="/assets/niveis-acesso.js?v=20261128gvg2"></script>
 <script src="/assets/compras-estoque.js?v=20261128j"></script>
