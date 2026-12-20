@@ -61,3 +61,4 @@ BEGIN
  IF (SELECT descricao FROM public.tipologias_modulacoes WHERE id=m2)<>'GRADIL 2 MODULO(S)' OR (SELECT modulacao_id FROM public.esquadrias WHERE id=e6) IS NOT NULL OR EXISTS(SELECT 1 FROM ew_tipologias_interna.padronizacoes_modulacoes WHERE modulacao_id=m2) THEN RAISE EXCEPTION 'rollback transacional após conflito histórico falhou'; END IF;
  RAISE NOTICE 'Padronização, reconhecimento futuro, auditoria, histórico, duplicidade e isolamento aprovados.';
 END $$;
+\ir test-cem-exato.sql

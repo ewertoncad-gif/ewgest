@@ -74,3 +74,16 @@ assert.equal(node('selChoices').children[0].children[1].children[1].textContent,
 assert.equal(node('selChoices').children[0].children[0].checked,true);
 const radio=node('selChoices').children[1].children[0];radio.checked=true;radio.listener();assert.equal(node('sel').value,'b');
 render('sel',[{value:'a',code:'A-01',description:long},{value:'b',code:'B-02',description:'OUTRA'}],'GRADIL');assert.equal(node('selChoices').children.length,2,'Busca preserva seleção');
+
+{
+ const simples=new Function('typologyCatalog','modulationCatalog',
+  'const modulacoesDaTipologia=()=>modulationCatalog,avisoConflitoReconhecimento=()=>"",classificarTipoTipologia=()=>"janela",descricaoAdaptadaModulos=()=>null,quantidadeModulosExpressa=()=>null;'+
+  extract('function associacaoSimples(', 'function mostrarResumoAssociacao(')+'return associacaoSimples;');
+ const item={descricao:'JANELA DE CORRER',codigo:'EA2',rotulo_tipologia_relatorio:'GOLS-JCR200'};
+ const t={id:'t',codigo:item.rotulo_tipologia_relatorio,descricao:item.descricao};
+ const m={id:'m',tipologia_principal_id:t.id,descricao:item.descricao};
+ assert.ok(simples([t],[m])(item,t,m));
+ assert.ok(!simples([t],[m,{...m,id:'outro'}])(item,t,m));
+ assert.ok(!simples([t],[m])({...item,descricao:'JANELA'},t,m));
+ assert.ok(!simples([t],[m])({...item,quantidade_modulos:2},t,{...m,quantidade_modulos:3}));
+}
