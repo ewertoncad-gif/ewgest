@@ -190,6 +190,14 @@
     .descriptionChoiceGroup{padding:5px 9px;font-size:12px;font-weight:700;color:#516f89}
     #recognitionTargetChoices{max-height:215px}
     #recognitionOverlay .modalbox{width:min(100%,820px)}
+    #recognitionOverlay.recognitionSimple .modalbox{width:min(100%,590px)}
+    #recognitionOverlay.recognitionSimple #recognitionDetails,
+    #recognitionOverlay.recognitionSimple #recognitionNew,
+    #recognitionOverlay:not(.recognitionSimple) #recognitionSuggestion{display:none!important}
+    #recognitionSuggestion{border:1px solid #abd9ce;background:#f2fbf8;border-radius:12px;padding:16px;margin:12px 0;overflow-wrap:anywhere;color:#19443c}
+    #recognitionSuggestion strong{font-size:18px;color:#126858}
+    #recognitionSuggestion p{margin:7px 0 14px;line-height:1.5}
+    #recognitionOverlay .recognitionCheck{cursor:pointer;line-height:1.45}
     .recognitionTargetFilters{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,235px);gap:10px;align-items:end;margin:5px 0 7px}
     .recognitionTargetFilters label{margin:0 0 5px;font-size:13px}
     .recognitionTargetFilters input,.recognitionTargetFilters select{margin:0;width:100%;min-width:0}
@@ -1319,7 +1327,7 @@
       <p id="workPendingMessage" class="feedback" role="status" aria-live="polite"></p>
         <details class="systemRules" id="pendingReviewPanel" open>
           <summary>Pendências da obra · <span id="pendingReviewCount">—</span></summary>
-          <p class="hint">Esquadrias sem tipologia ou com modulação ainda não confirmada. Sugestões pela descrição, nunca pelo código EA, com aprovação do ADM.</p>
+          <p class="hint">Nas novas importações, código técnico e descrição idênticos vinculam a esquadria automaticamente quando há uma única configuração compatível e sem conflitos. Confira os casos pendentes abaixo.</p>
           <div id="pendingReviewList" aria-live="polite"></div>
         </details>
       </div>
@@ -2527,7 +2535,13 @@
   <div class="panel modalbox" role="dialog" aria-modal="true" aria-labelledby="recognitionTitle">
     <h2 id="recognitionTitle">Conferir tipologia pendente</h2>
     <p id="recognitionOrigin" class="muted"></p>
-    <p class="hint">Sugestões pela descrição, nunca pelo código EA. Nenhuma associação é automática.</p>
+    <div id="recognitionSuggestion" role="status">
+      <strong id="recognitionSuggestedCode"></strong>
+      <p id="recognitionSuggestedDescription"></p>
+      <button type="button" id="recognitionMore" class="btn secondary">Ver outras opções</button>
+    </div>
+    <div id="recognitionDetails">
+    <p class="hint">Escolha a tipologia pela descrição da esquadria. A associação só será salva ao confirmar.</p>
     <label id="recognitionTargetLabel" for="recognitionTargetSearch">Tipologia existente no catálogo</label>
     <div class="recognitionTargetFilters">
       <div><label for="recognitionTargetSearch">Buscar código ou descrição</label><input id="recognitionTargetSearch" type="search" autocomplete="off" placeholder="Buscar tipologia"></div>
@@ -2572,12 +2586,13 @@
       <span>Conferi a diferença entre as descrições e mesmo assim confirmo esta tipologia.</span>
     </label>
     <label class="recognitionCheck"><input type="checkbox" id="recognitionApproval">
-      <span><strong>Confirmo a tipologia e a variação desta obra.</strong></span>
+      <span><strong>Conferi a configuração escolhida para esta obra.</strong></span>
     </label>
-    <fieldset style="margin:12px 0;border:1px solid #d5e0ed;border-radius:8px;padding:10px"><legend>Aplicação da associação</legend>
+    </div>
+    <fieldset style="margin:12px 0;border:1px solid #d5e0ed;border-radius:8px;padding:10px"><legend>Onde usar esta associação?</legend>
       <label class="recognitionCheck"><input type="radio" name="recognitionScope" value="obra" id="recognitionScopeWork" checked><span>Somente nesta obra.</span></label>
-      <label class="recognitionCheck"><input type="radio" name="recognitionScope" value="futuras" id="recognitionScopeFuture"><span>Nesta obra e nas próximas importações CEM com descrição exatamente igual, nesta empresa.</span></label>
-      <p class="hint">Conflitos não serão reconhecidos automaticamente. A autorização poderá ser desativada no cadastro.</p>
+      <label class="recognitionCheck"><input type="radio" name="recognitionScope" value="futuras" id="recognitionScopeFuture"><span>Nesta obra e nas próximas importações do CEM com a mesma descrição.</span></label>
+      <p class="hint">A regra vale só para esta empresa e exige descrição idêntica. Se houver conflito, o sistema pedirá nova conferência.</p>
     </fieldset>
     <p id="recognitionMessage" class="feedback" role="status" aria-live="polite"></p>
     <div class="modalbuttons" style="flex-wrap:wrap">
@@ -2638,7 +2653,7 @@
             <small>Confirme que o nome está correto. O fabricante ficará disponível no cadastro mestre e nos filtros.</small></span>
           </label>
         </div>
-        <p class="hint">O reconhecimento CEM por descrição exata exige autorização explícita na conferência da modulação. Gerencie as regras em Modulações internas cadastradas.</p>
+        <p class="hint">O reconhecimento apenas pela descrição exige autorização explícita na conferência da modulação. Gerencie as regras em Modulações internas cadastradas.</p>
       </div>
       <p id="typologyEditSuccess" class="hint" role="status" aria-live="polite" style="color:#16834a"></p>
       <div id="typologyEditError" class="feedback" role="alert"></div>
@@ -6195,6 +6210,7 @@ function abrirConferenciaTipologia(id){
     return;
   }
   recognitionPendingItem=item;
+  delete node('recognitionOverlay').dataset.detalhes;
   const obra=works.find(x=>x.id===item.obra_id);
   node('recognitionOrigin').textContent='Obra: '+(obra?.nome||'Não identificada')+
     ' · Esquadria: '+item.codigo+' · Código informado no relatório: '+
@@ -6231,6 +6247,15 @@ function abrirConferenciaTipologia(id){
     // O código técnico já foi reconhecido; nesta tela só se aprova a configuração.
     select.value=tipologiaAtual.tipologia_principal_id||tipologiaAtual.id;
   }
+  // Pré-selecionar somente a referência técnica exata, nunca o código local EA.
+  const referencia=String(item.rotulo_tipologia_relatorio||'').trim();
+  if(!tipologiaAtual&&referencia&&referencia!==item.codigo){
+    const candidatos=typologyCatalog.filter(t=>t.codigo===referencia);
+    if(candidatos.length===1){
+      const t=candidatos[0],mods=modulacoesDaTipologia(t);
+      if(associacaoSimples(item,t,mods[0]))select.value=t.id;
+    }
+  }
   select.disabled=Boolean(tipologiaAtual);
   node('recognitionNew').classList.toggle('hidden',Boolean(tipologiaAtual));
   node('recognitionApproval').checked=false;
@@ -6241,7 +6266,8 @@ function abrirConferenciaTipologia(id){
   atualizarListaTipologiasReconhecimento();
   atualizarOpcoesModulacao();
   node('recognitionOverlay').classList.remove('hidden');
-  node('recognitionTargetSearch').focus();
+  node('recognitionOverlay').querySelector('.modalbox').scrollTop=0;
+  node(node('recognitionOverlay').classList.contains('recognitionSimple')?'recognitionScopeWork':'recognitionTargetSearch').focus();
 }
 
 function modulacoesDaTipologia(t){
@@ -6361,6 +6387,35 @@ function diferencaNoReconhecimento(){
   return (automatico&&mod&&(mod.descricao!==descricaoMod||mod.quantidade_modulos==null)) || comparacaoEstritaDescricao(origem.descricao)!==comparacaoEstritaDescricao(descricaoMod) ||
     classificarTipoTipologia(origem)!==classificarTipoTipologia(t);
 }
+function associacaoSimples(item,t,m){
+  const descricao=String(item?.descricao||'').trim();
+  if(!descricao||!t||!m||t.provisoria||t.tipologia_principal_id||m.tipologia_principal_id!==t.id)return false;
+  if(String(t.descricao||'').trim()!==descricao||String(m.descricao||'').trim()!==descricao||
+     classificarTipoTipologia(item)!==classificarTipoTipologia(t)||descricaoAdaptadaModulos(t.descricao,1))return false;
+  const familia=modulacoesDaTipologia(t);
+  if(familia.length!==1||familia[0].id!==m.id||avisoConflitoReconhecimento(item,m.id))return false;
+  if(modulationCatalog.some(x=>x.id!==m.id&&String(x.descricao||'').trim()===descricao))return false;
+  if(typologyCatalog.some(x=>x.id!==t.id&&(String(x.descricao||'').trim()===descricao||
+     x.codigo===item.rotulo_tipologia_relatorio)))return false;
+  const quantidades=[item.quantidade_modulos,t.quantidade_modulos,m.quantidade_modulos,quantidadeModulosExpressa(descricao)]
+    .filter(q=>q!=null&&q!=='').map(Number);
+  return quantidades.every(q=>Number.isInteger(q)&&q>0&&q===quantidades[0]);
+}
+function mostrarResumoAssociacao(item,t,m){
+  const painel=node('recognitionOverlay');
+  const simples=!painel.dataset.detalhes&&associacaoSimples(item,t,m);
+  painel.classList.toggle('recognitionSimple',simples);
+  node('recognitionTitle').textContent=simples?'Confirmar tipologia':'Conferir tipologia pendente';
+  const obra=works.find(w=>w.id===item?.obra_id);
+  node('recognitionOrigin').textContent=[obra?.nome,item?.codigo].filter(Boolean).join(' · ')+
+    (simples?'':' · Referência CEM: '+(item?.rotulo_tipologia_relatorio||'Não informada')+' · '+(item?.descricao||''));
+  if(simples){
+    node('recognitionSuggestedCode').textContent=t.codigo;
+    node('recognitionSuggestedDescription').textContent=t.descricao;
+    node('recognitionApproval').checked=false;
+    painel.querySelector('.modalbox').scrollTop=0;
+  }
+}
 function atualizarComparacaoReconhecimento(){
   const item=recognitionPendingItem;
   const target=typologyCatalog.find(x=>x.id===node('recognitionTarget').value);
@@ -6369,6 +6424,7 @@ function atualizarComparacaoReconhecimento(){
   const automatico=node('recognitionAdaptFields').classList?.contains('hidden')===false;
   const desc=automatico||nova?node('recognitionModDescription').value:mod?.descricao;
   const mismatch=Boolean(item&&target&&desc&&diferencaNoReconhecimento());
+  mostrarResumoAssociacao(item,target,mod);
   const check=node('recognitionDivergence');check.disabled=!mismatch;
   if(!mismatch)check.checked=false;
   const compare=node('recognitionCompare');compare.replaceChildren();
@@ -6401,7 +6457,8 @@ function validarReconhecimento(){
   const qtyValid=!q||(Number.isInteger(Number(q))&&Number(q)>=1&&Number(q)<=100);
   const validMod=isNew?(desc.length>=5&&desc.length<=1000&&qtyValid):Boolean(mod);
   node('recognitionConfirm').disabled=!(recognitionPendingItem&&t&&validMod&&
-    node('recognitionApproval').checked&&
+    (node('recognitionOverlay').classList?.contains('recognitionSimple')?
+      associacaoSimples(recognitionPendingItem,t,mod):node('recognitionApproval').checked)&&
     (!diferencaNoReconhecimento()||node('recognitionDivergence').checked));
 }
 function fecharConferenciaTipologia(){
@@ -6414,6 +6471,8 @@ async function confirmarReconhecimentoTipologia(){
   const nova=node('recognitionModulation').value==='__CRIAR__';
   const mod=modulationCatalog.find(m=>m.id===node('recognitionModulation').value);
   if(!item||!target||(!nova&&!mod)||node('recognitionConfirm').disabled)return;
+  const simples=node('recognitionOverlay').classList?.contains('recognitionSimple');
+  if(simples&&!associacaoSimples(item,target,mod)){atualizarComparacaoReconhecimento();return;}
   const button=node('recognitionConfirm');
   button.disabled=true;button.textContent='Confirmando…';
   node('recognitionMessage').textContent='';
@@ -6445,6 +6504,11 @@ async function confirmarReconhecimentoTipologia(){
     await loadPanel();
     const principal=typologyCatalog.find(t=>t.id===(target.tipologia_principal_id||target.id))||target;
     const codigo=principal.codigo+'-'+String(res.numero_variacao).padStart(2,'0');
+    if(simples){
+      abrirPendenciasObra(filtro,item.codigo+' vinculada a '+principal.codigo+'. '+(res.regra_autorizada?
+        'Reconhecimento autorizado para próximas importações com descrição idêntica.':'Associação somente nesta obra.'));
+      return;
+    }
     abrirPendenciasObra(filtro,(res.modulacao_padronizada?'Configuração reaproveitada e padronizada: ':res.nova_modulacao?'Configuração criada: ':'Configuração vinculada: ')+
       codigo+' ('+res.codigo_interno+') · '+(res.esquadrias_classificadas||0)+
       ' esquadria(s) desta obra. Vínculos históricos preservados. '+(res.regra_autorizada?'Reconhecimento futuro autorizado.':'Associação somente nesta obra.'));
@@ -7568,6 +7632,12 @@ node('recognitionApproval').addEventListener('change',validarReconhecimento);
 node('workPendingFilter').addEventListener('change',renderConferenciaPendentes);
 node('cemRulesReload').addEventListener('click',carregarRegrasCem);
 node('recognitionDivergence').addEventListener('change',validarReconhecimento);
+node('recognitionMore').addEventListener('click',()=>{
+  node('recognitionOverlay').dataset.detalhes='1';
+  node('recognitionApproval').checked=false;
+  atualizarComparacaoReconhecimento();
+  node('recognitionTargetSearch').focus();
+});
 node('recognitionCancel').addEventListener('click',fecharConferenciaTipologia);
 node('recognitionConfirm').addEventListener('click',confirmarReconhecimentoTipologia);
 node('recognitionNew').addEventListener('click',()=>{
