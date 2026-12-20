@@ -106,6 +106,7 @@ assert.ok(root.innerHTML.includes('OBRA UMA LIBERAÇÃO'));
 assert.ok(!root.innerHTML.includes('OBRA SEM LIBERAÇÕES'));
 root.value='';context.renderGerenciamentoObras();assert.ok(root.innerHTML.includes('Selecione a obra'));
 
+context.releaseHistory=[{esquadria_id:'ea-uma',quantidade:1}];
 let click;
 root.querySelectorAll=selector=>selector==='[data-work-undo-shipments]'?
  [{dataset:{workUndoShipments:'obra-uma'},addEventListener:(_,fn)=>{click=fn;}}]:[];
@@ -114,6 +115,7 @@ context.renderGerenciamentoObras();
 assert.match(root.innerHTML,/data-work-undo-shipments="obra-uma">Estornar saída para obra \(1\)[\s\S]*data-work-cancel-releases/);
 click();
 assert.equal(context.opened,'obra-uma');
+assert.equal(context.retornoSaidaObra,'obra-uma');
 assert.equal(context.detailMode,'shipmentUndo');
 context.temPermissao=p=>p!=='romaneios.cancelar';
 context.renderGerenciamentoObras();
@@ -142,3 +144,9 @@ context.dispatchReady=true;
 context.shipmentHistory=[{esquadria_id:'ea-uma'}];
 context.renderGerenciamentoObras();
 assert.match(root.innerHTML,/data-work-undo-shipments="obra-uma">Estornar saída para obra \(1\)/);
+
+context.shipmentHistory=[];
+context.releaseHistory=[];
+context.renderGerenciamentoObras();
+assert.doesNotMatch(root.innerHTML,/data-work-cancel-releases|data-work-undo-shipments/);
+assert.match(root.innerHTML,/Verificar exclusão/);

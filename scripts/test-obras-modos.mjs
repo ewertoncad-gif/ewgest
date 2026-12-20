@@ -37,7 +37,7 @@ const scenario=async({romaneios=0,saidas=1,confirmacao='DEVOLVIDO',motivo='Devol
  const run=new Function('calls','button','status','romaneios','saidas','confirmacao','motivo','permitido','obraResposta',`
  let detailMode='shipmentUndo',selectedWork={id:'a',nome:'Obra A'},currentCompany={id:'e'},session={access_token:'mock'},works=[selectedWork];
  const canAdministrate=()=>permitido,temPermissao=()=>permitido,node=id=>id==='detailLooseShipmentUndo'?button:status;
- const ensureSession=async()=>{},loadPanel=async()=>{},renderDetail=()=>{};
+ const ensureSession=async()=>{},atualizarAposEstorno=async()=>false,renderDetail=()=>{};
  const window={prompt:s=>s.includes('DEVOLVIDO')?confirmacao:motivo,confirm:()=>true};
  const request=async(path,options)=>{calls.push({path,body:options.body});return path.endsWith('ew_inspecionar_reversao_obra')?{obra_id:obraResposta,resumo:{romaneios,saidas_producao:saidas}}:{canceladas:1};};
  `+estornarSrc+'return estornarSaidasAvulsasNaObra();');

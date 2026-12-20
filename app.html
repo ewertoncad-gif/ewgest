@@ -670,6 +670,10 @@
   .stockManageDeleted{background:#fff7f1;border-radius:8px;padding:12px}
   .stockManageRowActions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
   .releaseCancellationButton{border-color:#d47a6a!important;color:#ba4b3c!important}
+  #workUndoChecks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:4px 22px;font-size:13px}
+  #workUndoChecks>div{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--line,#dce4ec)}
+  #workUndoChecks strong{text-align:right}
+  #workUndoRows .manufacturerLine{flex-wrap:wrap;gap:8px}
   .manageWorksRowActions{display:flex;flex-direction:column;align-items:stretch;gap:8px}
   @media(max-width:700px){.manageWorksRowActions{justify-content:flex-start;width:100%}}
   .releaseCancellationButton:disabled{cursor:not-allowed;opacity:.55}
@@ -1163,6 +1167,7 @@
 <label id="manageWorksSearchLabel">Buscar obra <input id="manageWorksSearch" type="search" placeholder="Nome, código ou cliente"></label>
 <label id="manageWorksSelectLabel" class="hidden">Escolher obra <select id="manageWorksSelect"><option value="">Selecione uma obra</option></select></label><div id="manageWorksList"></div>
         <p id="manageWorksFeedback" class="feedback" role="status"></p>
+        <div id="workUndoChecks" aria-live="polite"></div>
       </div>
       <div id="manageWorksReview" class="section panel hidden">
         <h2 id="manageWorksReviewTitle">Verificação da obra</h2>
@@ -1179,6 +1184,11 @@
             <button type="button" id="manageWorksReverseStock" class="btn secondary hidden">4. Estornar movimentações do estoque</button>
           </div>
           <p id="manageWorksUndoStatus" class="hint" role="status"></p>
+        </div>
+        <div id="workUndoDocuments" class="hidden">
+          <h3>Operações pendentes da obra</h3>
+          <div id="workUndoRows"></div>
+          <p id="workUndoNotice" class="feedback" role="status"></p>
         </div>
         <div id="manageWorksDeleteForm" class="hidden">
           <div id="manageWorksDeleteReasonBox" class="hidden">
@@ -2797,7 +2807,9 @@ function ajustarMenuLateral(autenticado){
  const texto=aberto?'Ocultar menu':'Mostrar menu';
  node('workspaceNavToggleText').textContent=texto;btn.title=texto+' lateral';btn.setAttribute('aria-label',texto+' lateral');
 }
+let retornoSaidaObra=null;
 function setView(view){
+  retornoSaidaObra=null;
   node('startup').classList.add('hidden');
   if(view!=='login'&&view!=='dashboard'&&view!=='myPassword'&&accessReady&&!permissaoParaTela(view))
     view='dashboard';
@@ -2970,7 +2982,7 @@ async function ensureSession(){
  if(!await sessaoUnicaValidar())throw new Error(SESSAO_SUBSTITUIDA);
  return session;
 }
-async function loadPanel(){
+async function loadPanel({manterTela=false}={}){
   await ensureSession();
   currentUser = session.user || await request('/auth/v1/user',{token:session.access_token});
   const rel=await apiGet('usuarios_empresas',{select:'empresa_id,perfil,nivel_acesso',usuario_id:'eq.'+currentUser.id});
@@ -3130,7 +3142,7 @@ async function loadPanel(){
     setView('romaneiosPage');
   }else{
     renderList();
-    setView('dashboard');
+    if(!manterTela)setView('dashboard');
   }
 }
 // Componentes liberados: marco 50%, conjunto das folhas 50%, completo 100%.
@@ -3543,10 +3555,10 @@ async function confirmarCancelamentoRomaneio(event){
       body:{p_romaneio_id:original.id,p_motivo:texto}
     });
     fecharCancelamentoRomaneio();
-    await loadPanel();
     const mensagem='Romaneio '+r.numero+' CANCELADO e '+r.saidas_estornadas+
       ' saída(s) de esquadrias estornadas; '+Number(r.materiais_devolvidos||0)+
       ' saída(s) de materiais devolvidas ao estoque com auditoria. Histórico preservado.';
+    if(await atualizarAposEstorno(obraId,mensagem))return;
     if(estaNoHub){
       hubObraId=obraId;renderRomaneioHub();setView('romaneiosPage');
       node('hubRomaneioMessage').textContent=mensagem;
@@ -4864,7 +4876,7 @@ function closeReleaseCancelAll(){
 }
 async function openReleaseCancelAll(obraId){
  const obra=works.find(w=>w.id===obraId);
- if(!temPermissao('liberacoes.cancelar')||!obra)return;
+ if(workDeleteSubmitting||!temPermissao('liberacoes.cancelar')||!obra)return;
  const ids=new Set(elements.filter(e=>e.obra_id===obraId).map(e=>e.id));
  const ativas=releaseHistory.filter(h=>ids.has(h.esquadria_id));
  const seq=++releaseCancelAllRequestId;
@@ -4920,6 +4932,39 @@ async function openReleaseCancelAll(obraId){
   }
  }
 }
+async function atualizarAposEstorno(obraId,mensagem){
+ const naConferencia=manageWorksUndoMode&&node('manageWorksSelect').value===obraId;
+ const naOrigem=!node('manageWorks').classList.contains('hidden');
+ if(!naConferencia||(!naOrigem&&retornoSaidaObra!==obraId)){
+  await loadPanel();
+  return false;
+ }
+ const empresa=currentCompany.id;
+ const seq=++workDeleteRequestId;
+ workDeleteInspection=null;workDeleteOperationId=null;
+ node('manageWorksReview').classList.add('hidden');node('workUndoChecks').replaceChildren();
+ node('manageWorksList').replaceChildren();
+ node('manageWorksFeedback').textContent=mensagem+' Atualizando a obra…';
+ setView('manageWorks');
+ try{
+  await loadPanel({manterTela:true});
+  if(currentCompany?.id!==empresa||!modoObrasPermitido('workUndo')){
+   setView('dashboard');return true;
+  }
+  if(seq!==workDeleteRequestId||!manageWorksUndoMode||node('manageWorks').classList.contains('hidden')||node('manageWorksSelect').value!==obraId)return true;
+  abrirGerenciamentoObras();
+  if(node('manageWorksSelect').value!==obraId){
+   node('manageWorksFeedback').textContent=mensagem+' Obra indisponível na lista.';
+   return true;
+  }
+  await inspecionarExclusaoObra(obraId);
+  if(workDeleteInspection?.obra_id===obraId&&node('manageWorksSelect').value===obraId)
+   node('manageWorksFeedback').textContent=mensagem;
+ }catch(err){
+  if(currentCompany?.id===empresa&&node('manageWorksSelect').value===obraId)node('manageWorksFeedback').textContent=mensagem+' Falha ao atualizar. Clique em Atualizar lista. '+err.message;
+ }
+ return true;
+}
 async function confirmReleaseCancelAll(){
  const obraId=releaseCancelAllWorkId;
  const obra=works.find(w=>w.id===obraId),check=releaseCancelAllInspection;
@@ -4944,10 +4989,10 @@ async function confirmReleaseCancelAll(){
    method:'POST',token:session.access_token,timeoutMs:60000,
    body:{p_obra_id:obraId,p_motivo:motivo}});
   closeReleaseCancelAll();
-  await loadPanel();
+  const mensagem='Estorno realizado: '+Number(result?.canceladas||0)+' liberação(ões). Histórico preservado.';
+  if(await atualizarAposEstorno(obraId,mensagem))return;
   const w=works.find(w=>w.id===obraId);
-  if(w){if(detailMode!=='releaseUndo')detailMode='release';renderDetail(w);node('detailError').textContent=
-    'Estorno realizado: '+Number(result?.canceladas||0)+' liberação(ões). Histórico preservado.';}
+  if(w){if(detailMode!=='releaseUndo')detailMode='release';renderDetail(w);node('detailError').textContent=mensagem;}
 
  }catch(err){
   if(releaseCancelAllWorkId===obraId){
@@ -4982,9 +5027,10 @@ async function estornarSaidasAvulsasNaObra(){
   await ensureSession();
   if(currentCompany?.id!==empresa||selectedWork?.id!==obra.id||detailMode!=='shipmentUndo'||!canAdministrate()||!temPermissao('obras.estornar'))return;
   const resultado=await request('/rest/v1/rpc/ew_cancelar_saidas_avulsas_obra',{method:'POST',token:session.access_token,body:{p_obra_id:obra.id,p_motivo:motivo.trim()},timeoutMs:60000});
-  await loadPanel();
+  const mensagem='Saídas avulsas estornadas: '+Number(resultado?.canceladas||0)+'. Histórico preservado.';
+  if(await atualizarAposEstorno(obra.id,mensagem))return;
   const atual=works.find(w=>w.id===obra.id);
-  if(atual&&currentCompany?.id===empresa&&detailMode==='shipmentUndo'&&selectedWork?.id===obra.id){renderDetail(atual);estado.textContent='Saídas avulsas estornadas: '+Number(resultado?.canceladas||0)+'. Histórico preservado.';}
+  if(atual&&currentCompany?.id===empresa&&detailMode==='shipmentUndo'&&selectedWork?.id===obra.id){renderDetail(atual);estado.textContent=mensagem;}
  }catch(e){if(currentCompany?.id===empresa&&selectedWork?.id===obra.id&&detailMode==='shipmentUndo')estado.textContent='Não foi possível concluir a reversão: '+e.message+'. Confira o histórico antes de repetir.';}
  finally{btn.disabled=false;}
 }
@@ -5492,7 +5538,7 @@ node('manageWorksSearch').addEventListener('input',renderGerenciamentoObras);
 node('manageWorksSelect').addEventListener('change',()=>{
  if(!manageWorksUndoMode||!modoObrasPermitido('workUndo')||workDeleteSubmitting)return;
  workDeleteRequestId++;workDeleteInspection=null;workDeleteOperationId=null;
- node('manageWorksReview').classList.add('hidden');node('manageWorksFeedback').textContent='';
+ node('manageWorksReview').classList.add('hidden');node('workUndoChecks').replaceChildren();node('manageWorksFeedback').textContent='';
  renderGerenciamentoObras();
  if(node('manageWorksSelect').value)void inspecionarExclusaoObra(node('manageWorksSelect').value);
 });
@@ -5518,6 +5564,7 @@ node('navStockSubmenu').querySelectorAll('[data-stock-modo]').forEach(b=>b.addEv
 node('navCem').addEventListener('click',()=>setView('cemImport'));
 node('navUsers').addEventListener('click',()=>node('openUsers').click());
 node('hubWorkSelect').addEventListener('change',()=>{
+  retornoSaidaObra=null;
   hubObraId=node('hubWorkSelect').value;
   renderRomaneioHub();
   node('hubRomaneioMessage').textContent='';
@@ -11756,7 +11803,7 @@ function renderGerenciamentoObras(){
   const qtd=elements.filter(e=>e.obra_id===w.id).length;
   const ids=new Set(elements.filter(e=>e.obra_id===w.id).map(e=>e.id));
   // releaseHistory já inclui somente cancelado_em IS NULL.
-  // A quantidade aparece sempre (inclusive 0) e controla o botão por obra.
+  // Na conferência só aparecem ações com pendências.
   const liberacoesAtivas=releaseHistory.filter(h=>ids.has(h.esquadria_id)).length;
   const saidasAtivas=shipmentHistory.filter(h=>ids.has(h.esquadria_id)).length;
   const comRomaneio=romaneios.some(r=>r.obra_id===w.id&&r.status!=='cancelado');
@@ -11774,14 +11821,14 @@ function renderGerenciamentoObras(){
       (mostrarEstornoSaida?'<button type="button" class="btn secondary" data-work-undo-shipments="'+escapeHTML(w.id)+'"'+
       (bloqueioSaida?' disabled title="'+bloqueioSaida+'"':'')+
       '>Estornar saída para obra'+(saidasAtivas?' ('+saidasAtivas+')':'')+'</button>':'')+
-      '<button type="button" class="btn secondary releaseCancellationButton" data-work-cancel-releases="'+escapeHTML(w.id)+'"'+
+      (!manageWorksUndoMode||liberacoesAtivas>0?'<button type="button" class="btn secondary releaseCancellationButton" data-work-cancel-releases="'+escapeHTML(w.id)+'"'+
       (podeCancelarLiberacoes?'':' disabled title="Esta obra não possui liberações ativas para cancelar."')+
-      '>Cancelar liberações ('+liberacoesAtivas+')</button>'+
+      '>Cancelar liberações ('+liberacoesAtivas+')</button>':'')+
       '<button type="button" class="btn secondary" data-work-review="'+escapeHTML(w.id)+'"'+(!canAdministrate()||!temPermissao('obras.estornar')?' disabled':'')+'>Verificar exclusão</button>'+
     '</div></div>';
  }).join('');
  out.querySelectorAll('[data-work-review]').forEach(b=>
-  b.addEventListener('click',()=>inspecionarExclusaoObra(b.dataset.workReview)));
+  b.addEventListener('click',()=>{if(!workDeleteSubmitting)void inspecionarExclusaoObra(b.dataset.workReview);}));
  out.querySelectorAll('[data-work-undo-shipments]').forEach(b=>
   b.addEventListener('click',()=>{
    if(b.disabled||workDeleteSubmitting||!modoObrasPermitido('shipmentUndo'))return;
@@ -11789,6 +11836,7 @@ function renderGerenciamentoObras(){
    if(!obra)return;
    detailMode='shipmentUndo';
    renderDetail(obra);
+   if(manageWorksUndoMode)retornoSaidaObra=obra.id;
   }));
  out.querySelectorAll('[data-work-cancel-releases]').forEach(b=>
   b.addEventListener('click',()=>openReleaseCancelAll(b.dataset.workCancelReleases)));
@@ -11804,7 +11852,7 @@ function abrirGerenciamentoObras(){
  node('worksCreateManual').disabled=manageWorksUndoMode||!temPermissao('obras.importar');
  node('worksManualForm').classList.add('hidden');
  workDeleteRequestId++;workDeleteInspection=null;workDeleteOperationId=null;
- node('manageWorksReview').classList.add('hidden');
+ node('manageWorksReview').classList.add('hidden');node('workUndoChecks').replaceChildren();
  node('manageWorksFeedback').textContent='';
  renderGerenciamentoObras();
  setView('manageWorks');
@@ -11843,7 +11891,7 @@ async function inspecionarExclusaoObra(id){
  if(!canAdministrate()||!temPermissao('obras.estornar')||!works.some(w=>w.id===id))return;
  const seq=++workDeleteRequestId,empresa=currentCompany?.id;
  workDeleteInspection=null;workDeleteOperationId=null;
- node('manageWorksReview').classList.add('hidden');
+ node('manageWorksReview').classList.add('hidden');node('workUndoChecks').replaceChildren();
  node('manageWorksFeedback').textContent='Verificando registros operacionais da obra…';
  try{
   await ensureSession();
@@ -11857,7 +11905,7 @@ async function inspecionarExclusaoObra(id){
   node('manageWorksReviewDetails').innerHTML=workDeleteResumo(check);
   const motivos=Array.isArray(check.motivos)?check.motivos:[];
   node('manageWorksReviewReasons').textContent=check.permitido?
-   'Todas as etapas foram revertidas. A obra pode ser excluída das telas operacionais.':
+   'A verificação do banco não encontrou bloqueios para excluir a obra.':
    'EXCLUSÃO BLOQUEADA: '+(motivos.join(' ')||'Existem dependências operacionais.');
   node('manageWorksReviewReasons').style.color=check.permitido?'#4f9672':'#cb665e';
   node('manageWorksDeleteForm').classList.remove('hidden');
@@ -11880,7 +11928,12 @@ async function inspecionarExclusaoObra(id){
   node('manageWorksReason').value='';
   atualizarEstadoExclusaoObra();
   node('manageWorksReview').classList.remove('hidden');
-  node('manageWorksFeedback').textContent='Verificação concluída.';
+  node('manageWorksFeedback').textContent=manageWorksUndoMode?'Conferência da obra · '+(check.permitido?'sem bloqueios de exclusão':'há pendências'):'Verificação concluída.';
+  node('workUndoDocuments').classList.add('hidden');
+  if(manageWorksUndoMode){
+   if(window.ewPendenciasObra)void window.ewPendenciasObra(check,empresa,seq);
+   else node('workUndoChecks').textContent='Detalhes complementares indisponíveis. Atualize a página.';
+  }
  }catch(err){
   if(seq===workDeleteRequestId)node('manageWorksFeedback').textContent=
     'Não foi possível conferir a obra: '+err.message;
@@ -11891,7 +11944,7 @@ node('manageWorksRefresh').addEventListener('click',async()=>{
  if(!temPermissao('cadastros.consultar')||workDeleteSubmitting)return;
  node('manageWorksFeedback').textContent='Atualizando obras…';
  try{
-  await loadPanel();abrirGerenciamentoObras();
+  await loadPanel({manterTela:manageWorksUndoMode});abrirGerenciamentoObras();
   if(manageWorksUndoMode&&node('manageWorksSelect').value)await inspecionarExclusaoObra(node('manageWorksSelect').value);
   else node('manageWorksFeedback').textContent='Obras atualizadas.';
  }catch(err){node('manageWorksFeedback').textContent='Falha ao atualizar: '+err.message;}
@@ -11932,6 +11985,11 @@ async function executarReversaoObra(tipo){
    {p_obra_id:obra.obra_id,p_motivo:motivo};
   const result=await request('/rest/v1/rpc/'+path,{
     method:'POST',token:session.access_token,body,timeoutMs:60000});
+  if(manageWorksUndoMode){
+   const msg=tipo==='saidas'?'Saídas avulsas canceladas: '+Number(result?.canceladas||0):'Movimentos estornados: '+Number(result?.estornados||0);
+   await atualizarAposEstorno(obra.obra_id,msg+'. Histórico preservado.');
+   return;
+  }
   await loadPanel();
   abrirGerenciamentoObras();
   await inspecionarExclusaoObra(obra.obra_id);
@@ -11949,7 +12007,9 @@ node('manageWorksGoRomaneios').addEventListener('click',()=>{
  if(!obra)return;
  selectedWork=obra;hubObraId=obra.id;
  abrirAreaRomaneios();
- node('hubRomaneioMessage').textContent=
+ if(manageWorksUndoMode&&!node('romaneiosPage').classList.contains('hidden'))retornoSaidaObra=obra.id;
+ node('hubRomaneioMessage').textContent=retornoSaidaObra?
+  'Após o cancelamento, você voltará à conferência da obra.':
   'Cancele os romaneios emitidos desta obra, depois retorne ao cadastro de obras e clique Verificar exclusão.';
 });
 node('manageWorksCancelShipments').addEventListener('click',()=>executarReversaoObra('saidas'));
@@ -11986,7 +12046,7 @@ node('manageWorksDelete').addEventListener('click',async()=>{
   if(!result?.excluida)throw new Error('O banco não confirmou a exclusão.');
   workDeleteInspection=null;workDeleteOperationId=null;
   selectedWork=null;selectedItem=null;hubObraId='';
-  node('manageWorksReview').classList.add('hidden');
+  node('manageWorksReview').classList.add('hidden');node('workUndoChecks').replaceChildren();
   await loadPanel();abrirGerenciamentoObras();
   node('manageWorksFeedback').textContent=result.repetida?
    'Esta obra já havia sido removida; não houve duplicação.':
@@ -12104,6 +12164,7 @@ restaurarSessaoSalva().catch(e=>{
 <script src="/assets/cadastro-locais-estoque.js?v=20261124a"></script>
 <div id="releaseUndoOverlay" class="modaloverlay hidden" role="presentation"><div class="panel modalbox releaseCancelAllDialog" role="dialog" aria-modal="true" aria-labelledby="releaseUndoTitle"><h2 id="releaseUndoTitle">Estornar liberação</h2><p id="releaseUndoStatus" class="hint" role="status"></p><div id="releaseUndoList"></div><div class="modalbuttons"><button id="releaseUndoClose" type="button" class="btn secondary">Fechar</button></div></div></div>
 <style>#releaseUndoList .btn:disabled,#releaseUndoAll:disabled,[data-release-undo]:disabled,#worksCreateManual:disabled,#manageWorksList .btn:disabled,#manageWorksDelete:disabled{opacity:.48;cursor:not-allowed;transform:none;box-shadow:none}</style>
+<script src="/assets/estorno-documentos-obra.js?v=20261220"></script>
 <script src="/assets/estorno-liberacao.js?v=20261126e"></script>
 <script src="/assets/cadastro-obras.js?v=20261125a"></script>
 <script defer src="/pwa-install.js?v=25"></script>
