@@ -4,8 +4,11 @@ const app=readFileSync(new URL('../app.html',import.meta.url),'utf8');
 const cut=(a,b)=>app.slice(app.indexOf(a),app.indexOf(b,app.indexOf(a)));
 const src=cut('function preencherSeletorObras(','function mostrarListaDeObras(){')+'\n'+cut('function tituloModoObras','// O hífen identifica')+'\n'+cut('function renderDetail(w)','function applyItemFilter')+'\n'+cut('function renderHistoricoRomaneios','let romaneioCancelSelecionado');
 const helperSource=['descricaoOperacionalTipologia','descricaoAdaptadaModulos','comparacaoEstritaDescricao','quantidadeModulosExpressa'].map(name=>{const start=app.indexOf('function '+name+'(');return app.slice(start,app.indexOf('\nfunction ',start+1));}).join('\n');
+assert.deepEqual([...app.matchAll(/data-works-modo="([^"]+)"/g)].map(m=>m[1]),
+ ['release','releaseUndo','shipment','shipmentUndo','pending','workUndo'],
+ 'Cada estorno deve ficar logo após a operação correspondente no menu Obras');
 const make=()=>new Function(src+'\n'+helperSource+`
- const nodes=new Map(), nav=['release','shipment','releaseUndo','shipmentUndo','pending','workUndo'].map(m=>({dataset:{worksModo:m},classList:{toggle(){},remove(){}},setAttribute(){},removeAttribute(){}}));
+ const nodes=new Map(), nav=['release','releaseUndo','shipment','shipmentUndo','pending','workUndo'].map(m=>({dataset:{worksModo:m},classList:{toggle(){},remove(){}},setAttribute(){},removeAttribute(){}}));
  const node=id=>{if(!nodes.has(id)){const cls=new Set();nodes.set(id,{innerHTML:'',textContent:'',disabled:false,value:'',classList:{toggle(k,v){if(v)cls.add(k);else cls.delete(k);},add:k=>cls.add(k),remove:k=>cls.delete(k),contains:k=>cls.has(k)},setAttribute(){},removeAttribute(){},replaceChildren(){this.innerHTML='';},querySelectorAll(sel){return id==='navWorksSubmenu'?nav:[];}});}return nodes.get(id);};
  let flags=new Set(['obras.consultar','liberacoes.criar','liberacoes.cancelar','romaneios.emitir','romaneios.cancelar','obras.estornar','cadastros.consultar']),admin=true,almox=false;
  const temPermissao=f=>flags.has(f),canAdministrate=()=>admin,isAlmoxarife=()=>almox;
@@ -27,7 +30,7 @@ x.abrirObrasPelaBarra('releaseUndo');assert.equal(x.selected().id,'a');assert.eq
 x.abrirObrasPelaBarra('shipment');assert.equal(visible('romaneioActions'),true);assert.ok(x.node('items').innerHTML.includes('data-ship="ea"'));assert.ok(!x.node('items').innerHTML.includes('data-ship="eb"'));
 x.abrirObrasPelaBarra('shipmentUndo');assert.equal(visible('romaneioActions'),false);assert.equal(visible('romaneioHistoryPanel'),true);assert.equal(visible('detailItemFilter'),false);assert.equal(x.node('items').innerHTML,'');assert.ok(x.node('romaneioHistoryPanel').innerHTML.includes('data-romaneio-cancelar="ra"'));assert.ok(!x.node('romaneioHistoryPanel').innerHTML.includes('data-romaneio-cancelar="rb"'));assert.ok(!x.node('romaneioHistoryPanel').innerHTML.includes('data-romaneio-cancelar="rc"'));
 assert.equal(visible('detailLooseShipmentActions'),false);x.removeRoms();x.renderDetail(x.works[0]);assert.equal(visible('detailLooseShipmentActions'),true);
-x.flags.delete('liberacoes.cancelar');x.flags.delete('romaneios.cancelar');x.flags.delete('obras.estornar');x.atualizarPermissoesObras();assert.equal(x.nav[2].disabled,true);assert.equal(x.nav[3].disabled,true);assert.equal(x.nav[0].disabled,false);x.almox(true);assert.equal(x.modoObrasPermitido('release'),false);
+x.flags.delete('liberacoes.cancelar');x.flags.delete('romaneios.cancelar');x.flags.delete('obras.estornar');x.atualizarPermissoesObras();assert.equal(x.nav.find(b=>b.dataset.worksModo==='releaseUndo').disabled,true);assert.equal(x.nav.find(b=>b.dataset.worksModo==='shipmentUndo').disabled,true);assert.equal(x.nav[0].disabled,false);x.almox(true);assert.equal(x.modoObrasPermitido('release'),false);
 const y=make();y.one();y.abrirObrasPelaBarra('shipment');assert.equal(y.view(),'detail');assert.equal(y.selected().id,'a');
 console.log('OK: quatro modos Obras, lista ou obra única, estornos isolados, flags e romaneios ativos.');
 
