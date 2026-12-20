@@ -670,7 +670,7 @@
   .stockManageDeleted{background:#fff7f1;border-radius:8px;padding:12px}
   .stockManageRowActions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
   .releaseCancellationButton{border-color:#d47a6a!important;color:#ba4b3c!important}
-  .manageWorksRowActions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px}
+  .manageWorksRowActions{display:flex;flex-direction:column;align-items:stretch;gap:8px}
   @media(max-width:700px){.manageWorksRowActions{justify-content:flex-start;width:100%}}
   .releaseCancellationButton:disabled{cursor:not-allowed;opacity:.55}
   .releaseCancelAllDialog{width:min(96vw,710px);max-height:90vh;overflow:auto}
@@ -808,8 +808,8 @@
     <div id="navWorksSubmenu" class="workspaceSubnav hidden" role="group" aria-label="Operações da obra">
       <button type="button" class="workspaceLink workspaceSublink" data-works-modo="release">Liberação para corte</button>
       <button type="button" class="workspaceLink workspaceSublink" data-works-modo="shipment">Saída para obra</button>
-      <button type="button" class="workspaceLink workspaceSublink" data-works-modo="releaseUndo">Estorno de liberação</button>
       <button type="button" class="workspaceLink workspaceSublink" data-works-modo="shipmentUndo">Estorno de saída para obra</button>
+      <button type="button" class="workspaceLink workspaceSublink" data-works-modo="releaseUndo">Estorno de liberação</button>
       <button type="button" class="workspaceLink workspaceSublink" data-works-modo="pending">Pendências de tipologias</button>
       <button type="button" class="workspaceLink workspaceSublink" data-works-modo="workUndo">Estorno da obra</button>
     </div>
@@ -11758,6 +11758,11 @@ function renderGerenciamentoObras(){
   // releaseHistory já inclui somente cancelado_em IS NULL.
   // A quantidade aparece sempre (inclusive 0) e controla o botão por obra.
   const liberacoesAtivas=releaseHistory.filter(h=>ids.has(h.esquadria_id)).length;
+  const saidasAtivas=shipmentHistory.filter(h=>ids.has(h.esquadria_id)).length;
+  const comRomaneio=romaneios.some(r=>r.obra_id===w.id&&r.status!=='cancelado');
+  const bloqueioSaida=!dispatchReady||romaneioLoadError?'Confira as saídas em Verificar exclusão.':
+    !saidasAtivas&&!comRomaneio?'Nenhuma saída ativa.':
+    !modoObrasPermitido('shipmentUndo')||!temPermissao(comRomaneio?'romaneios.cancelar':'obras.estornar')?'Sem permissão para estornar.':'';
   const podeCancelarLiberacoes=liberacoesAtivas>0&&temPermissao('liberacoes.cancelar');
   return '<div class="manufacturerLine" style="gap:14px">'+
     '<div><strong>'+escapeHTML(w.nome)+'</strong><div class="hint">'+
@@ -11765,6 +11770,9 @@ function renderGerenciamentoObras(){
      (!qtd?' · pode ser estoque sem esquadrias':'')+
      ' · Liberações ativas: '+liberacoesAtivas+'</div></div>'+
     '<div class="manageWorksRowActions">'+
+      '<button type="button" class="btn secondary" data-work-undo-shipments="'+escapeHTML(w.id)+'"'+
+      (bloqueioSaida?' disabled title="'+bloqueioSaida+'"':'')+
+      '>Estornar saída para obra'+(dispatchReady?' ('+saidasAtivas+')':'')+'</button>'+
       '<button type="button" class="btn secondary releaseCancellationButton" data-work-cancel-releases="'+escapeHTML(w.id)+'"'+
       (podeCancelarLiberacoes?'':' disabled title="Esta obra não possui liberações ativas para cancelar."')+
       '>Cancelar liberações ('+liberacoesAtivas+')</button>'+
@@ -11773,6 +11781,14 @@ function renderGerenciamentoObras(){
  }).join('');
  out.querySelectorAll('[data-work-review]').forEach(b=>
   b.addEventListener('click',()=>inspecionarExclusaoObra(b.dataset.workReview)));
+ out.querySelectorAll('[data-work-undo-shipments]').forEach(b=>
+  b.addEventListener('click',()=>{
+   if(b.disabled||workDeleteSubmitting||!modoObrasPermitido('shipmentUndo'))return;
+   const obra=works.find(w=>w.id===b.dataset.workUndoShipments);
+   if(!obra)return;
+   detailMode='shipmentUndo';
+   renderDetail(obra);
+  }));
  out.querySelectorAll('[data-work-cancel-releases]').forEach(b=>
   b.addEventListener('click',()=>openReleaseCancelAll(b.dataset.workCancelReleases)));
 }

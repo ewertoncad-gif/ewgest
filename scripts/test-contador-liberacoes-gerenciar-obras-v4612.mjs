@@ -22,7 +22,10 @@ const root={
  querySelectorAll:()=>[],
 };
 const context={
- manageWorksUndoMode:false,
+ manageWorksUndoMode:false,workDeleteSubmitting:false,
+ shipmentHistory:[{esquadria_id:'ea-uma'}],dispatchReady:true,romaneioLoadError:'',
+ romaneios:[{obra_id:'obra-uma',status:'emitido'}],modoObrasPermitido:()=>true,
+ renderDetail:w=>{context.opened=w.id;},
  works:[
   {id:'obra-zero',nome:'OBRA SEM LIBERAÇÕES',codigo:'CEM-ZERO'},
   {id:'obra-uma',nome:'OBRA UMA LIBERAÇÃO',codigo:'CEM-UM'},
@@ -102,3 +105,22 @@ assert.equal(root.innerHTML.split('<div class="manufacturerLine" style="gap:14px
 assert.ok(root.innerHTML.includes('OBRA UMA LIBERAÇÃO'));
 assert.ok(!root.innerHTML.includes('OBRA SEM LIBERAÇÕES'));
 root.value='';context.renderGerenciamentoObras();assert.ok(root.innerHTML.includes('Selecione a obra'));
+
+let click;
+root.querySelectorAll=selector=>selector==='[data-work-undo-shipments]'?
+ [{dataset:{workUndoShipments:'obra-uma'},addEventListener:(_,fn)=>{click=fn;}}]:[];
+root.value='obra-uma';
+context.renderGerenciamentoObras();
+assert.match(root.innerHTML,/data-work-undo-shipments="obra-uma">Estornar saída para obra \(1\)[\s\S]*data-work-cancel-releases/);
+click();
+assert.equal(context.opened,'obra-uma');
+assert.equal(context.detailMode,'shipmentUndo');
+context.temPermissao=p=>p!=='romaneios.cancelar';
+context.renderGerenciamentoObras();
+assert.match(root.innerHTML,/data-work-undo-shipments="obra-uma" disabled/);
+context.romaneios[0].status='cancelado';
+context.renderGerenciamentoObras();
+assert.match(root.innerHTML,/data-work-undo-shipments="obra-uma">/);
+root.value='obra-zero';
+context.renderGerenciamentoObras();
+assert.match(root.innerHTML,/data-work-undo-shipments="obra-zero" disabled/);
