@@ -11760,8 +11760,9 @@ function renderGerenciamentoObras(){
   const liberacoesAtivas=releaseHistory.filter(h=>ids.has(h.esquadria_id)).length;
   const saidasAtivas=shipmentHistory.filter(h=>ids.has(h.esquadria_id)).length;
   const comRomaneio=romaneios.some(r=>r.obra_id===w.id&&r.status!=='cancelado');
-  const bloqueioSaida=!dispatchReady||romaneioLoadError?'Confira as saídas em Verificar exclusão.':
-    !saidasAtivas&&!comRomaneio?'Nenhuma saída ativa.':
+  const dadosSaidaIndisponiveis=!dispatchReady||Boolean(romaneioLoadError);
+  const mostrarEstornoSaida=saidasAtivas>0||comRomaneio||dadosSaidaIndisponiveis;
+  const bloqueioSaida=dadosSaidaIndisponiveis?'Confira as saídas em Verificar exclusão.':
     !modoObrasPermitido('shipmentUndo')||!temPermissao(comRomaneio?'romaneios.cancelar':'obras.estornar')?'Sem permissão para estornar.':'';
   const podeCancelarLiberacoes=liberacoesAtivas>0&&temPermissao('liberacoes.cancelar');
   return '<div class="manufacturerLine" style="gap:14px">'+
@@ -11770,9 +11771,9 @@ function renderGerenciamentoObras(){
      (!qtd?' · pode ser estoque sem esquadrias':'')+
      ' · Liberações ativas: '+liberacoesAtivas+'</div></div>'+
     '<div class="manageWorksRowActions">'+
-      '<button type="button" class="btn secondary" data-work-undo-shipments="'+escapeHTML(w.id)+'"'+
+      (mostrarEstornoSaida?'<button type="button" class="btn secondary" data-work-undo-shipments="'+escapeHTML(w.id)+'"'+
       (bloqueioSaida?' disabled title="'+bloqueioSaida+'"':'')+
-      '>Estornar saída para obra'+(dispatchReady?' ('+saidasAtivas+')':'')+'</button>'+
+      '>Estornar saída para obra'+(saidasAtivas?' ('+saidasAtivas+')':'')+'</button>':'')+
       '<button type="button" class="btn secondary releaseCancellationButton" data-work-cancel-releases="'+escapeHTML(w.id)+'"'+
       (podeCancelarLiberacoes?'':' disabled title="Esta obra não possui liberações ativas para cancelar."')+
       '>Cancelar liberações ('+liberacoesAtivas+')</button>'+
