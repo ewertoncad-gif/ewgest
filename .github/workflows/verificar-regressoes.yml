@@ -57,6 +57,8 @@ jobs:
         run: |
           npm install --no-save --no-package-lock playwright@1.56.1
           npx playwright install --with-deps chromium
+      - name: Validar seleção de cadastros CEM sem obra
+        run: node scripts/test-cem-catalogo-browser.mjs
       - name: Validar Compras, conciliação e notas corporativas no Chromium
         run: node scripts/test-compras-browser-v4621.mjs
       - name: Validar editor e componentes de expedição no Chromium
@@ -95,6 +97,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Preparar cliente PostgreSQL
         run: command -v psql || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+      - name: Validar importação aditiva e reversão integral de falhas
+        run: psql -X -v ON_ERROR_STOP=1 -f scripts/test-cem-catalogo.sql
       - name: Validar recebimento concorrente com duas conexões reais
         run: python3 scripts/test-compras-concorrencia-v4621.py
       - name: Validar concorrência de numeração por obra
