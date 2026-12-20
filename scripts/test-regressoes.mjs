@@ -2901,9 +2901,10 @@ const precificacaoSQL=readFileSync(fileURLToPath(new URL('../database/proposals/
 const precificacaoMapeamento=readFileSync(fileURLToPath(new URL('../database/proposals/20261122_precificacao_importador_mapeamento_v469.sql',import.meta.url)),'utf8');
 const precificacaoSchema=readFileSync(fileURLToPath(new URL('../database/proposals/20261122_precificacao_categorias_historico_fase1.sql',import.meta.url)),'utf8');
 new Function(precificacaoUI);
+assert.ok(precificacaoUI.includes('> Tornar padrão</label>')&&!precificacaoUI.includes('Usar depois'),'Categoria padrão para a mesma tipologia');
 new Function(precificacaoOrc);
 assert.ok(source.includes('precificacao-core.js?v=20261126d')&&
- source.includes('precificacao-importacao.js?v=20261126d')&&
+ source.includes('precificacao-importacao.js?v=20261220a')&&
  source.includes('precificacao-importacao.css?v=20261126d')&&
  source.includes("ew_importar_obra_cem_precificacao")&&
  source.includes("r.precificacaoDraft&&answer.precificacao_gravada!==true")&&

@@ -530,6 +530,20 @@
     @media(max-width:580px){.matFormGrid{grid-template-columns:1fr}.materialsSummary{grid-template-columns:1fr}.matImportBox{align-items:stretch}.matImportBox button{width:100%}}
 
 
+    #cemPurpose{grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));margin:0 0 24px}
+    #cemPurpose label,#cemCatalogGroups label{min-height:0}
+    #cemCatalogPanel .topactions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+    #cemCatalogPanel .topactions input,#cemCatalogPanel .topactions select{width:auto;max-width:100%}
+    #cemCatRows article{padding:14px 0;border-top:1px solid #dce5ee}
+    #cemCatRows summary{cursor:pointer;color:#15599a;font-weight:700;margin-top:8px}
+    #cemCatRows input[type=checkbox]{width:18px;height:18px;accent-color:#1777d0}
+    #cemCatRows label{margin:0;min-width:0}
+    #cemCatRows .catFields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:12px;margin-top:10px}
+    #cemCatRows .catFields input,#cemCatRows .catFields select{width:100%}
+    #cemCatRows p{margin:6px 0;overflow-wrap:anywhere}
+    #cemCatRows article[data-state=review] .catState{color:#995108}
+    #cemCatRows article[data-state=new] .catState{color:#137356}
+    #cemCatRows .catState{font-size:13px;color:#506681}
     .cemImportSteps{border-top:1px solid #e4eaf2;margin-top:22px;padding-top:18px}
     .cemFlags{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:15px 0 4px}
     .cemFlag{display:flex;align-items:flex-start;gap:12px;cursor:pointer;background:#f7faff;border:1px solid #dce8f5;border-radius:13px;padding:16px;margin:0;min-height:96px}
@@ -1748,10 +1762,14 @@
     </section>
     <section id="cemImport" class="hidden">
       <div class="head"><div>
-        <h1>Importar obra do CEM</h1>
-        <p class="muted">Analise e confira os dados da obra. Esquadrias e materiais serão cadastrados somente após sua confirmação.</p>
+        <h1 id="cemPageTitle">Importar obra do CEM</h1>
+        <p id="cemPageIntro" class="muted">Analise e confira os dados da obra. Esquadrias e materiais serão cadastrados somente após sua confirmação.</p>
       </div></div>
       <div class="section panel">
+        <div id="cemPurpose" class="cemFlags hidden" role="group" aria-label="Destino da importação">
+          <label class="cemFlag"><input type="radio" name="cemDestino" id="cemModoObra" checked><span><strong>Importar obra</strong><small>Criar uma obra ou atualizar os materiais de uma obra existente.</small></span></label>
+          <label class="cemFlag"><input type="radio" name="cemDestino" id="cemModoCatalogo"><span><strong>Somente cadastros</strong><small>Adicionar tipologias, perfis e acessórios sem criar obra, estoque ou orçamento.</small></span></label>
+        </div>
         <h2>1. Arquivo de exportação</h2>
         <div class="matImportBox">
           <input id="matCemArquivo" type="file" accept=".zip,application/zip" aria-label="Selecionar arquivo ZIP da obra">
@@ -1760,7 +1778,26 @@
           <button id="matCemConferir" class="btn primary" type="button">Analisar arquivo</button>
           <button id="matCemLimpar" class="btn secondary" type="button">Limpar análise</button>
         </div>
-        <div class="cemImportSteps">
+        <div class="cemImportSteps hidden" id="cemCatalogPanel">
+          <h2>2. Escolha os cadastros</h2>
+          <p class="hint">Revise os códigos e marque os itens desejados. Cadastros existentes serão preservados. Medidas, quantidades da obra e preços não serão importados.</p>
+          <div class="cemFlags" id="cemCatalogGroups"></div>
+          <p class="hint" role="status" id="cemCatalogStatus">Selecione o ZIP e clique em Analisar arquivo.</p>
+          <div id="cemCatalogReview" class="hidden">
+            <h2>3. Conferência dos cadastros</h2>
+            <div class="topactions">
+              <input type="search" id="cemCatSearch" placeholder="Buscar código ou descrição" aria-label="Buscar código ou descrição">
+              <select id="cemCatFilter" aria-label="Filtrar por situação"><option value="">Todos os itens</option><option value="new">Novos</option><option value="review">Revisar</option><option value="existing">Já cadastrados</option><option value="selected">Selecionados</option></select>
+              <button type="button" class="btn secondary" id="cemCatAll">Marcar novos do filtro</button>
+              <button type="button" class="btn secondary" id="cemCatNone">Desmarcar filtrados</button>
+            </div>
+            <p id="cemCatSummary" class="hint" role="status"></p>
+            <div id="cemCatRows"></div>
+            <div class="topactions"><button type="button" class="btn secondary" id="cemCatPrev">Anterior</button><span id="cemCatPage" class="hint"></span><button type="button" class="btn secondary" id="cemCatNext">Próxima</button></div>
+            <div class="cemCommitArea"><button type="button" class="btn primary" id="cemCatSave" disabled>Confirmar cadastros</button><span class="hint" id="cemCatResult" role="status"></span></div>
+          </div>
+        </div>
+        <div class="cemImportSteps" id="cemObraChoices">
           <h2>2. Escolha os dados</h2>
           <p class="hint">Para uma obra nova, importe Esquadrias e escolha os materiais. Para uma obra existente, atualize apenas os vínculos de materiais, sem duplicar esquadrias. Itens fora do cálculo são ignorados.</p>
           <div class="cemFlags">
@@ -1769,7 +1806,7 @@
             <label class="cemFlag"><input id="cemFlagAcessorios" type="checkbox" checked><span><strong>Acessórios</strong><small>Componentes utilizados, unidades, cores e referências</small></span></label>
           </div>
         </div>
-        <div class="cemImportSteps">
+        <div class="cemImportSteps" id="cemObraReview">
           <h2>3. Conferência antes de importar</h2>
           <p id="matCemResposta" class="hint" role="status" aria-live="polite">Selecione o ZIP e clique em “Analisar arquivo”. A análise não altera o banco.</p>
           <div id="cemWorkIdentity" class="cemWorkIdentity hidden" aria-label="Identificação da obra analisada"></div>
@@ -2188,9 +2225,10 @@
       <p class="hint">Você decide quantos e quais níveis usar, sem categorias obrigatórias. A soma das linhas escolhidas deve ser 100% do valor total. Desmarque “Faturamento?” para níveis destinados somente ao controle de gastos.</p>
       <p class="hint">A emissão atual por esquadria continua limitada a fabricação e instalação. O faturamento de outros níveis será uma etapa separada e não será liberado automaticamente por este cadastro.</p>
       <p id="cemQuoteError" class="feedback" role="alert"></p>
+      <p class="hint">Com valores de fabricação ou instalação, você ainda vai ajustar o faturamento e as categorias de esquadrias antes de confirmar a importação.</p>
       <div class="modalbuttons">
         <button id="cemQuoteCancel" class="btn secondary" type="button">Voltar à conferência</button>
-        <button id="cemQuoteSave" class="btn primary" type="submit" disabled>Conferir valores e importar obra</button>
+        <button id="cemQuoteSave" class="btn primary" type="submit" disabled>Próxima etapa</button>
       </div>
     </form>
   </div>
@@ -7916,7 +7954,8 @@ async function cemExtrairXML(zip){
   return new TextDecoder('utf-8').decode(data);
 }
 
-function cemLerObra(xmlText){
+function cemLerObra(xmlText){return cemLerExportacao(xmlText,false);}
+function cemLerExportacao(xmlText,catalogo){
   const documentXML=new DOMParser().parseFromString(xmlText,'application/xml');
   if(documentXML.querySelector('parsererror')||documentXML.documentElement.tagName!=='ExportObras')
     throw new Error('XML de exportação inválido ou não reconhecido.');
@@ -7934,7 +7973,8 @@ function cemLerObra(xmlText){
     tables[table].push(record);
   }
   const calc=new Set(tables.OBESQD.map(item=>String(item.ITEMOBRA)));
-  if(!calc.size)throw new Error('O arquivo não contém esquadrias calculadas para importar.');
+  const avulso=catalogo&&!calc.size&&!tables.OBITENS.length&&(tables.PERF.length||tables.ACES.length);
+  if(!calc.size&&!avulso)throw new Error('O arquivo não contém esquadrias calculadas para importar.');
   const valid=tables.OBITENS.filter(it=>calc.has(String(it.ITEMOBRA)));
   const other=tables.OBITENS.length-valid.length;
   const count=valid.reduce((acc,x)=>acc+Number(x.QTDE||0),0);
@@ -7942,6 +7982,10 @@ function cemLerObra(xmlText){
   const acest=tables.OBCALCA.filter(x=>calc.has(String(x.ITEMOBRA)));
   const perfCodes=new Set(proft.map(x=>x.CODPERF).filter(Boolean));
   const acesCodes=new Set(acest.map(x=>x.CODACES).filter(Boolean));
+  if(avulso){
+    for(const x of tables.PERF)if(x.CODPERF)perfCodes.add(x.CODPERF);
+    for(const x of tables.ACES)if(x.CODACES)acesCodes.add(x.CODACES);
+  }
   const perfCatalog=tables.PERF.filter(x=>perfCodes.has(x.CODPERF));
   const acesCatalog=tables.ACES.filter(x=>acesCodes.has(x.CODACES));
   // Referenciar o identificador da obra exportada; não adivinhar cliente pelo primeiro registro.
@@ -8473,6 +8517,7 @@ function cemAtualizarNomeArquivo(){
   node('matCemNomeArquivo').title=nome;
 }
 function cemDescartarRascunho(){
+  window.ewCemCatalogo?.limpar();
   window.ewPrecificacaoImportacao?.fechar();
   // O ZIP analisado é temporário. Nunca apagar obras ou materiais já gravados no banco.
   cemAnaliseGeracao++;
@@ -8490,6 +8535,7 @@ function cemDescartarRascunho(){
   cemRenderPreview();
 }
 async function matVerificarZip(){
+  if(window.ewCemCatalogo?.ativo())return window.ewCemCatalogo.analisar();
   const analise=++cemAnaliseGeracao,empresaAnalise=currentCompany?.id;
   const arq=node('matCemArquivo').files?.[0],out=node('matCemResposta');
   cemParsed=null;cemOperacaoId=null;node('cemImportResult').textContent='';cemRenderPreview();
@@ -8559,6 +8605,7 @@ async function matVerificarZip(){
   }
 }
 async function cemImportarSelecionados(){
+ if(window.ewCemCatalogo?.ativo())return;
  const analise=cemAnaliseGeracao,r=cemParsed;
  const p=node('cemFlagPerfis').checked,a=node('cemFlagAcessorios').checked;
  const save=node('cemCommit'),result=node('cemImportResult');
@@ -12142,7 +12189,7 @@ restaurarSessaoSalva().catch(e=>{
 </script>
 <script src="/assets/orcamento-niveis.js?v=20261122b"></script>
 <script src="/assets/precificacao-core.js?v=20261126d"></script>
-<script src="/assets/precificacao-importacao.js?v=20261126d"></script>
+<script src="/assets/precificacao-importacao.js?v=20261220a"></script>
 <script src="/assets/recebimento-manual.js?v=20261126a"></script>
 <script src="/assets/cadastros-hub.js?v=20261128gvg1"></script>
 <script src="/assets/insumos-fisicos.js?v=20261125c"></script>
@@ -12168,5 +12215,6 @@ restaurarSessaoSalva().catch(e=>{
 <script src="/assets/estorno-liberacao.js?v=20261126e"></script>
 <script src="/assets/cadastro-obras.js?v=20261125a"></script>
 <script defer src="/pwa-install.js?v=25"></script>
+<script src="/assets/cem-catalogo.js?v=20261220"></script>
 </body>
 </html>

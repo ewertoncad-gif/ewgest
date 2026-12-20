@@ -37,7 +37,7 @@ wrapper.innerHTML=[
  '<button class="btn secondary" type="button" id="ewPriceRestore">Restaurar preços médios</button>',
  '<label>Fabricação <input type="number" id="ewPricePercent" min="0" max="100" step="0.01" inputmode="decimal"> %</label>',
  '<span class="hint" id="ewPricePercentHint"></span></div>',
- '<div class="ewPriceStep"><strong>2. Conferir cada esquadria</strong><span class="hint">Altere a categoria individualmente. Marque Padrão para repetir a escolha nas próximas obras.</span></div>',
+ '<div class="ewPriceStep"><strong>2. Conferir cada esquadria</strong><span class="hint">Marque “Tornar padrão” para sugerir esta categoria nas próximas obras com a mesma tipologia. O preço não será salvo como padrão.</span></div>',
  '<div id="ewPriceItens" class="ewPriceItems"></div>',
  '<div id="ewPriceFechamento" class="ewPriceInfo" aria-live="polite"></div>',
  '<p id="ewPriceErro" class="feedback" role="alert"></p>',
@@ -169,7 +169,7 @@ function renderizar(){
     '<td><select aria-label="Categoria de '+esc(x.codigo)+'" data-item="'+esc(x.id)+'">'+options+'</select></td>'+
     '<td><label class="ewPriceDefault"><input type="checkbox" data-default="'+esc(x.id)+'"'+
       (x.padrao?' checked':'')+(x.tipologiaId?'':' disabled title="Tipologia não identificada de forma única no catálogo"')+
-     '> Usar depois</label></td>'+
+     '> Tornar padrão</label></td>'+
     '<td class="ewPriceNum" data-item-fab="'+esc(x.id)+'">—</td>'+
     '<td class="ewPriceNum" data-item-inst="'+esc(x.id)+'">—</td></tr>';
   }).join('');
