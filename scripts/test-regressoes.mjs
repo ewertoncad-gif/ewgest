@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import './test-estorno-obra-retorno.mjs';
 import './test-motivo-romaneio.mjs';
 import './test-precificacao.mjs';
 import './test-precificacao-media-ui.mjs';
