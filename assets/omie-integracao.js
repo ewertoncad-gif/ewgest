@@ -38,6 +38,7 @@
   const podeExportar = () => temFlagOmie('omie.exportar', () => temPermissao('financeiro.consultar') && (temPermissao('financeiro.faturar') || temPermissao('relatorios.financeiros')));
   const podeSincronizar = () => temFlagOmie('omie.sincronizar', () => podeConfigurar());
   const podeConfigurarCredenciais = () => temFlagOmie('omie.configurar_credenciais', () => Number(currentAccessLevel || 0) === 1);
+  const podeConsultarDemoReal = () => Number(currentAccessLevel || 0) === 1 && temFlagOmie('omie.configurar_credenciais', () => temPermissao('niveis.gerenciar'));
 
   // Armazenamento EXCLUSIVAMENTE em memória volátil da sessão atual (descartado ao recarregar/sair).
   // NUNCA utiliza localStorage, sessionStorage ou IndexedDB.
@@ -372,7 +373,8 @@
           <button id="omieBtnTestarConexao" type="button" class="btn primary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Testar conexão OMIE</button>
         </div>
         <div class="omieSafetyNote">
-          ${!OMIE_API_REAL_LIBERADA ? '<strong>Demonstração: nenhum dado é enviado ao OMIE. A conexão real está bloqueada nesta versão.</strong><br>' : ''}<strong>Bloqueios ativos:</strong> faturamento automático, emissão de NF-e/NFS-e, lançamentos financeiros e exclusões são bloqueados permanentemente. Sincronização real em produção exige liberação explícita no servidor (<code>OMIE_LIBERAR_PRODUCAO=true</code>) após resolução do alerta crítico de integridade.
+          ${podeConsultarDemoReal() ? `<div style="margin-bottom:10px"><button id="omieBtnConsultaReal" type="button" class="btn primary" ${state.syncBusy ? 'disabled' : ''}>Consultar OMIE real (demonstração)</button><p class="hint">Exclusivo da GVG: consulta somente a quantidade de cadastros do OMIE de demonstração, sem importar ou modificar registros.</p></div>` : ''}
+          ${!OMIE_API_REAL_LIBERADA ? '<strong>As operações abaixo permanecem simuladas. A consulta separada de demonstração é exclusiva de administradores autorizados.</strong><br>' : ''}<strong>Bloqueios ativos:</strong> faturamento automático, emissão de NF-e/NFS-e, lançamentos financeiros e exclusões são bloqueados permanentemente. Sincronização real em produção exige liberação explícita no servidor (<code>OMIE_LIBERAR_PRODUCAO=true</code>) após resolução do alerta crítico de integridade.
         </div>
         <div class="omieApiActions">
           <div class="omieActionCard">
@@ -1018,7 +1020,39 @@
     }
   }
 
+  async function consultarDemoReal() {
+    if (!podeConsultarDemoReal() || state.syncBusy || !state.companyId) return;
+    const empresa = state.companyId;
+    state.syncBusy = true;
+    render();
+    let msg, erro = false;
+    try {
+      await ensureSession();
+      if (!podeConsultarDemoReal() || state.companyId !== empresa || !session?.access_token) throw Error('Acesse novamente a empresa.');
+      const resp = await fetch(API_BASE + '/functions/v1/ewgest-omie-consulta', {
+        method: 'POST', cache: 'no-store',
+        headers: {'Content-Type': 'application/json', Accept: 'application/json', apikey: PUBLIC_KEY, Authorization: 'Bearer ' + session.access_token},
+        body: JSON.stringify({empresa_id: empresa}),
+        signal: AbortSignal.timeout(28000),
+      });
+      const result = await resp.json();
+      if (!resp.ok || result.ok !== true || result.consulta_real !== true || !Number.isSafeInteger(result.total_registros) ||
+          result.total_registros < 0 || !Number.isSafeInteger(result.latencia_ms)) throw Error('Consulta real indisponível ou não autorizada. Verifique a configuração do OMIE de demonstração.');
+      msg = 'Consulta REAL ao OMIE de demonstração: ' + result.total_registros + ' cadastro(s), ' + result.latencia_ms + ' ms. Somente leitura; nenhum registro alterado.';
+    } catch {
+      erro = true;
+      msg = 'Não foi possível consultar o OMIE de demonstração. Confira a conexão e a autorização da empresa.';
+    } finally {
+      state.syncBusy = false;
+      if (state.companyId === empresa) {
+        render();
+        setFeedback(msg, erro);
+      }
+    }
+  }
+
   function bindTabEvents() {
+    el('omieBtnConsultaReal')?.addEventListener('click', () => void consultarDemoReal());
     el('omieBtnTestarConexao')?.addEventListener('click', () => void executarAcaoApi('testar_conexao'));
     el('omieBtnSyncClientes')?.addEventListener('click', () => void executarAcaoApi('sincronizar_clientes_fornecedores'));
     el('omieBtnCadCliente')?.addEventListener('click', () => void executarAcaoApi('cadastrar_cliente_obra'));
