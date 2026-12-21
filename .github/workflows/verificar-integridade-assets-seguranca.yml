@@ -1,0 +1,50 @@
+name: Verificar integridade de assets e guarda de segredos
+
+on:
+  pull_request:
+    paths:
+      - 'app.html'
+      - 'index.html'
+      - 'sw.js'
+      - 'pwa-install.js'
+      - '_headers'
+      - 'manifest.webmanifest'
+      - 'assets/**'
+      - 'docs/**'
+      - 'supabase/**'
+      - 'scripts/test-assets-integridade.mjs'
+      - '.github/workflows/verificar-integridade-assets-seguranca.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'app.html'
+      - 'index.html'
+      - 'sw.js'
+      - 'pwa-install.js'
+      - '_headers'
+      - 'manifest.webmanifest'
+      - 'assets/**'
+      - 'docs/**'
+      - 'supabase/**'
+      - 'scripts/test-assets-integridade.mjs'
+      - '.github/workflows/verificar-integridade-assets-seguranca.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integridade-seguranca:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validar assets versionados, versão da UI e ausência de segredos
+        run: node scripts/test-assets-integridade.mjs

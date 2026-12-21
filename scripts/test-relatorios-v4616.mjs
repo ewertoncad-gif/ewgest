@@ -13,10 +13,13 @@ assert.doesNotThrow(()=>new Function(reports),'Relatórios devem compilar');
 for(const key of [
  'id="navRelatorios"','id="relatorios"','id="reportType"',
  'id="reportWork"','id="reportStart"','id="reportEnd"',
- 'id="reportCsv"','id="reportPrint"',
- 'relatorios-obras.js?v=20261125c','romaneios-transferencia.js?v=20261125a']){
+ 'id="reportCsv"','id="reportPrint"']){
  assert.ok(app.includes(key),'Componente ausente: '+key);
 }
+assert.match(app,/\/assets\/relatorios-obras\.js\?v=[0-9a-zA-Z._-]+/,
+ 'Script versionado ausente: relatorios-obras.js?v=');
+assert.match(app,/\/assets\/romaneios-transferencia\.js\?v=[0-9a-zA-Z._-]+/,
+ 'Script versionado ausente: romaneios-transferencia.js?v=');
 assert.ok(app.includes("setNavPermission('navRelatorios',podeVerRelatorios())")&&
  reports.includes("podeVerRelatorios()"),
  'Relatórios devem seguir flags independentes de acesso, não o antigo perfil financeiro');

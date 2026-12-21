@@ -12,10 +12,13 @@ for(const token of ['value="liberacoes"','value="expedicao"','value="aluminio"',
  'id="reportFullPeriod"','id="reportWorkScope"','id="reportWorkChecks"',
  'data-report-stock="recebimento"','data-report-stock="producao"',
  'data-report-stock="galpoes"','data-report-stock="obras"',
- 'data-report-stock="direto"','data-report-stock="outros"',
- 'relatorios-obras.js?v=20261125c','relatorios-obras.css?v=20261122b']){
+ 'data-report-stock="direto"','data-report-stock="outros"']){
  assert.ok(html.includes(token),'Falta componente no relatório: '+token);
 }
+assert.match(html,/\/assets\/relatorios-obras\.js\?v=[0-9a-zA-Z._-]+/,
+ 'Falta script versionado no relatório: relatorios-obras.js?v=');
+assert.match(html,/\/assets\/relatorios-obras\.css\?v=[0-9a-zA-Z._-]+/,
+ 'Falta folha de estilos versionada no relatório: relatorios-obras.css?v=');
 assert.ok(js.includes("async function liberacoes(ctx)")&&
  js.includes("async function expedicao(ctx)")&&js.includes("async function aluminio(ctx)"));
 assert.ok(js.includes("if(el('reportFullPeriod').checked)return true"),
