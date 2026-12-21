@@ -133,9 +133,9 @@ try {
   await page.click('[data-omie-tab="geracao"]');
   await page.waitForSelector('#omiePacoteTable');
 
-  // 1. Verifica que a tabela do pacote exibe os 8 arquivos na ordem oficial (01 a 08)
+  // 1. Verifica que a tabela do pacote exibe os 10 arquivos na ordem oficial (01 a 10)
   const rowsCount = await page.locator('#omiePacoteTable tbody tr').count();
-  assert.equal(rowsCount, 8, 'Pacote da obra deve apresentar os 8 itens ordenados (01 a 08)');
+  assert.equal(rowsCount, 10, 'Pacote da obra deve apresentar os 10 itens ordenados (01 a 10)');
   const tableText = await page.locator('#omiePacoteObraPanel').textContent();
   assert.ok(tableText.includes('3 esquadria(s) · 2 perfil(is) · 2 acessório(s)'), 'Resumo deve mostrar esquadrias, perfis e acessórios');
   assert.ok(tableText.includes('Limitação OMIE:'), 'Interface deve informar claramente limitações oficiais do OMIE');
