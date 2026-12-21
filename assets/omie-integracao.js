@@ -15,7 +15,7 @@
 
   let corePromise = null;
   const loadCore = () => {
-    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261221c');
+    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261221d');
     return corePromise;
   };
 
@@ -220,8 +220,11 @@
     recalcularAnalise();
   }
 
-  function limparDadosSensiveisMemoria() {
-    if (state.companyId) {
+  function descartarDadosSensiveisMemoria({ limparTodasEmpresas = false } = {}) {
+    if (limparTodasEmpresas) {
+      memSessaoEmpresa.clear();
+      memTemplates.clear();
+    } else if (state.companyId) {
       memSessaoEmpresa.delete(state.companyId);
       for (const key of [...memTemplates.keys()]) {
         if (key.startsWith(`${state.companyId}:`)) memTemplates.delete(key);
@@ -232,6 +235,10 @@
     state.itensOsManuais = [];
     state.templateAtual = null;
     recalcularAnalise();
+  }
+
+  function limparDadosSensiveisMemoria() {
+    descartarDadosSensiveisMemoria();
     render();
     setFeedback('Todos os dados sensíveis e modelos carregados foram apagados da memória desta sessão.');
   }
@@ -389,7 +396,7 @@
         <input name="omie_parcelas_descricao" value="${esc(od.omie_parcelas_descricao || 'À Vista')}" placeholder="À Vista ou 2 Parcelas">
       </div>
       <div>
-        <label>Etapa da OS (Coluna BA)</label>
+        <label>Etapa da OS (Coluna BF)</label>
         <input name="os_etapa" value="${esc(od.os_etapa || '10')}" placeholder="10 (inicial — sem faturar)">
       </div>
       <div>
@@ -693,9 +700,6 @@
     if (!state.backendDisponivel || !state.companyId || !state.obraId) return;
     try {
       const hash = await state.core.calcularHashLote(state.tipoId, state.obraId, rows);
-      const valorCentavos = Math.round(
-        rows.reduce((acc, r) => acc + Number(r.valor_conta || (Number(r.quantidade || 0) * Number(r.preco_unitario || r.valor_unitario || 0)) || 0), 0) * 100
-      );
       const opId = globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : '00000000-0000-4000-8000-' + String(Date.now()).padStart(12, '0').slice(-12);
       await ensureSession();
       await request('/rest/v1/rpc/ew_omie_registrar_exportacao', {
@@ -709,7 +713,6 @@
           p_modo_geracao: modoGeracao,
           p_arquivo_nome: nomeArquivo,
           p_linhas_geradas: rows.length,
-          p_valor_total_centavos: valorCentavos,
           p_hash_lote: hash,
           p_resumo: { linhas: rows.length },
         },
@@ -804,13 +807,16 @@
         if (!podeExportar()) throw Error('Sem permissão para exportar planilhas OMIE.');
         if (!state.templateAtual?.bytes) throw Error('Carregue primeiro a planilha modelo oficial baixada do OMIE.');
         const obra = obrasDisponiveis().find(w => w.id === state.obraId) || {};
-        const out = await state.core.injetarNoModeloOmie(state.templateAtual.bytes, state.tipoId, state.linhasPrevias);
+        const linhasSnapshot = [...state.linhasPrevias];
+        const out = await state.core.injetarNoModeloOmie(state.templateAtual.bytes, state.tipoId, linhasSnapshot);
         const baseName = state.tipoId === 'ordem_servico'
           ? `Omie_Ordens_Servico_v1_3_2_${String(obra.codigo || obra.nome || 'obra').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 32)}.xlsx`
           : `OMIE_${state.tipoId}_${String(obra.codigo || obra.nome || 'obra').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 32)}.xlsx`;
         baixarBlob(out.blob, baseName);
-        await registrarLogExportacao('modelo_oficial', baseName, state.linhasPrevias);
-        setFeedback(`Planilha "${baseName}" gerada com ${out.report.linhasInjetadas} linha(s) preservando 100% da estrutura original do OMIE.`);
+        await registrarLogExportacao('modelo_oficial', baseName, linhasSnapshot);
+        descartarDadosSensiveisMemoria();
+        render();
+        setFeedback(`Planilha "${baseName}" gerada com ${out.report.linhasInjetadas} linha(s) preservando 100% da estrutura original do OMIE. Dados sensíveis descartados automaticamente da memória.`);
       } catch (err) {
         setFeedback(err.message || String(err), true);
       }
@@ -820,17 +826,20 @@
       try {
         if (!podeExportar()) throw Error('Sem permissão para exportar planilhas OMIE.');
         const obra = obrasDisponiveis().find(w => w.id === state.obraId) || {};
+        const linhasSnapshot = [...state.linhasPrevias];
         const blob = state.core.gerarPlanilhaConferenciaOmie(
           state.tipoId,
           { empresa: currentCompany?.nome || '', obra: obra.nome || '' },
-          state.linhasPrevias,
+          linhasSnapshot,
           state.diagnostico?.pendencias || [],
           state.equivalencias || []
         );
         const nome = `EWGEST_OMIE_Conferencia_${state.tipoId}_${String(obra.codigo || obra.nome || 'obra').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 32)}.xlsx`;
         baixarBlob(blob, nome);
-        await registrarLogExportacao('conferencia', nome, state.linhasPrevias);
-        setFeedback(`Planilha de conferência "${nome}" gerada.`);
+        await registrarLogExportacao('conferencia', nome, linhasSnapshot);
+        descartarDadosSensiveisMemoria();
+        render();
+        setFeedback(`Planilha de conferência "${nome}" gerada. Dados sensíveis descartados automaticamente da memória.`);
       } catch (err) {
         setFeedback(err.message || String(err), true);
       }
@@ -976,14 +985,30 @@
     if (state.companyId && state.obraId) await carregarObraSelecionada();
   }
 
-  function limparOmieView() {
+  function encerrarSessaoOmie() {
+    descartarDadosSensiveisMemoria({ limparTodasEmpresas: true });
+    state.companyId = null;
+    state.obraId = '';
+    state.obraData = null;
     const root = el('omieContent');
     if (root) root.innerHTML = '';
+  }
+
+  function limparOmieView() {
+    descartarDadosSensiveisMemoria();
+    const root = el('omieContent');
+    if (root) root.innerHTML = '';
+  }
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pagehide', () => descartarDadosSensiveisMemoria({ limparTodasEmpresas: true }));
+    window.addEventListener('beforeunload', () => descartarDadosSensiveisMemoria({ limparTodasEmpresas: true }));
   }
 
   window.loadOmieView = loadOmieView;
   window.ewOmieIntegracao = {
     abrir: loadOmieView,
     limpar: limparOmieView,
+    encerrarSessao: encerrarSessaoOmie,
   };
 })();

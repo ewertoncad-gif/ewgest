@@ -133,7 +133,12 @@ BEGIN
     RAISE EXCEPTION 'Equivalência técnica não foi salva corretamente';
   END IF;
 
-  -- Log de exportação ordem_servico (Omie_Ordens_Servico_v1_3_2.xlsx) com idempotência
+  SELECT count(*) INTO v_cnt FROM information_schema.columns
+  WHERE table_schema = 'public' AND table_name = 'ew_omie_exportacoes_log'
+    AND column_name = 'valor_total_centavos';
+  IF v_cnt <> 0 THEN RAISE EXCEPTION 'valor_total_centavos não deve ser armazenado em ew_omie_exportacoes_log'; END IF;
+
+  -- Log de exportação ordem_servico (Omie_Ordens_Servico_v1_3_2.xlsx) com idempotência e sem valor financeiro
   v_res := public.ew_omie_registrar_exportacao(
     '11111111-1111-1111-1111-111111111111',
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
@@ -142,7 +147,6 @@ BEGIN
     'modelo_oficial',
     'Omie_Ordens_Servico_v1_3_2_ESSENCE.xlsx',
     2,
-    450000,
     'hash1234',
     '{"linhas":2}'::jsonb
   );
@@ -154,7 +158,6 @@ BEGIN
     'modelo_oficial',
     'Omie_Ordens_Servico_v1_3_2_ESSENCE.xlsx',
     2,
-    450000,
     'hash1234',
     '{"linhas":2}'::jsonb
   );
@@ -170,7 +173,7 @@ BEGIN
       'ordem_servico',
       'modelo_oficial',
       'x.xlsx',
-      1, 100, 'h', '{}'::jsonb
+      1, 'h', '{}'::jsonb
     );
     RAISE EXCEPTION 'Obra arquivada não deveria aceitar log de exportação';
   EXCEPTION WHEN insufficient_privilege THEN

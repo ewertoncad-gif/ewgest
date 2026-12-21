@@ -393,7 +393,7 @@ function parseSharedStrings(xmlText) {
 
 function parseWorkbookSheets(wbXml, relsXml) {
   const relMap = new Map();
-  for (const m of relsXml.matchAll(/<Relationship\b([^>]+)\/?>/g)) {
+  for (const m of relsXml.matchAll(/<Relationship\b([^>]+?)\/?>/g)) {
     const attrs = m[1];
     const id = attrs.match(/\bId="([^"]+)"/)?.[1];
     const target = attrs.match(/\bTarget="([^"]+)"/)?.[1];
@@ -403,7 +403,7 @@ function parseWorkbookSheets(wbXml, relsXml) {
     }
   }
   const sheets = [];
-  for (const m of wbXml.matchAll(/<sheet\b([^>]+)\/?>/g)) {
+  for (const m of wbXml.matchAll(/<sheet\b([^>]+?)\/?>/g)) {
     const attrs = m[1];
     const name = xmlUnescape(attrs.match(/\bname="([^"]+)"/)?.[1] || '');
     const rid = attrs.match(/\br:id="([^"]+)"/)?.[1] || attrs.match(/\bid="([^"]+)"/)?.[1];
@@ -416,13 +416,14 @@ function parseWorkbookSheets(wbXml, relsXml) {
 
 function parseRowsPreview(sheetXml, sharedStrings, maxRow = 25) {
   const rows = [];
-  for (const rm of sheetXml.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)) {
+  for (const rm of sheetXml.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) {
     const rowAttrs = rm[1];
+    const rowInner = rm[2] || '';
     const rNum = Number(rowAttrs.match(/\br="(\d+)"/)?.[1] || 0);
     if (!rNum || rNum > maxRow) continue;
     const cells = new Map();
     const styles = new Map();
-    for (const cm of rm[2].matchAll(/<c\b([^>]*)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+    for (const cm of rowInner.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
       const cAttrs = cm[1];
       const inner = cm[2] || '';
       const ref = cAttrs.match(/\br="([A-Z]+)\d+"/)?.[1];
@@ -592,7 +593,7 @@ export async function injetarNoModeloOmie(templateInput, tipoId, rows, opcoes = 
 
   // Mantém intactas todas as linhas de 1 até linhaCabecalho (títulos, instruções e cabeçalhos originais do OMIE).
   const preservedRows = [];
-  for (const rm of sdMatch[1].matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)) {
+  for (const rm of sdMatch[1].matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) {
     const rNum = Number(rm[1].match(/\br="(\d+)"/)?.[1] || 0);
     if (rNum > 0 && rNum <= info.linhaCabecalho) preservedRows.push(rm[0]);
   }

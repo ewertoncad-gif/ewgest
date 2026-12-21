@@ -225,7 +225,10 @@ assert.ok(dec(confFiles.get('xl/workbook.xml')).includes('Dados_OMIE'));
 assert.ok(dec(confFiles.get('xl/workbook.xml')).includes('Pendencias'));
 assert.ok(dec(confFiles.get('xl/workbook.xml')).includes('Equivalencias'));
 
-// 7. Modelo oficial Omie_Ordens_Servico_v1_3_2.xlsx (estrutura original, proteção e abas ocultas)
+// 7. Modelo real Omie_Ordens_Servico_v1_3_2.xlsx:
+//    - A5 vazia auto-fechada (<c r="A5" s="1"/>) seguida de B5 = "Código de Integração"
+//    - Coluna Etapa na posição real BF (colIdx 57)
+//    - Valida que parseRowsPreview NÃO consome B5, que B6 recebe o código de integração e BF6 recebe Etapa
 assert.equal(OMIE_TIPOS.ordem_servico.modeloOficial, 'Omie_Ordens_Servico_v1_3_2.xlsx');
 const ctxOs = {
   ...ctxCompleto,
@@ -247,36 +250,57 @@ assert.ok(osRows.length >= 1, 'Deve gerar ao menos 1 linha de Ordem de Serviço'
 assert.equal(osRows[0].etapa, '10', 'Etapa inicial da OS deve ser 10 (sem faturamento automático)');
 assert.equal(osRows[0].codigo_servico_lc116, '07.02');
 
-const headersOS = [
-  'Código de Integração',
-  'Cliente (Razão Social, Nome Fantasia, CNPJ ou CPF)',
-  'Previsão de Faturamento',
-  'Número de Parcelas',
-  'Categoria',
-  'Conta Corrente',
-  'Tributação do Serviço',
-  'Código do Serviço Municipal',
-  'Código do Serviço LC116',
-  'Quantidade',
-  'Valor Unitário',
-  'Descrição do Serviço',
-  'Projeto',
-  'Código da Obra',
-  'Etapa',
+// Monta XML reproduzindo fielmente o modelo oficial Omie_Ordens_Servico_v1_3_2.xlsx (A5 vazia, B5..BF5)
+const osColMap = [
+  ['B', 'Código de Integração'],
+  ['C', 'Cliente (Razão Social, Nome Fantasia, CNPJ ou CPF)'],
+  ['D', 'Previsão de Faturamento'],
+  ['E', 'Número de Parcelas'],
+  ['F', 'Categoria'],
+  ['G', 'Conta Corrente'],
+  ['H', 'Tributação do Serviço'],
+  ['I', 'Código do Serviço Municipal'],
+  ['J', 'Código do Serviço LC116'],
+  ['K', 'Quantidade'],
+  ['L', 'Valor Unitário'],
+  ['M', 'Descrição do Serviço'],
+  ['N', 'Projeto'],
+  ['O', 'Código da Obra'],
+  ['BF', 'Etapa'],
 ];
-const modeloOSBlob = criarModeloOmieSimulado({ abaNome: 'Omie_Ordens_Servico', headers: headersOS });
+const ssOs = ['INSTRUÇÕES OMIE_ORDENS_SERVICO_V1_3_2', ...osColMap.map(([, h]) => h)];
+const ssOsXml = `<sst xmlns="${NS}" count="${ssOs.length}" uniqueCount="${ssOs.length}">${ssOs.map(s => `<si><t>${s}</t></si>`).join('')}</sst>`;
+const row5Os = `<row r="5"><c r="A5" s="1"/>${osColMap.map(([col, ], i) => `<c r="${col}5" s="1" t="s"><v>${i + 1}</v></c>`).join('')}</row>`;
+const row6Os = `<row r="6"><c r="A6" s="2"/>${osColMap.map(([col]) => `<c r="${col}6" s="2"/>`).join('')}</row>`;
+const osSheet1 = `<worksheet xmlns="${NS}"><dimension ref="A1:BF6"/><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetData><row r="1"><c r="A1" s="1" t="s"><v>0</v></c></row><row r="4"/>${row5Os}${row6Os}</sheetData><sheetProtection sheet="1" password="ABCD" objects="1" scenarios="1"/></worksheet>`;
+const osSheet2 = `<worksheet xmlns="${NS}"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>OMIE_VERSION_2026</t></is></c></row></sheetData></worksheet>`;
+const osStyles = `<styleSheet xmlns="${NS}"><cellXfs count="3"><xf/><xf><protection locked="1"/></xf><xf applyProtection="1"><protection locked="0"/></xf></cellXfs></styleSheet>`;
+const modeloOSBlob = zipEntries(new Map([
+  ['_rels/.rels', `<Relationships xmlns="${PKG}"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+  ['[Content_Types].xml', `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`],
+  ['xl/workbook.xml', `<workbook xmlns="${NS}" xmlns:r="${REL}"><sheets><sheet name="Omie_Ordens_Servico" sheetId="1" r:id="rId1"/><sheet name="_OMIE_META" sheetId="2" state="veryHidden" r:id="rId2"/></sheets></workbook>`],
+  ['xl/_rels/workbook.xml.rels', `<Relationships xmlns="${PKG}"><Relationship Id="rId1" Type="${REL}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${REL}/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="${REL}/sharedStrings" Target="sharedStrings.xml"/><Relationship Id="rId4" Type="${REL}/styles" Target="styles.xml"/></Relationships>`],
+  ['xl/worksheets/sheet1.xml', osSheet1],
+  ['xl/worksheets/sheet2.xml', osSheet2],
+  ['xl/sharedStrings.xml', ssOsXml],
+  ['xl/styles.xml', osStyles],
+]));
 const modeloOSBytes = new Uint8Array(await modeloOSBlob.arrayBuffer());
 const inspOS = await inspecionarModeloOmie(modeloOSBytes, 'ordem_servico');
 assert.equal(inspOS.temProtecao, true);
 assert.equal(inspOS.temAbasOcultas, true);
 assert.equal(inspOS.obrigatoriosFaltandoNoModelo.length, 0);
+assert.equal(inspOS.mapaCampos.codigo_integracao?.colLetter, 'B', 'B5 (Código de Integração) NÃO pode ser consumida por A5 vazia');
+assert.equal(inspOS.mapaCampos.etapa?.colLetter, 'BF', 'Etapa deve ser reconhecida na coluna real BF');
 
 const outOS = await injetarNoModeloOmie(modeloOSBytes, 'ordem_servico', osRows);
 assert.equal(outOS.report.linhasInjetadas, osRows.length);
 const outOSFiles = await unzipAll(new Uint8Array(await outOS.blob.arrayBuffer()));
 const outOSSheet1 = dec(outOSFiles.get('xl/worksheets/sheet1.xml'));
 assert.ok(outOSSheet1.includes('<sheetProtection sheet="1" password="ABCD"'), 'Proteção original de Omie_Ordens_Servico_v1_3_2.xlsx preservada');
-assert.ok(dec(outOSFiles.get('xl/worksheets/sheet3.xml')).includes('OMIE_VERSION_2026'), 'Aba oculta de Omie_Ordens_Servico_v1_3_2.xlsx preservada');
+assert.ok(dec(outOSFiles.get('xl/worksheets/sheet2.xml')).includes('OMIE_VERSION_2026'), 'Aba oculta de Omie_Ordens_Servico_v1_3_2.xlsx preservada');
+assert.ok(outOSSheet1.includes(`<c r="B6" s="2" t="inlineStr"><is><t xml:space="preserve">${osRows[0].codigo_integracao}</t></is></c>`), 'Código de integração deve ser exportado exatamente em B6');
+assert.ok(outOSSheet1.includes('<c r="BF6" s="2" t="inlineStr"><is><t xml:space="preserve">10</t></is></c>'), 'Etapa deve ser exportada exatamente em BF6');
 assert.ok(outOSSheet1.includes('12345678000199'), 'CNPJ injetado na OS v1.3.2');
 assert.ok(outOSSheet1.includes('07.02'), 'Código LC116 injetado na OS v1.3.2');
 
@@ -299,4 +323,4 @@ await assert.rejects(
   'Planilha complementar com VBA deve ser rejeitada'
 );
 
-console.log('OK: test-omie-xlsx validou 7 layouts OMIE (incluindo Omie_Ordens_Servico_v1_3_2.xlsx), Planilha Complementar Simplificada, unicidade financeira, proteção/abas ocultas preservadas, anti-macro e planilha de conferência.');
+console.log('OK: test-omie-xlsx validou 7 layouts OMIE (incluindo Omie_Ordens_Servico_v1_3_2.xlsx com A5 vazia -> B6 e BF6), Planilha Complementar Simplificada, unicidade financeira, proteção/abas ocultas preservadas, anti-macro e planilha de conferência.');
