@@ -1,0 +1,89 @@
+\set ON_ERROR_STOP on
+-- Exclusivamente PostgreSQL descartável. Nenhuma conexão ao Supabase.
+BEGIN;
+CREATE ROLE authenticated NOLOGIN;
+CREATE ROLE anon NOLOGIN;
+CREATE SCHEMA auth;
+CREATE TABLE auth.users(id uuid PRIMARY KEY);
+CREATE TABLE public.empresas(id uuid PRIMARY KEY);
+CREATE TABLE public.usuarios_login(
+ usuario_id uuid PRIMARY KEY REFERENCES auth.users(id),
+ empresa_id uuid NOT NULL REFERENCES public.empresas(id),
+ perfil text NOT NULL,ativo boolean NOT NULL DEFAULT true,
+ excluido_em timestamptz,nome text,login text,
+ nivel_acesso smallint NOT NULL DEFAULT 8 CHECK(nivel_acesso BETWEEN 1 AND 8)
+);
+ALTER TABLE public.usuarios_login ENABLE ROW LEVEL SECURITY;
+GRANT SELECT ON public.usuarios_login TO authenticated;
+INSERT INTO public.empresas VALUES('00000000-0000-0000-0000-000000000001'),('00000000-0000-0000-0000-000000000002');
+INSERT INTO auth.users SELECT ('00000000-0000-0000-0000-0000000000'||lpad(n::text,2,'0'))::uuid FROM generate_series(10,29) n;
+CREATE ROLE service_role NOLOGIN;
+\ir ../database/test_support/20261128_proposta_homologacao_cadastro_login.sql
+CREATE TABLE public.usuarios_empresas(empresa_id uuid,usuario_id uuid,perfil text NOT NULL,nivel_acesso integer NOT NULL,PRIMARY KEY(empresa_id,usuario_id));
+CREATE TABLE public.ew_sessoes_unicas(usuario_id uuid PRIMARY KEY,sessao_auth_id uuid NOT NULL);
+CREATE TABLE public.ew_niveis_permissoes(empresa_id uuid,nivel integer,chave text,permitido boolean,PRIMARY KEY(empresa_id,nivel,chave));
+CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$SELECT nullif(current_setting('test.uid',true),'')::uuid$$;
+CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$SELECT jsonb_build_object('session_id',nullif(current_setting('test.session_id',true),''))$$;
+CREATE OR REPLACE FUNCTION public.ew_sessao_eh_atual()
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+ select (select auth.uid()) is not null
+ and nullif((select auth.jwt())->>'session_id','') is not null
+ and exists (
+  select 1 from public.ew_sessoes_unicas s where s.usuario_id=(select auth.uid())
+    and s.sessao_auth_id=((select auth.jwt())->>'session_id')::uuid
+ );
+$function$;
+CREATE OR REPLACE FUNCTION public.ew_pode(p_empresa_id uuid, p_chave text)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+ SELECT EXISTS(
+ SELECT 1 FROM public.usuarios_login ul
+ JOIN public.usuarios_empresas ue ON ue.usuario_id=ul.usuario_id AND ue.empresa_id=ul.empresa_id
+ JOIN public.ew_niveis_permissoes np ON np.empresa_id=ue.empresa_id
+  AND np.nivel=ue.nivel_acesso AND np.chave=p_chave AND np.permitido
+ WHERE ul.usuario_id=(SELECT auth.uid()) AND ul.empresa_id=p_empresa_id
+  AND ul.ativo AND ul.excluido_em IS NULL AND ue.perfil=ul.perfil
+  AND ue.nivel_acesso=ul.nivel_acesso
+  AND public.ew_sessao_eh_atual()
+ );
+$function$;
+
+\ir ../database/test_support/20261128_proposta_homologacao_edicao_usuario_atomica.sql
+INSERT INTO public.usuarios_login(usuario_id,empresa_id,perfil,login,nome,nivel_acesso) VALUES
+('00000000-0000-0000-0000-000000000010','00000000-0000-0000-0000-000000000001','administrador','admin teste','Admin Teste',1),
+('00000000-0000-0000-0000-000000000011','00000000-0000-0000-0000-000000000001','tecnico','tecnico teste','Tecnico Teste',3),
+('00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000001','gerenciador','gerente teste','Gerente Teste',2),
+('00000000-0000-0000-0000-000000000013','00000000-0000-0000-0000-000000000002','consulta','outra empresa','Outra Empresa',8);
+INSERT INTO public.usuarios_empresas SELECT empresa_id,usuario_id,perfil,nivel_acesso FROM public.usuarios_login;
+INSERT INTO public.ew_sessoes_unicas SELECT usuario_id,'00000000-0000-0000-0000-000000000099'::uuid FROM public.usuarios_login;
+INSERT INTO public.ew_niveis_permissoes VALUES
+('00000000-0000-0000-0000-000000000001',1,'usuarios.gerenciar',true),
+('00000000-0000-0000-0000-000000000001',2,'usuarios.gerenciar',true);
+\ir ../database/test_support/20261128_proposta_homologacao_transicoes_usuario_atomicas.sql
+\ir ../database/test_support/20261128_proposta_homologacao_idempotencia_usuario.sql
+SET LOCAL test.uid='00000000-0000-0000-0000-000000000010';
+SET LOCAL test.session_id='00000000-0000-0000-0000-000000000099';
+DO $test$
+DECLARE e uuid:='00000000-0000-0000-0000-000000000001';t uuid:='00000000-0000-0000-0000-000000000011';op1 uuid:=gen_random_uuid();op2 uuid:=gen_random_uuid();op3 uuid:=gen_random_uuid();negado boolean;
+BEGIN
+ IF ew_acesso_interna.transicao_usuario_registrada(e,op1,t,'desativar')<>'APLICADO' THEN RAISE EXCEPTION 'Desativação';END IF;
+ IF ew_acesso_interna.transicao_usuario_registrada(e,op2,t,'reativar')<>'APLICADO' THEN RAISE EXCEPTION 'Reativação';END IF;
+ IF ew_acesso_interna.transicao_usuario_registrada(e,op1,t,'desativar')<>'REPETICAO_REGISTRADA' OR NOT EXISTS(SELECT 1 FROM public.usuarios_login WHERE usuario_id=t AND ativo) THEN RAISE EXCEPTION 'Repetição tardia modificou estado';END IF;
+ negado:=false;BEGIN PERFORM ew_acesso_interna.transicao_usuario_registrada(e,op1,t,'excluir');EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'Identificador de operação conflitante' THEN RAISE;END IF;negado:=true;END;
+ IF NOT negado THEN RAISE EXCEPTION 'Colisão de chave aceita';END IF;
+ negado:=false;BEGIN PERFORM ew_acesso_interna.transicao_usuario_registrada(e,op3,'00000000-0000-0000-0000-000000000013','desativar');EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'Usuário não disponível nesta empresa' THEN RAISE;END IF;negado:=true;END;
+ IF NOT negado OR EXISTS(SELECT 1 FROM ew_acesso_interna.operacoes_usuario WHERE operacao_id=op3) THEN RAISE EXCEPTION 'Falha deixou registro de sucesso';END IF;
+ PERFORM set_config('test.session_id','00000000-0000-0000-0000-000000000098',true);
+ negado:=false;BEGIN PERFORM ew_acesso_interna.transicao_usuario_registrada(e,op1,t,'desativar');EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'Administração de usuários não autorizada' THEN RAISE;END IF;negado:=true;END;
+ IF NOT negado THEN RAISE EXCEPTION 'Repetição sem sessão válida';END IF;
+ IF (SELECT count(*) FROM ew_acesso_interna.operacoes_usuario)<>2 OR has_table_privilege('authenticated','ew_acesso_interna.operacoes_usuario','SELECT,INSERT,UPDATE,DELETE') OR has_function_privilege('service_role','ew_acesso_interna.transicao_usuario_registrada(uuid,uuid,uuid,text)','EXECUTE') THEN RAISE EXCEPTION 'Histórico ou ACL divergente';END IF;
+END;$test$;
+ROLLBACK;
+SELECT 'PASS: identificador de operação, repetição tardia sem efeito, conflito, falha sem sucesso registrado, autorização' resultado;
