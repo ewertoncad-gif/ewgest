@@ -145,10 +145,11 @@ const edgeCode = readFileSync(new URL('../supabase/functions/ewgest-omie/index.t
 assert.ok(edgeCode.includes('AES-GCM'), 'Edge Function deve usar AES-GCM para cifragem de credenciais');
 assert.ok(edgeCode.includes('ew_sessoes_unicas'), 'Edge Function deve validar sessão única');
 assert.ok(edgeCode.includes('ew_meu_nivel'), 'Edge Function deve validar permissões no servidor');
-assert.ok(edgeCode.includes('BLOCKED_OMIE_METHODS'), 'Edge Function deve manter lista de bloqueio fiscal');
+assert.ok(edgeCode.includes('BLOCKED_OMIE_METHODS') && edgeCode.includes("'ExcluirProduto'"), 'Edge Function deve manter lista de bloqueio fiscal incluindo ExcluirProduto');
 assert.ok(edgeCode.includes("cab.cEtapa = '10'"), 'Edge Function deve forçar etapa inicial 10 em OS');
 assert.ok(!edgeCode.includes('Access-Control-Allow-Origin\': \'*\''), 'CORS jamais pode ser wildcard *');
 assert.ok(edgeCode.includes("OMIE_LIBERAR_PRODUCAO") && edgeCode.includes('bloqueado_integridade'), 'Modo produção deve ficar bloqueado até liberação explícita (alerta de integridade)');
+assert.ok(edgeCode.includes('ConsultarProjeto') && edgeCode.includes('ConsultarOS') && edgeCode.includes('reconciliado_idempotente'), 'Edge Function deve consultar OMIE/vínculo local antes de incluir para impedir duplicidade após timeout no navegador');
 
 console.log('OK: test-omie-api-core validou builders oficiais OMIE, hard-guards fiscais, reconciliação anti-duplicidade, simulação completa e segurança da Edge Function.');
 

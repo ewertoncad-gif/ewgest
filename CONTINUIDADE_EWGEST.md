@@ -7,11 +7,10 @@
 
 ## 1. Versão atual e identificação
 
-- **Versão da interface (`app.html`):** `v46.29.97`
-- **Branch de trabalho / PR:** `gemini/omie-fluxo-planilhas-api` (**PR #245** → `main`)
-- **Base anterior na `main`:** `50928fc` (`OMIE: solicitar dados apenas após escolher a operação (#244)`)
+- **Versão publicada na `main` (`app.html`):** `v46.29.97` — commit `87fbbad` (**PR #245** integrado; **Cloudflare Pages** `completed / success`).
+- **Branch de continuidade atual:** `gemini/omie-idempotencia-homologacao` (idempotência no servidor em `ewgest-omie`, `deno.json` das Edge Functions e guia `docs/IMPLANTACAO_EDGE_FUNCTIONS_OMIE.md` para implantação pelo ChatGPT).
 - **PRs abertos paralelos:**
-  - **PR #240** (`gemini/fix-integridade-obra-reimportada` → `main`): proteção e auditoria de faturamentos em obras arquivadas e reimportadas (verificado: tinha conflito pontual em `assets/painel-gerencial.js`, tratado em separado para homologação).
+  - **PR #240** (`gemini/fix-integridade-obra-reimportada` → `main`, commit `90ade80`): revisão técnica concluída, `MERGEABLE / CLEAN`, **35/35 checks aprovados** (incluindo `integridade-obra-reimportada-postgres` e `Cloudflare Pages`), pronto para homologação da proposta SQL em base de teste (nenhuma alteração aplicada em produção).
   - **PR #186** (`DRAFT` — bloqueio de segurança preservado) e trilha de homologação GVG (**PRs #190–#220**).
 
 ## 2. Arquitetura do sistema
@@ -79,11 +78,14 @@ Executados localmente na branch `gemini/omie-fluxo-planilhas-api` (Node 22 + Pla
 - `node scripts/test-regressoes.mjs` — **PASSOU** (regressão geral completa do `app.html` em `v46.29.97`).
 - **GitHub Actions:** 38/38 checks aprovados no PR #245 (inclui `omie-postgres`, `omie-xlsx-browser`, `integridade-seguranca`, `rls`, `permissoes` e prévia `Cloudflare Pages`).
 
-## 7. Problemas conhecidos e próximas prioridades
+## 7. Problemas conhecidos, idempotência no servidor e próximas prioridades
 
-1. **Reimplantação das Edge Functions no Supabase de homologação (ação manual no ambiente autorizado, pois o VM remoto não possui `supabase` CLI/credenciais):**
-   - `supabase functions deploy ewgest-omie-consulta --project-ref <REF_HOMOLOGACAO>` (ativa a correção do erro `Client-5113` em aplicativo OMIE vazio).
-   - `supabase functions deploy ewgest-omie --project-ref <REF_HOMOLOGACAO>` com `OMIE_CREDENTIAL_KEY` e credenciais do Aplicativo Teste nos Supabase Secrets (sem `OMIE_LIBERAR_PRODUCAO`).
-2. **Homologar e integrar o PR #240** (integridade de faturamentos em obras arquivadas e reimportadas) antes de liberar qualquer sincronização real em produção (`OMIE_LIBERAR_PRODUCAO`).
-3. **Validação manual em homologação com Aplicativo Teste OMIE real** (conferir nomes de campos de Projetos e Pedidos de Compra com credenciais de teste no backend).
+1. **Implantação das Edge Functions no Supabase de homologação (a cargo do ChatGPT / agente autorizado):**
+   - Pacote completo e requisitos de *Supabase Secrets* (sem valores) documentados em `docs/IMPLANTACAO_EDGE_FUNCTIONS_OMIE.md`.
+   - `supabase/functions/ewgest-omie-consulta/` (`index.ts`, `consulta.mjs`, `deno.json`): ativa a correção do `Client-5113` em aplicativo OMIE vazio.
+   - `supabase/functions/ewgest-omie/` (`index.ts`, `deno.json`): inclui **prevenção de duplicidades no servidor** (`UpsertClienteCpfCnpj`, consulta prévia em `ew_omie_vinculos`/`ew_omie_ordens_servico_envios` + `ConsultarProjeto`/`ConsultarOS` no OMIE antes de `IncluirProjeto`/`IncluirOS`, promovendo automaticamente para `Alterar*` quando já existir mesmo após timeout/abort no navegador).
+2. **Homologação da proposta SQL do PR #240 (sem aplicar em produção):**
+   - PR #240 validado com 35/35 checks (`90ade80`). Seguir o roteiro de homologação e rollback da Seção 4 de `docs/IMPLANTACAO_EDGE_FUNCTIONS_OMIE.md` antes de autorizar qualquer escrita real em produção (`OMIE_LIBERAR_PRODUCAO` mantido bloqueado).
+3. **Validação manual em homologação com Aplicativo Teste OMIE real** após o deploy das Edge Functions pelo ChatGPT.
+
 
