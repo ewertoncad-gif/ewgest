@@ -33,6 +33,12 @@
 
 ---
 
+### 2.1. Entrega OMIE — 21/12/2026
+
+- PR #241 consolidado sobre `main`: reúne #238 (planilha oficial, dados sensíveis exclusivamente em memória), #239 (API simulada), correções do modelo original v1.3.2 e trava de demonstração `OMIE_API_REAL_LIBERADA = false`. Validação integral de CI pendente para publicação autorizada pelo proprietário.
+- Edge Function não publicada, SQL apenas proposto, produção real OMIE bloqueada. Importação no OMIE ainda exige credenciais de teste e homologação. PR #240 permanece separado para auditoria do faturamento de obras reimportadas.
+- Não duplicar implementação em outra branch; usar #241 como candidato consolidado.
+
 ## 3. Inventário de Issues e PRs antigos (nenhuma funcionalidade pendente descartada)
 
 ### 3.1. Issues antigas já efetivamente entregues na `main` (candidatas a fechamento pelo proprietário)
