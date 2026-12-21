@@ -18,11 +18,11 @@
   let corePromise = null;
   let apiCorePromise = null;
   const loadCore = () => {
-    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261221k');
+    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261221l');
     return corePromise;
   };
   const loadApiCore = () => {
-    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261221k');
+    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261221l');
     return apiCorePromise;
   };
 
@@ -252,7 +252,7 @@
 
     const [
       esquadrias, faturamentos, despesas, romaneios, fornecedores, locais, revisoes,
-      materiaisObra, perfis, acessorios, variacoes, comprasSolicitacoes, comprasPedidos,
+      materiaisObra, perfis, acessorios, variacoes, comprasSolicitacoes, comprasPedidos, estoqueMovimentos,
     ] = await Promise.all([
       safeGet('esquadrias', { select: 'id,codigo,descricao,localizacao,largura_mm,altura_mm,quantidade,qtd_liberada,qtd_fabricada', empresa_id: eqEmp, obra_id: eqObra, limit: '2000' }),
       safeGet('ew_obra_faturamentos', { select: '*', empresa_id: eqEmp, obra_id: eqObra, order: 'criado_em.desc', limit: '1000' }),
@@ -261,12 +261,13 @@
       safeGet('ew_fornecedores', { select: 'id,nome,ativo', empresa_id: eqEmp, order: 'nome.asc', limit: '1000' }),
       safeGet('ew_locais_fisicos', { select: 'nome,ativo', empresa_id: eqEmp, order: 'nome.asc', limit: '300' }),
       safeGet('ew_precificacao_revisoes', { select: 'id,versao,aprovado_em', empresa_id: eqEmp, obra_id: eqObra, order: 'versao.desc', limit: '1' }),
-      safeGet('ew_cem_obras_materiais', { select: 'id,tipo,perfil_id,acessorio_id,variacao_id,quantidade_prevista,unidade_prevista', empresa_id: eqEmp, obra_id: eqObra, limit: '5000' }),
+      safeGet('ew_cem_obras_materiais', { select: 'id,tipo,perfil_id,acessorio_id,variacao_id,quantidade_prevista,unidade_prevista,comprimento_total_m,barras_planejadas', empresa_id: eqEmp, obra_id: eqObra, limit: '5000' }),
       safeGet('ew_perfis', { select: 'id,codigo,descricao,fabricante,comprimento_comercial_mm', empresa_id: eqEmp, limit: '5000' }),
-      safeGet('ew_acessorios', { select: 'id,codigo,descricao,fabricante,unidade_item', empresa_id: eqEmp, limit: '5000' }),
+      safeGet('ew_acessorios', { select: 'id,codigo,descricao,fabricante,unidade_item,unidade_embalagem', empresa_id: eqEmp, limit: '5000' }),
       safeGet('ew_materiais_variacoes', { select: 'id,perfil_id,acessorio_id,tipo,cor,acabamento', empresa_id: eqEmp, limit: '5000' }),
       safeGet('ew_compras_solicitacoes', { select: 'id,numero,status,criado_em,observacoes', empresa_id: eqEmp, obra_id: eqObra, order: 'criado_em.desc', limit: '500' }),
       safeGet('ew_compras_pedidos', { select: 'id,numero,status,criado_em,fornecedor_nome,observacoes', empresa_id: eqEmp, obra_id: eqObra, order: 'criado_em.desc', limit: '500' }),
+      safeGet('ew_estoque_obras_movimentos', { select: 'variacao_id,quantidade_delta,unidade,comprimento_mm', empresa_id: eqEmp, obra_id: eqObra, limit: '5000' }),
     ]);
 
     const fatIds = faturamentos.map(f => f.id).filter(Boolean);
@@ -295,6 +296,7 @@
       variacoes,
       comprasSolicitacoes,
       comprasPedidos,
+      estoqueMovimentos,
     };
   }
 
@@ -311,6 +313,11 @@
   function contextoAtual() {
     const obra = obrasDisponiveis().find(w => w.id === state.obraId) || {};
     const d = state.obraData || {};
+    const localAtivoPadrao = (d.locais || []).find(l => l.ativo !== false && l.nome)?.nome || '';
+    const cfgEfetiva = {
+      ...(state.configEmpresa || {}),
+      local_estoque_padrao: (state.configEmpresa?.local_estoque_padrao || localAtivoPadrao || '').trim(),
+    };
     // Reconcilia fornecedores em memória por id ou nome normalizado
     const core = state.core;
     const fornComMem = (d.fornecedores || []).map(f => {
@@ -323,7 +330,7 @@
     return {
       empresaNome: currentCompany?.nome || '',
       obra,
-      configEmpresa: state.configEmpresa || {},
+      configEmpresa: cfgEfetiva,
       obraDados: state.obraDados || {},
       fornecedoresDados: fornComMem,
       itensOsManuais: state.itensOsManuais || [],
@@ -342,6 +349,7 @@
       variacoes: d.variacoes || [],
       comprasSolicitacoes: d.comprasSolicitacoes || [],
       comprasPedidos: d.comprasPedidos || [],
+      estoqueMovimentos: d.estoqueMovimentos || [],
     };
   }
 
@@ -1727,8 +1735,29 @@
       }
     });
 
+    const sincronizarFormularioEmMemoria = () => {
+      const form = el('omieExportManualForm');
+      if (!form || !state.companyId || !state.obraId) return;
+      const fd = new FormData(form);
+      const patch = {};
+      for (const [k, v] of fd.entries()) {
+        const val = String(v || '').trim();
+        if (!val) continue;
+        if (k === 'os_valor_unitario') patch[k] = state.core?.parseMoedaBR ? state.core.parseMoedaBR(val) : (Number(val.replace(',', '.')) || 0);
+        else if (k === 'os_quantidade') patch[k] = Number(val.replace(',', '.')) || 1;
+        else patch[k] = val;
+      }
+      if (Object.keys(patch).length) {
+        const mem = getMemEmpresa(state.companyId);
+        mem.obras[state.obraId] = { ...(mem.obras[state.obraId] || {}), ...patch };
+        state.obraDados = { ...mem.obras[state.obraId] };
+        recalcularAnalise();
+      }
+    };
+
     el('omieBtnGerarConferencia')?.addEventListener('click', async () => {
       if (state.exportBusy) return;
+      sincronizarFormularioEmMemoria();
       state.exportBusy = true;
       state.confirmacao = null;
       state.processo = { ativo: true, etapa: 'Gerando planilha de conferência completa da obra (esquadrias, perfis e acessórios)…', erro: null, retryFn: null };
@@ -1750,10 +1779,8 @@
         const nome = `EWGEST_OMIE_Conferencia_${state.tipoId}_${String(obra.codigo || obra.nome || 'obra').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 32)}.xlsx`;
         baixarBlob(blob, nome);
         await registrarLogExportacao('conferencia', nome, linhasSnapshot);
-        descartarDadosSensiveisMemoria();
         state.processo = null;
-        state.etapaValidada = false;
-        const msgOk = `Planilha de conferência "${nome}" gerada (${linhasSnapshot.length} linha(s) OMIE · ${materiaisDet.length} item(ns) técnicos). Dados sensíveis descartados automaticamente da memória.`;
+        const msgOk = `Planilha de conferência "${nome}" gerada (${linhasSnapshot.length} linha(s) OMIE · ${materiaisDet.length} item(ns) técnicos). Dados da sessão mantidos em memória para o pacote ZIP.`;
         state.confirmacao = { titulo: 'Planilha de conferência confirmada', detalhe: msgOk, timestamp: new Date().toISOString() };
         state.exportBusy = false;
         render();
@@ -1769,6 +1796,7 @@
 
     el('omieBtnBaixarPacoteZip')?.addEventListener('click', async () => {
       if (state.exportBusy) return;
+      sincronizarFormularioEmMemoria();
       state.exportBusy = true;
       state.confirmacao = null;
       state.processo = { ativo: true, etapa: 'Gerando pacote completo da obra (.zip) na ordem oficial de importação no OMIE…', erro: null, retryFn: null };
@@ -1804,6 +1832,7 @@
     el('omieContent')?.querySelectorAll('[data-omie-baixar-item]').forEach(btn => {
       btn.addEventListener('click', async () => {
         if (state.exportBusy) return;
+        sincronizarFormularioEmMemoria();
         const tipoItem = btn.getAttribute('data-omie-baixar-item');
         if (!tipoItem) return;
         state.exportBusy = true;

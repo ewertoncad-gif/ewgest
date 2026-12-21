@@ -207,7 +207,7 @@ import {
   resumirConferenciaObraOmie,
 } from '../assets/omie-api-core.mjs';
 
-assert.ok(edgeCode.includes('comLockIdempotente') && edgeCode.includes('inFlightLocks'), 'Edge Function deve bloquear envios simultâneos da mesma chave');
+assert.ok(edgeCode.includes('adquirirLockDistribuido') && edgeCode.includes('preservado_sem_sobrescrita'), 'Edge Function deve usar lock distribuído via ew_omie_vinculos e impedir sobrescrita indevida em reenvios');
 assert.ok(edgeCode.includes('ConsultarProduto') && edgeCode.includes('ConsultarPedido') && edgeCode.includes('consultar_situacao_faturamentos'), 'Edge Function deve suportar Produtos, Pedido de Venda e Retorno OMIE -> EWGEST com idempotência');
 
 const ctxComp = {

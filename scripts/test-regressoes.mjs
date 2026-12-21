@@ -131,7 +131,7 @@ for(const token of [
  'function saveVariationFamily(event)',
  'tipologia_principal_id,quantidade_modulos',
  'return classificarTipoTipologia(t)===tipo;',
- 'EWGEST • v46.29.99',
+ 'EWGEST • v46.30.00',
  'id="pendingReviewPanel"',
  'id="recognitionOverlay"',
  'id="recognitionApproval"',
@@ -429,6 +429,12 @@ modReferencia.descricao='GRADIL - 8 MODULO(S) - COM VIDRO - UNIVERSAL - HYDRO';
 assert.equal(helpers.modulacaoMesmaDescricao({id:'fam'},'GRADIL 6 MODULO(S) - COM VIDRO'),null,
  'Não atribuir 6 módulos a configuração existente de 8 módulos');
 assert.equal(helpers.modulacaoMesmaDescricao({id:'fam'},'GRADIL - 8 MODULO(S) - COM VIDRO - UNIVERSAL - HYDRO')?.id,'m1');
+// Caso real ESSENCE / SPLIT01 (SPLITNATV02): MODULOS 4 vs 4 MÓDULOS + pontuação diferente
+assert.equal(helpers.quantidadeModulosExpressa('SPLIT TUBULAR C/ VENEZIANA - MODULOS 4 - HYDRO'),4,
+ 'Deve reconhecer quantidade de módulos após a palavra MODULOS (MODULOS 4)');
+assert.equal(helpers.quantidadeModulosExpressa('SPLIT TUBULAR - C/ VENEZIANA - 4 MÓDULOS - HYDRO'),4);
+assert.equal(helpers.quantidadeModulosExpressa('SPLIT TUBULAR - MODULOS 4 E 6 MODULOS'),null,
+ 'Deve rejeitar descrição ambígua com duas quantidades de módulos');
 modReferencia.descricao=modOriginal;
 
 // Romaneios: duas vias no A4 para poucos itens; uma via por página quando a lista cresce.
@@ -2137,7 +2143,7 @@ const receiptUndoSQL=readFileSync(fileURLToPath(new URL(
 const deliveryClient=readFileSync(fileURLToPath(new URL(
  '../assets/entregas-producao.js',import.meta.url)),'utf8');
 assert.doesNotThrow(()=>new Function(deliveryClient),'Script de entrega à produção precisa ser sintaticamente válido');
-assert.ok(source.includes('v46.29.99')&&
+assert.ok(source.includes('v46.30.00')&&
  source.includes('id="entregasProducaoPanel"')&&
  source.includes('entregas-producao.js?v=20261125c')&&
  source.includes('entregas-producao.css?v=20261121a')&&
@@ -2373,7 +2379,7 @@ assert.ok(
  !receiveScript.includes("'type=\"number\" inputmode=\"decimal\" min=\"0.001\" max=\"1000000\" step=\"0.001\"'"),
  'Campos do recebimento devem iniciar em uma unidade, usar setas de 1 e permitir frações por digitação');
 assert.ok(source.includes('recebimento-manual.js?v=20261126a')&&
- source.includes('EWGEST <strong>· v46.29.99</strong>'),
+ source.includes('EWGEST <strong>· v46.30.00</strong>'),
  'O novo JS de recebimento deve ter cache invalidado na versão 45.9');
 const testarDecimais=(text)=>{
  const n=Number(text);
