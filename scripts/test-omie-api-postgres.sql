@@ -133,4 +133,101 @@ BEGIN
   END IF;
 END $$;
 
-\echo 'OK: test-omie-api-postgres validado com sucesso.'
+-- 8. Validação REAL como role service_role (não-superuser, exatamente como no Supabase)
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+    CREATE ROLE service_role NOLOGIN NOSUPERUSER BYPASSRLS;
+  END IF;
+END $$;
+
+-- Reaplica a migração API após garantir existência de service_role para aplicar o bloco DO de GRANTs
+\i database/proposals/20261221_integracao_omie_api_bidirecional.sql
+
+DO $$
+DECLARE
+  v_emp_a uuid := '11111111-1111-1111-1111-111111111111';
+  v_obra_a uuid := 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  v_res jsonb;
+  v_cnt integer;
+BEGIN
+  SET LOCAL ROLE service_role;
+
+  -- SELECT / INSERT / UPDATE nas 5 tabelas OMIE devem funcionar como service_role
+  SELECT count(*) INTO v_cnt FROM public.ew_omie_conexoes WHERE empresa_id = v_emp_a;
+  IF v_cnt <> 1 THEN
+    RAISE EXCEPTION 'service_role deveria conseguir ler ew_omie_conexoes';
+  END IF;
+
+  UPDATE public.ew_omie_conexoes
+  SET ultimo_teste_mensagem = 'OK via service_role'
+  WHERE empresa_id = v_emp_a;
+
+  INSERT INTO public.ew_omie_sync_historico(
+    operacao_id, empresa_id, obra_id, acao, direcao, modo_operacao, status, mensagem, executado_por
+  ) VALUES (
+    '99999999-9999-9999-9999-999999999901', v_emp_a, v_obra_a, 'testar_conexao', 'diagnostico', 'homologacao', 'sucesso', 'Teste service_role', '00000000-0000-0000-0000-000000000001'
+  );
+
+  -- EXECUTE na RPC de lock atômico deve funcionar como service_role
+  v_res := public.ew_omie_adquirir_lock_distribuido(
+    v_emp_a, 'ordem_servico', 'EWOS-SVC-ROLE-01', v_obra_a::text, '00000000-0000-0000-0000-000000000001', 45, false
+  );
+  IF (v_res->>'adquirido')::boolean <> true THEN
+    RAISE EXCEPTION 'service_role deveria conseguir adquirir lock distribuído: %', v_res;
+  END IF;
+
+  -- Privilégio mínimo: DELETE deve ser NEGADO para service_role
+  BEGIN
+    DELETE FROM public.ew_omie_vinculos WHERE empresa_id = v_emp_a;
+    RAISE EXCEPTION 'service_role NÃO deve ter permissão DELETE em ew_omie_vinculos';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  RESET ROLE;
+END $$;
+
+-- 9. Validação do Rollback completo (assinatura 7 parâmetros) + preservação de dados preexistentes + reaplicação
+\i database/rollback/20261221_rollback_integracao_omie_api_bidirecional.sql
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'ew_omie_adquirir_lock_distribuido') THEN
+    RAISE EXCEPTION 'Rollback API falhou: ew_omie_adquirir_lock_distribuido ainda existe';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = 'ew_omie_vinculos') THEN
+    RAISE EXCEPTION 'Rollback API falhou: ew_omie_vinculos ainda existe';
+  END IF;
+  -- Dados preexistentes e tabelas de equivalências devem estar intactos
+  IF (SELECT count(*) FROM public.empresas) < 2 OR (SELECT count(*) FROM public.obras) < 2 THEN
+    RAISE EXCEPTION 'Rollback API apagou dados preexistentes de empresas/obras!';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = 'ew_omie_config_empresa') THEN
+    RAISE EXCEPTION 'Rollback API não deve remover tabelas de equivalências';
+  END IF;
+END $$;
+
+\i database/rollback/20261221_rollback_integracao_omie_equivalencias.sql
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = 'ew_omie_config_empresa') THEN
+    RAISE EXCEPTION 'Rollback equivalências falhou: ew_omie_config_empresa ainda existe';
+  END IF;
+  IF (SELECT count(*) FROM public.empresas) < 2 OR (SELECT count(*) FROM public.obras) < 2 THEN
+    RAISE EXCEPTION 'Rollback equivalências apagou dados preexistentes de empresas/obras!';
+  END IF;
+END $$;
+
+-- Reaplicação limpa após rollback completo
+\i database/proposals/20261221_integracao_omie_equivalencias.sql
+\i database/proposals/20261221_integracao_omie_api_bidirecional.sql
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'ew_omie_adquirir_lock_distribuido') THEN
+    RAISE EXCEPTION 'Reaplicação após rollback falhou: ew_omie_adquirir_lock_distribuido ausente';
+  END IF;
+END $$;
+
+\echo 'OK: test-omie-api-postgres validado com sucesso (incluindo service_role, rollback 7 params e reaplicação limpa).'

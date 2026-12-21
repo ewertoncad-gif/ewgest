@@ -7,8 +7,8 @@
 
 ## 1. Versão atual e identificação
 
-- **Versão da interface (`app.html`):** `v46.30.01` (branch `gemini/omie-modelos-oficiais-e-lock-atomico` → `main`)
-- **Base anterior na `main`:** `8955b5f` (`v46.30.00`, PR #249)
+- **Versão da interface (`app.html`):** `v46.30.02` (branch `gemini/omie-pre-homologacao-fixes` → `main`)
+- **Base anterior na `main`:** `8bfeefa` (`v46.30.01`, PR #250)
 - **Estado consolidado dos PRs paralelos:**
   - **PR #240** (`gemini/fix-integridade-obra-reimportada`, commit `90ade80`): revisão técnica concluída, 35/35 checks aprovados, aguardando homologação SQL controlada em base de teste (sem aplicar em produção).
   - **PR #186** (`DRAFT` — bloqueio de segurança preservado) e trilha de homologação GVG (**PRs #190–#220**).
@@ -22,54 +22,44 @@
   - **EWGEST:** obras, esquadrias, tipologias, importação CEM, perfis/acessórios, necessidade de materiais, compras/recebimentos, estoque físico, transferências entre galpões, liberação/produção, expedição/romaneios, instalação, indicadores gerenciais, relatórios e custos operacionais.
   - **OMIE:** financeiro transacional oficial, documentos fiscais (NF-e/NFS-e), pagamentos e recebimentos financeiros.
 
-## 3. Funcionalidades implementadas nesta entrega (`v46.30.01`)
+## 3. Funcionalidades e correções de pré-homologação (`v46.30.01` → `v46.30.02`)
 
-1. **5 Modelos Oficiais Originais do OMIE incorporados em `assets/omie-templates/` com auto-carga na interface (`assets/omie-xlsx.mjs`, `assets/omie-integracao.js`):**
-   - `Omie_Clientes_Fornecedores_v1_5_19.xlsx` (`01_Omie_Clientes_Fornecedores`)
-   - `Omie_Servicos_v1_1_0.xlsx` (`03_Omie_Servicos_Instalacao`)
-   - `Omie_Pedido_Venda_v1_3_9.xlsx` (`04_Omie_Pedido_Venda_Fabricacao` — **injeção multi-seção**: cabeçalho na R7, cenário fiscal na R12 preservado, linhas `limite` R8/R13/R18 intactas, itens na R22+ com numeração `# Item`)
-   - `Omie_Ordens_Servico_v1_3_2.xlsx` (`05_Omie_Ordens_Servico_Instalacao` — itens agrupados sob 1 único código de integração da obra)
-   - `Omie_Pedido_Compra_v1_1_3.xlsx` (`06_Omie_Pedido_Compra_Aprovados` — **injeção multi-seção**: cabeçalho na R7, frete R12 e linhas `limite` R8/R13 intactas, itens na R17+, exportando **somente** pedidos efetivamente aprovados, nunca rascunhos nem necessidades de materiais)
-   - Todos preservam 100% das abas ocultas (`Config`), proteções (`<sheetProtection>`), estilos e validações originais, com download individual e pacote completo em ZIP (`01` a `10` + `00_LEIA_ME_ORDEM_IMPORTACAO.txt`).
-   - **Pendência explícita (sem inventar formato):** `Omie_Produtos_v1_9_9.xlsx` não pôde ser anexado por exceder o limite de tamanho da plataforma; segue sinalizado claramente na interface e no ZIP com opção de carga manual ou envio via API (`/geral/produtos/`).
-2. **Correções de todos os bloqueios da revisão do ChatGPT no PR #249 (SQL + Edge Function + Rollbacks):**
-   - `database/proposals/20261221_integracao_omie_api_bidirecional.sql`: expandidos os CHECKs de `ew_omie_vinculos` para incluir `'produto'`, `'pedido_venda'` e `'em_processamento'`; criada a RPC atômica `public.ew_omie_adquirir_lock_distribuido` (`INSERT ... ON CONFLICT DO UPDATE ... WHERE`) com exclusão mútua real no PostgreSQL.
-   - `database/proposals/20261221_integracao_omie_equivalencias.sql`: removidos defaults fiscais presumidos (`ncm_esquadria_padrao` e `origem_mercadoria_padrao` agora iniciam vazios `''`); incluídos `'servicos'` e `'pedido_compra'` no log técnico de exportações.
-   - `supabase/functions/ewgest-omie/index.ts`: `adquirirLockDistribuido` passa a invocar `admin.rpc('ew_omie_adquirir_lock_distribuido', ...)` com proteção em `enviar_pedido_venda` e `enviar_ordem_servico`, liberação em erro e preservação sem sobrescrita em reenvios.
-   - Criados os rollbacks versionados `database/rollback/20261221_rollback_integracao_omie_equivalencias.sql` e `database/rollback/20261221_rollback_integracao_omie_api_bidirecional.sql`.
+1. **Bloqueios de pré-homologação do ChatGPT no PR #250 resolvidos (`v46.30.02`):**
+   - **Privilégio mínimo explícito para `service_role` (`database/proposals/20261221_integracao_omie_api_bidirecional.sql`):** concedidos `GRANT USAGE ON SCHEMA public` e `GRANT SELECT, INSERT, UPDATE` (sem `DELETE`/`TRUNCATE`) nas 5 tabelas OMIE usadas pela Edge Function, mantendo `REVOKE ALL` de `PUBLIC`, `anon` e `authenticated`. Validado em PostgreSQL 17 real executando como `SET LOCAL ROLE service_role`.
+   - **Rollback SQL corrigido (`database/rollback/20261221_rollback_integracao_omie_api_bidirecional.sql`):** assinatura de `ew_omie_adquirir_lock_distribuido` corrigida para 7 parâmetros (último `boolean`); testado ciclo completo de rollback + preservação de dados preexistentes + reaplicação limpa no PostgreSQL 17.
+   - **Dependências ausentes removidas (`supabase/functions/ewgest-omie/index.ts`):** removidas consultas às tabelas inexistentes `ew_omie_fornecedores_dados` e `ew_omie_obras_dados`; `sincronizar_clientes_fornecedores` usa exclusivamente `ew_fornecedores`, `obras` e dados voláteis opcionais da sessão no `body`, preservando a política de zero persistência de dados pessoais.
+   - **Isolamento, credenciais, OS integral e anti-duplicidade (`supabase/functions/ewgest-omie/index.ts` + `guards.mjs`):**
+     - Propriedade de `obra_id` validada na `empresa_id` antes de qualquer chamada externa ao OMIE (`403` em acesso cruzado).
+     - Respeita `connRow.ativo === false` (`403`).
+     - `validarSecretRefPorModo` exige `secret_ref` segregado de homologação/teste (`HOMOLOG`/`TESTE`/`HML`/`SANDBOX`) em modo `homologacao` (proibindo fallback global ou referência `PROD`), mantendo intacta a trava `OMIE_LIBERAR_PRODUCAO`.
+     - `calcularTotalCentavosOs` soma integralmente **todos** os itens de `ServicosPrestados` da OS.
+     - `ehAusenciaConfirmadaOmie` distingue ausência confirmada no OMIE de timeout/rede/HTTP 5xx/429/auth (abortando inclusão em falha transitória para evitar duplicidade).
+     - Reconciliação de OS, Projeto, Produto e Pedido de Venda preserva registros já existentes sem `Alterar*` implícito quando `permitir_atualizacao !== true`.
+     - `assertDbOk` verifica explicitamente erros de banco em todas as operações de leitura/escrita.
+2. **5 Modelos Oficiais Originais do OMIE preservados em `assets/omie-templates/` (`v46.30.01`):**
+   - `Omie_Clientes_Fornecedores_v1_5_19.xlsx`, `Omie_Servicos_v1_1_0.xlsx`, `Omie_Pedido_Venda_v1_3_9.xlsx` (multi-seção), `Omie_Ordens_Servico_v1_3_2.xlsx`, `Omie_Pedido_Compra_v1_1_3.xlsx` (multi-seção, somente pedidos aprovados).
+   - `Omie_Produtos_v1_9_9.xlsx` permanece pendente de carga manual (ou via API `/geral/produtos/`), sem inventar estrutura.
 
-## 4. Decisões técnicas importantes e restrições de segurança
+## 4. Restrições de segurança preservadas
 
-- **Zero persistência de dados sensíveis no navegador ou Supabase (planilhas):** CNPJ/CPF, conta corrente, e-mail, telefone, endereço ficam exclusivamente em memória volátil e são descartados automaticamente após exportação e ao encerrar a sessão.
-- **Credenciais da API OMIE:** exclusivamente no backend (Supabase Secrets / AES-256-GCM em `ewgest-omie`), nunca no frontend, GitHub, logs ou mensagens de erro.
-- **Bloqueios operacionais preservados:**
-  - `OMIE_API_REAL_LIBERADA = false` na publicação de demonstração (envio real desabilitado até conclusão da homologação SQL + Aplicativo Teste).
-  - Trava fiscal permanente contra `Faturar*`, `Excluir*`, `Lancar*`, `Cancelar*`, `IncluirContaReceber/Pagar`.
-  - Trava `OMIE_LIBERAR_PRODUCAO` na Edge Function `ewgest-omie` bloqueando produção (`423 bloqueado_integridade`) até resolução do alerta de integridade (PR #240).
-  - Nenhuma alteração em produção, permissões ou credenciais sem autorização explícita.
+- Zero alterações em produção, zero emissão de documentos fiscais, `OMIE_API_REAL_LIBERADA = false`, `OMIE_LIBERAR_PRODUCAO` bloqueado, PR #186 e PR #240 intactos.
 
 ## 5. Migrações aplicadas e pendentes
 
-- **Aplicadas em produção nesta etapa:** nenhuma.
-- **Propostas versionadas prontas para aplicação em `ewgest-restauracao-teste` (NÃO aplicadas em produção):**
+- **Aplicadas em produção:** nenhuma.
+- **Prontas para aplicação exclusiva em `ewgest-restauracao-teste` (após autorização):**
   - `database/proposals/20261221_integracao_omie_equivalencias.sql` (rollback: `database/rollback/20261221_rollback_integracao_omie_equivalencias.sql`).
   - `database/proposals/20261221_integracao_omie_api_bidirecional.sql` (rollback: `database/rollback/20261221_rollback_integracao_omie_api_bidirecional.sql`).
-  - `database/proposals/20261221_integridade_faturamento_obras_arquivadas.sql` (PR #240; rollback: `database/rollback/20261221_rollback_integridade_faturamento_obras_arquivadas.sql`).
+  - `database/proposals/20261221_integridade_faturamento_obras_arquivadas.sql` (PR #240).
 
 ## 6. Testes executados e distinção Simulado/CI × OMIE Real
 
 - **Validado localmente e no GitHub Actions (Node 22 + Playwright/Chromium + PostgreSQL 17):**
-  - `scripts/test-omie-modelos-reais.mjs`: injeção, reabertura e conferência célula por célula nos **5 modelos oficiais reais** em `assets/omie-templates/` (incluindo layouts multi-seção PV/PC, proteção, aba `Config`, linhas `limite`), ZIP completo e paridade exata em centavos Excel ↔ API.
-  - `scripts/test-omie-xlsx.mjs`, `scripts/test-omie-api-core.mjs`, `scripts/test-assets-integridade.mjs`, `scripts/test-regressoes.mjs`, `scripts/test-split-tipologias.mjs`.
-  - `scripts/test-omie-api-postgres.sql` (PostgreSQL 17 real no CI): valida novos CHECKs (`produto`, `pedido_venda`, `em_processamento`), exclusão mútua atômica de `ew_omie_adquirir_lock_distribuido` e ausência de defaults fiscais presumidos.
-- **Pendente de execução no ambiente real autorizado (ChatGPT / Supabase Homologação + Aplicativo Teste OMIE):**
-  - Aplicar as 2 propostas SQL em `ewgest-restauracao-teste` (na ordem `equivalencias` → `api_bidirecional`).
-  - Reimplantar `ewgest-omie` (v2) em `ewgest-restauracao-teste` para ativar o lock atômico via RPC.
-  - Executar envio real de ponta a ponta contra o Aplicativo Teste do OMIE e consultar retorno.
-
-## 7. Próximas prioridades
-
-1. **Ação do ChatGPT no Supabase de homologação (`ewgest-restauracao-teste`):** aplicar as duas propostas SQL corrigidas + reimplantar `ewgest-omie` + executar teste real contra o Aplicativo Teste do OMIE.
-2. **Modelo oficial `Omie_Produtos_v1_9_9.xlsx`:** quando disponibilizado em tamanho compatível (ou via upload manual na sessão), incorporar em `assets/omie-templates/` sem alterar o motor.
-3. **Homologar e integrar o PR #240** antes de qualquer liberação de escrita em produção (`OMIE_LIBERAR_PRODUCAO`).
+  - `scripts/test-omie-edge-guards.mjs` (segregação `secret_ref`, soma integral de OS, ausência vs timeout/5xx, `assertDbOk` e auditoria estática de `ewgest-omie/index.ts`).
+  - `scripts/test-omie-api-postgres.sql` (PostgreSQL 17 real: execução como `service_role` com `SELECT/INSERT/UPDATE/EXECUTE` aprovados e `DELETE` negado; rollback completo 7 params sem apagar dados preexistentes + reaplicação limpa).
+  - `scripts/test-omie-modelos-reais.mjs`, `scripts/test-omie-xlsx.mjs`, `scripts/test-omie-api-core.mjs`, `scripts/test-omie-pacote-browser.mjs`, `scripts/test-assets-integridade.mjs`, `scripts/test-regressoes.mjs`.
+- **Pendente no ambiente real autorizado (ChatGPT / `ewgest-restauracao-teste` + Aplicativo Teste OMIE):**
+  1. Aplicar `20261221_integracao_omie_equivalencias.sql` e `20261221_integracao_omie_api_bidirecional.sql` em `ewgest-restauracao-teste`.
+  2. Reimplantar `ewgest-omie` (incluindo `guards.mjs`) em `ewgest-restauracao-teste`.
+  3. Executar homologação real ponta a ponta contra o Aplicativo Teste do OMIE.
 

@@ -12,6 +12,7 @@ on:
       - 'assets/omie-templates/**'
       - 'supabase/functions/ewgest-omie/**'
       - 'database/proposals/*omie*.sql'
+      - 'database/rollback/*omie*.sql'
       - 'scripts/test-omie-*'
       - '.github/workflows/integracao-omie.yml'
   pull_request:
@@ -24,6 +25,7 @@ on:
       - 'assets/omie-templates/**'
       - 'supabase/functions/ewgest-omie/**'
       - 'database/proposals/*omie*.sql'
+      - 'database/rollback/*omie*.sql'
       - 'scripts/test-omie-*'
       - '.github/workflows/integracao-omie.yml'
 
@@ -52,6 +54,8 @@ jobs:
         run: node scripts/test-omie-modelos-reais.mjs
       - name: Executar testes unitários API Direta OMIE e Edge Function
         run: node scripts/test-omie-api-core.mjs
+      - name: Executar testes de guardas da Edge Function ewgest-omie
+        run: node scripts/test-omie-edge-guards.mjs
       - name: Executar teste E2E Chromium — Planilhas OMIE
         run: node scripts/test-omie-integracao-browser.mjs
       - name: Executar teste E2E Chromium — Pacote Completo e ZIP OMIE
