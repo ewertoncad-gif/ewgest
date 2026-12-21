@@ -1003,8 +1003,10 @@ export function montarLinhasOmie(tipoId, ctx) {
 
   if (tipoId === 'pedido_venda') {
     const ativos = faturamentos.filter(f => String(f.status || 'emitido').toLowerCase() !== 'cancelado');
+    const fabFats = ativos.filter(f => normalizarTexto(f.categoria) === 'fabricacao');
+    const basePedidoFats = fabFats.length ? fabFats : ativos.filter(f => normalizarTexto(f.categoria) !== 'instalacao');
     const rows = [];
-    for (const fat of ativos) {
+    for (const fat of basePedidoFats) {
       const catEq = buscarEquivalencia(equivalencias, 'categoria_faturamento', fat.categoria);
       const catOmie = (obraDados.omie_categoria_venda || catEq?.valor_omie || configEmpresa.categoria_venda_padrao || '').trim();
       const dataPrev = formatarDataBR(fat.data_faturamento || fat.criado_em);
@@ -1329,9 +1331,44 @@ export function montarLinhasOmie(tipoId, ctx) {
 
     const ativos = faturamentos.filter(f => String(f.status || 'emitido').toLowerCase() !== 'cancelado');
     const osFats = ativos.filter(f => normalizarTexto(f.categoria) === 'instalacao');
-    const baseFats = osFats.length ? osFats : ativos;
-    if (baseFats.length) {
-      return baseFats.map((fat, idx) =>
+    if (osFats.length) {
+      return osFats.map((fat, idx) =>
+        makeOsRow(
+          fat.numero_documento || `FAT-${idx + 1}`,
+          obraDados.os_descricao_servico || `Serviço de instalação de esquadrias — Obra ${projeto}`,
+          1,
+          arredondar2(fat.valor_total || 0),
+          fat.data_faturamento || fat.criado_em,
+          fat.observacoes || ''
+        )
+      );
+    }
+
+    // Aproveita os valores de instalação já precificados por esquadria/categoria no EWGEST (sem exigir redigitação)
+    const itensInstPrec = [];
+    for (const esq of esquadrias) {
+      const prec = precByEsq.get(esq.id);
+      const qtd = Number(esq.quantidade || 0);
+      const instCent = Number(prec?.instalacao_centavos || 0);
+      if (qtd <= 0 || instCent <= 0) continue;
+      const instTotal = arredondar2(instCent / 100);
+      const instUnit = arredondar2(instTotal / qtd);
+      const catSnap = prec?.categoria_nome_snapshot ? ` [${prec.categoria_nome_snapshot}]` : '';
+      itensInstPrec.push(
+        makeOsRow(
+          `INST-${esq.codigo || esq.id}`,
+          `Instalação ${esq.codigo || ''} - ${esq.descricao || 'Esquadria'}${catSnap}`.replace(/\s+/g, ' ').trim(),
+          qtd,
+          instUnit,
+          obraDados.os_previsao_faturamento || obra.prazo_previsto,
+          esq.localizacao ? `Local: ${esq.localizacao}` : ''
+        )
+      );
+    }
+    if (itensInstPrec.length) return itensInstPrec;
+
+    if (ativos.length) {
+      return ativos.map((fat, idx) =>
         makeOsRow(
           fat.numero_documento || `FAT-${idx + 1}`,
           obraDados.os_descricao_servico || `Serviço de ${fat.categoria || 'instalação'} de esquadrias — Obra ${projeto}`,
@@ -1343,11 +1380,8 @@ export function montarLinhasOmie(tipoId, ctx) {
       );
     }
 
-    // Fallback: soma de instalação precificada ou linha única preenchida manualmente em memória
-    const totalInstReais = arredondar2(
-      precificacaoItens.reduce((acc, p) => acc + Number(p.instalacao_centavos || 0), 0) / 100
-    );
-    const valManual = arredondar2(obraDados.os_valor_unitario || totalInstReais);
+    // Fallback final: linha manual em memória somente quando a obra não possui instalação precificada nem faturamentos
+    const valManual = arredondar2(obraDados.os_valor_unitario || 0);
     const qtdManual = Number(obraDados.os_quantidade || 1);
     if (valManual > 0 || obraDados.os_descricao_servico) {
       return [
@@ -1663,3 +1697,423 @@ export function resumirPacotePlanilhasOmie(ctx = {}) {
     };
   });
 }
+
+function slugArquivoOmie(texto) {
+  return String(texto || 'OBRA')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Za-z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48) || 'OBRA';
+}
+
+/**
+ * Gera planilha técnico-operacional de apoio (arquivo 08) contendo identificação da obra/projeto,
+ * esquadrias contratadas (fabricação x instalação), perfis de alumínio, acessórios, necessidades de compras
+ * e solicitações/pedidos do EWGEST. NÃO é planilha oficial de importação do OMIE e NÃO gera Contas a Pagar.
+ */
+export function gerarPlanilhaApoioObraCompras(ctx = {}) {
+  const {
+    obra = {},
+    obraDados = {},
+    esquadrias = [],
+    precificacaoItens = [],
+    comprasSolicitacoes = [],
+    comprasPedidos = [],
+  } = ctx || {};
+
+  const NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const PKG = 'http://schemas.openxmlformats.org/package/2006/relationships';
+
+  const projeto = identificarProjetoObra(obra, obraDados);
+  const cliente = identificarClienteObra(obra, obraDados);
+  const diag = analisarProntidaoObra(ctx);
+  const materiais = montarMateriaisNecessariosObra(ctx);
+  const precByEsq = new Map(precificacaoItens.map(p => [p.esquadria_id, p]));
+
+  const esqRows = [];
+  let totalFab = 0;
+  let totalInst = 0;
+  for (const esq of esquadrias) {
+    const qtd = Number(esq.quantidade || 0);
+    if (qtd <= 0) continue;
+    const prec = precByEsq.get(esq.id);
+    const fabTot = prec ? arredondar2(Number(prec.fabricacao_centavos || 0) / 100) : 0;
+    const instTot = prec ? arredondar2(Number(prec.instalacao_centavos || 0) / 100) : 0;
+    const tot = arredondar2(fabTot + instTot);
+    totalFab = arredondar2(totalFab + fabTot);
+    totalInst = arredondar2(totalInst + instTot);
+    const matRef = materiais.find(m => m.grupo === 'Esquadria' && m.codigo === String(esq.codigo || '').trim());
+    esqRows.push([
+      String(esq.codigo || ''),
+      String(esq.descricao || ''),
+      String(prec?.categoria_nome_snapshot || ''),
+      String(esq.localizacao || ''),
+      `${Number(esq.largura_mm || 0)} x ${Number(esq.altura_mm || 0)}`,
+      qtd,
+      matRef?.unidade || 'UN',
+      qtd > 0 ? arredondar2(fabTot / qtd) : 0,
+      fabTot,
+      qtd > 0 ? arredondar2(instTot / qtd) : 0,
+      instTot,
+      tot,
+      matRef?.ncm_confirmado ? matRef.ncm : '',
+      matRef?.ncm_status || 'Sem NCM confirmado',
+    ]);
+  }
+
+  const perfisList = materiais.filter(m => m.grupo === 'Perfil de Alumínio');
+  const acessList = materiais.filter(m => m.grupo === 'Acessório');
+  const comprasNecList = [...perfisList, ...acessList];
+
+  const resumoRows = [
+    ['Obra / Projeto (identificação OMIE)', projeto],
+    ['Código da Obra EWGEST', String(obra.codigo || '')],
+    ['Cliente', String(obraDados.cliente_razao_social || obra.cliente || cliente || '')],
+    ['CNPJ / CPF do Cliente', formatarCpfCnpj(obraDados.cliente_cnpj_cpf || '')],
+    ['Prazo Previsto', obra.prazo_previsto ? formatarDataBR(obra.prazo_previsto) : ''],
+    ['Total Esquadrias (tipos)', esqRows.length],
+    ['Total Contratado Fabricação — NF-e / Pedido de Venda (R$)', formatarMoedaBR(totalFab)],
+    ['Total Contratado Instalação — NFS-e / Ordem de Serviço (R$)', formatarMoedaBR(totalInst)],
+    ['Total Geral Contratado da Obra (R$)', formatarMoedaBR(arredondar2(totalFab + totalInst))],
+    ['Perfis de Alumínio Necessários (itens distintos)', perfisList.length],
+    ['Acessórios Necessários (itens distintos)', acessList.length],
+    ['Solicitações / Pedidos de Compra já no EWGEST', comprasSolicitacoes.length + comprasPedidos.length],
+    ['Itens sem NCM Fiscal Confirmado', diag.resumo.itensSemNcmConfirmado || 0],
+    ['LIMITAÇÃO OFICIAL OMIE (Projetos)', 'O OMIE não possui planilha Excel oficial para cadastrar Projetos; crie o Projeto manualmente no OMIE ou via API (/geral/projetos/) usando o nome exato acima antes de importar pedidos/OS.'],
+    ['LIMITAÇÃO OFICIAL OMIE (Necessidades de Compras)', 'O OMIE não possui planilha oficial para importar Lista de Necessidades de Materiais ou Pedidos de Compra. Necessidades de compras NUNCA são convertidas em Contas a Pagar automaticamente; use as abas desta planilha para cotação/compra e recebimento.'],
+  ];
+
+  const comprasEwgRows = [
+    ...comprasSolicitacoes.map(s => [
+      'Solicitação de Compra',
+      String(s.numero || s.id || ''),
+      String(s.status || ''),
+      s.criado_em ? formatarDataBR(s.criado_em) : '',
+      String(s.fornecedor_nome || s.fornecedor || ''),
+      String(s.observacoes || s.descricao || ''),
+    ]),
+    ...comprasPedidos.map(p => [
+      'Pedido de Compra',
+      String(p.numero || p.id || ''),
+      String(p.status || ''),
+      p.criado_em ? formatarDataBR(p.criado_em) : '',
+      String(p.fornecedor_nome || p.fornecedor || ''),
+      String(p.observacoes || ''),
+    ]),
+  ];
+
+  const tabs = [
+    {
+      name: 'Resumo_Obra_Projeto',
+      xml: buildSimpleSheetXml(['Campo', 'Valor / Orientação'], resumoRows, ['texto', 'texto']),
+    },
+    {
+      name: 'Esquadrias_Contratadas',
+      xml: buildSimpleSheetXml(
+        ['Código', 'Descrição', 'Categoria', 'Localização', 'Medidas (LxA mm)', 'Quantidade', 'Unidade', 'Fabricação Unit. (R$)', 'Fabricação Total (R$)', 'Instalação Unit. (R$)', 'Instalação Total (R$)', 'Total Contratado (R$)', 'NCM Confirmado', 'Status Fiscal NCM'],
+        esqRows.length ? esqRows : [['', 'Nenhuma esquadria cadastrada nesta obra', '', '', '', 0, '', 0, 0, 0, 0, 0, '', '']],
+        ['texto', 'texto', 'texto', 'texto', 'texto', 'numero', 'texto', 'moeda', 'moeda', 'moeda', 'moeda', 'moeda', 'texto', 'texto']
+      ),
+    },
+    {
+      name: 'Perfis_Aluminio',
+      xml: buildSimpleSheetXml(
+        ['Código', 'Descrição', 'Cor/Acabamento', 'Fabricante', 'Unidade', 'Quantidade Necessária', 'NCM Confirmado', 'Status Fiscal NCM'],
+        perfisList.length
+          ? perfisList.map(m => [m.codigo, m.descricao, m.acabamento, m.fabricante, m.unidade, Number(m.quantidade || 0), m.ncm_confirmado ? m.ncm : '', m.ncm_status])
+          : [['', 'Nenhum perfil de alumínio previsto na obra', '', '', '', 0, '', '']],
+        ['texto', 'texto', 'texto', 'texto', 'texto', 'numero', 'texto', 'texto']
+      ),
+    },
+    {
+      name: 'Acessorios',
+      xml: buildSimpleSheetXml(
+        ['Código', 'Descrição', 'Cor/Acabamento', 'Fabricante', 'Unidade', 'Quantidade Necessária', 'NCM Confirmado', 'Status Fiscal NCM'],
+        acessList.length
+          ? acessList.map(m => [m.codigo, m.descricao, m.acabamento, m.fabricante, m.unidade, Number(m.quantidade || 0), m.ncm_confirmado ? m.ncm : '', m.ncm_status])
+          : [['', 'Nenhum acessório previsto na obra', '', '', '', 0, '', '']],
+        ['texto', 'texto', 'texto', 'texto', 'texto', 'numero', 'texto', 'texto']
+      ),
+    },
+    {
+      name: 'Necessidades_Compras',
+      xml: buildSimpleSheetXml(
+        ['Grupo', 'Código', 'Descrição', 'Cor/Acabamento', 'Fabricante', 'Unidade', 'Quantidade Necessária', 'NCM Confirmado', 'Status Fiscal NCM', 'Natureza Operacional'],
+        comprasNecList.length
+          ? comprasNecList.map(m => [m.grupo, m.codigo, m.descricao, m.acabamento, m.fabricante, m.unidade, Number(m.quantidade || 0), m.ncm_confirmado ? m.ncm : '', m.ncm_status, 'Necessidade de compra/suprimento (NÃO é Conta a Pagar)'])
+          : [['', '', 'Nenhuma necessidade de material pendente', '', '', '', 0, '', '', '']],
+        ['texto', 'texto', 'texto', 'texto', 'texto', 'texto', 'numero', 'texto', 'texto', 'texto']
+      ),
+    },
+    {
+      name: 'Compras_EWGEST',
+      xml: buildSimpleSheetXml(
+        ['Tipo', 'Número / ID', 'Status', 'Data', 'Fornecedor', 'Observações'],
+        comprasEwgRows.length ? comprasEwgRows : [['Aviso', '', '', '', '', 'Nenhuma solicitação ou pedido de compra registrado para esta obra no EWGEST']],
+        ['texto', 'texto', 'texto', 'texto', 'texto', 'texto']
+      ),
+    },
+    {
+      name: 'Pendencias_e_NCM',
+      xml: buildSimpleSheetXml(
+        ['Severidade', 'Origem', 'Campo / Item', 'Ação Recomendada'],
+        diag.pendencias.length ? diag.pendencias.map(p => [p.severidade, p.origem, p.campo, p.acao]) : [['OK', 'Geral', 'Nenhuma pendência', 'Dados técnicos conferidos']],
+        ['texto', 'texto', 'texto', 'texto']
+      ),
+    },
+  ];
+
+  const files = new Map();
+  const rels = tabs.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${REL}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('');
+  const overrides = tabs.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('');
+  const sheetsXml = tabs.map((t, i) => `<sheet name="${xmlEscape(t.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('');
+
+  files.set('_rels/.rels', `<Relationships xmlns="${PKG}"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
+  files.set('[Content_Types].xml', `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${overrides}</Types>`);
+  files.set('xl/workbook.xml', `<workbook xmlns="${NS}" xmlns:r="${REL}"><sheets>${sheetsXml}</sheets><calcPr fullCalcOnLoad="1"/></workbook>`);
+  files.set('xl/_rels/workbook.xml.rels', `<Relationships xmlns="${PKG}">${rels}</Relationships>`);
+  tabs.forEach((t, i) => files.set(`xl/worksheets/sheet${i + 1}.xml`, t.xml));
+  return zipEntries(files);
+}
+
+/**
+ * Monta o catálogo completo dos arquivos da obra na ordem exata de importação no OMIE,
+ * distinguindo modelos oficiais OMIE (01..07) da planilha de apoio técnico/compras (08).
+ */
+export function montarPacoteObraOmie(ctx = {}, templatesPorTipo = {}) {
+  const diag = analisarProntidaoObra(ctx);
+  const materiais = montarMateriaisNecessariosObra(ctx);
+  const slugObra = slugArquivoOmie(ctx?.obra?.codigo || ctx?.obra?.nome || 'OBRA');
+
+  const ordemSpecs = [
+    {
+      ordem: 1,
+      tipoId: 'clientes_fornecedores',
+      prefixoArquivo: '01_Omie_Clientes_Fornecedores',
+      naturezaFiscal: 'Cadastro base',
+      finalidade: 'Cadastrar o cliente da obra e os fornecedores com despesas aprovadas no OMIE.',
+      suportadoOficialOmie: true,
+      motivoVazio: 'Nenhum cliente ou fornecedor identificado para a obra.',
+    },
+    {
+      ordem: 2,
+      tipoId: 'produtos',
+      prefixoArquivo: '02_Omie_Produtos_Catalogo',
+      naturezaFiscal: 'Cadastro de catálogo',
+      finalidade: 'Cadastrar códigos, descrições e unidades de esquadrias, perfis e acessórios (sem misturar quantidades da obra).',
+      suportadoOficialOmie: true,
+      motivoVazio: 'Nenhuma esquadria, perfil ou acessório cadastrado na obra.',
+    },
+    {
+      ordem: 3,
+      tipoId: 'pedido_venda',
+      prefixoArquivo: '03_Omie_Pedido_Venda_Fabricacao',
+      naturezaFiscal: 'Fabricação · Produto (NF-e / ICMS)',
+      finalidade: 'Lançar quantidades e valores contratados de fabricação por esquadria vinculados à obra/projeto.',
+      suportadoOficialOmie: true,
+      motivoVazio: 'Nenhuma esquadria ou faturamento de fabricação encontrado na obra.',
+    },
+    {
+      ordem: 4,
+      tipoId: 'ordem_servico',
+      prefixoArquivo: '04_Omie_Ordens_Servico_Instalacao',
+      naturezaFiscal: 'Instalação · Serviço (NFS-e / ISS)',
+      finalidade: 'Lançar serviços de instalação/montagem detalhados por esquadria ou faturamento (modelo v1.3.2).',
+      suportadoOficialOmie: true,
+      motivoVazio: 'Nenhuma instalação precificada ou faturamento de serviço encontrado na obra.',
+    },
+    {
+      ordem: 5,
+      tipoId: 'remessa_produto',
+      prefixoArquivo: '05_Omie_Remessa_Produto',
+      naturezaFiscal: 'Expedição / Romaneios',
+      finalidade: 'Emitir remessas de produtos expedidos nos romaneios ativos da obra.',
+      suportadoOficialOmie: true,
+      motivoVazio: 'Nenhum romaneio ativo emitido para esta obra.',
+    },
+    {
+      ordem: 6,
+      tipoId: 'contas_receber',
+      prefixoArquivo: '06_Omie_Contas_Receber',
+      naturezaFiscal: 'Financeiro · Faturamentos emitidos',
+      finalidade: 'Importar títulos a receber somente quando já houver faturamentos emitidos no EWGEST.',
+      suportadoOficialOmie: true,
+      motivoVazio: 'Nenhum faturamento emitido ainda (títulos não são gerados automaticamente).',
+    },
+    {
+      ordem: 7,
+      tipoId: 'contas_pagar',
+      prefixoArquivo: '07_Omie_Contas_Pagar',
+      naturezaFiscal: 'Financeiro · Despesas aprovadas',
+      finalidade: 'Importar títulos a pagar somente de notas/despesas já aprovadas (nunca de necessidades de compras).',
+      suportadoOficialOmie: true,
+      motivoVazio: 'Nenhuma nota/despesa aprovada. Necessidades de compras nunca viram Contas a Pagar automaticamente.',
+    },
+  ];
+
+  const itens = ordemSpecs.map(spec => {
+    const def = OMIE_TIPOS[spec.tipoId];
+    const linhas = montarLinhasOmie(spec.tipoId, ctx);
+    const status = diag.prontoPorTipo[spec.tipoId] || { pronto: false, bloqueios: 0 };
+    const tpl = templatesPorTipo?.[spec.tipoId] || null;
+    const temModeloOficialCarregado = Boolean(tpl?.bytes);
+    const sufixo = temModeloOficialCarregado ? 'Oficial_OMIE' : 'Conferencia';
+    return {
+      ...spec,
+      titulo: def.titulo,
+      modeloOficial: def.modeloOficial || `Modelo oficial OMIE (${spec.tipoId})`,
+      linhas: linhas.length,
+      dados: linhas,
+      pronto: status.pronto,
+      bloqueios: status.bloqueios,
+      temModeloOficialCarregado,
+      aplicavel: linhas.length > 0,
+      nomeArquivo: `${spec.prefixoArquivo}_${slugObra}_${sufixo}.xlsx`,
+      limitacao: null,
+      fluxoAlternativo: temModeloOficialCarregado
+        ? 'Modelo oficial OMIE carregado: pronto para importação direta no OMIE.'
+        : `Carregue o arquivo original ${def.modeloOficial || 'oficial do OMIE'} para gerar no layout protegido do OMIE, ou baixe agora em modo conferência.`,
+    };
+  });
+
+  // Arquivo 08: Apoio técnico-operacional (Projeto + Materiais Necessários + Compras/Recebimentos)
+  const totalLinhasApoio = materiais.length + (ctx?.comprasSolicitacoes?.length || 0) + (ctx?.comprasPedidos?.length || 0);
+  itens.push({
+    ordem: 8,
+    tipoId: 'apoio_materiais_compras',
+    prefixoArquivo: '08_EWGEST_Necessidades_Materiais_e_Compras',
+    titulo: 'Obra/Projeto, Esquadrias, Perfis, Acessórios e Compras',
+    modeloOficial: 'Apoio EWGEST (sem modelo oficial OMIE)',
+    naturezaFiscal: 'Apoio técnico-operacional · Compras e Recebimentos',
+    finalidade: 'Consolida identificação da obra/projeto, esquadrias contratadas, perfis, acessórios, necessidades de compras e solicitações/pedidos do EWGEST.',
+    suportadoOficialOmie: false,
+    linhas: totalLinhasApoio || 1,
+    dados: materiais,
+    pronto: true,
+    bloqueios: 0,
+    temModeloOficialCarregado: false,
+    aplicavel: true,
+    nomeArquivo: `08_EWGEST_Necessidades_Materiais_e_Compras_${slugObra}.xlsx`,
+    motivoVazio: '',
+    limitacao: 'O OMIE não possui planilha oficial para importar Projetos nem Lista de Necessidades de Compras/Materiais.',
+    fluxoAlternativo: 'Cadastre o Projeto no OMIE manualmente ou via API (/geral/projetos/) e utilize esta planilha para cotações, compras e conferência de recebimentos (sem gerar Contas a Pagar).',
+  });
+
+  return {
+    obra: ctx?.obra || {},
+    projeto: identificarProjetoObra(ctx?.obra, ctx?.obraDados),
+    diagnostico: diag,
+    materiais,
+    itens,
+  };
+}
+
+/**
+ * Gera um arquivo individual (.xlsx) do pacote da obra.
+ * Se o modelo oficial OMIE estiver carregado em `templatesPorTipo[tipoId]`, injeta preservando a estrutura oficial.
+ */
+export async function gerarArquivoPacoteOmie(itemPacote, ctx = {}, templatesPorTipo = {}) {
+  if (!itemPacote) throw Error('Item do pacote OMIE não informado.');
+  if (itemPacote.tipoId === 'apoio_materiais_compras') {
+    return {
+      nomeArquivo: itemPacote.nomeArquivo,
+      blob: gerarPlanilhaApoioObraCompras(ctx),
+      modo: 'apoio_tecnico',
+      linhas: itemPacote.linhas,
+    };
+  }
+  const tpl = templatesPorTipo?.[itemPacote.tipoId];
+  const linhas = Array.isArray(itemPacote.dados) ? itemPacote.dados : montarLinhasOmie(itemPacote.tipoId, ctx);
+  if (!linhas.length) throw Error(itemPacote.motivoVazio || 'Não há registros para exportar neste arquivo.');
+
+  if (tpl?.bytes) {
+    const { blob, report } = await injetarNoModeloOmie(tpl.bytes, itemPacote.tipoId, linhas);
+    return {
+      nomeArquivo: itemPacote.nomeArquivo,
+      blob,
+      modo: 'oficial_omie',
+      linhas: report.linhasInjetadas,
+      report,
+    };
+  }
+
+  const diag = analisarProntidaoObra(ctx);
+  const materiaisDet = montarMateriaisNecessariosObra(ctx);
+  const blob = gerarPlanilhaConferenciaOmie(
+    itemPacote.tipoId,
+    { empresa: ctx?.empresaNome || '', obra: identificarProjetoObra(ctx?.obra, ctx?.obraDados) },
+    linhas,
+    diag.pendencias,
+    ctx?.equivalencias || [],
+    materiaisDet
+  );
+  return {
+    nomeArquivo: itemPacote.nomeArquivo,
+    blob,
+    modo: 'conferencia',
+    linhas: linhas.length,
+  };
+}
+
+/**
+ * Gera um único arquivo ZIP contendo o guia 00_LEIA_ME_ORDEM_IMPORTACAO.txt e todas as planilhas
+ * aplicáveis da obra na ordem oficial de importação no OMIE.
+ */
+export async function gerarPacoteZipObraOmie(ctx = {}, templatesPorTipo = {}) {
+  const pacote = montarPacoteObraOmie(ctx, templatesPorTipo);
+  const slugObra = slugArquivoOmie(ctx?.obra?.codigo || ctx?.obra?.nome || 'OBRA');
+  const entries = new Map();
+  const arquivosGerados = [];
+
+  const guiaLinhas = [
+    'EWGEST -> OMIE — PACOTE COMPLETO DE PLANILHAS DA OBRA',
+    '====================================================',
+    `Obra / Projeto: ${pacote.projeto}`,
+    `Cliente: ${identificarClienteObra(ctx?.obra, ctx?.obraDados) || '(não informado)'}`,
+    `Gerado em: ${new Date().toISOString()}`,
+    '',
+    'ORDEM OFICIAL DE IMPORTACAO NO OMIE:',
+    '------------------------------------',
+  ];
+
+  for (const item of pacote.itens) {
+    if (!item.aplicavel) {
+      guiaLinhas.push(`${String(item.ordem).padStart(2, '0')}. [NAO GERADO — 0 registros] ${item.titulo}`);
+      guiaLinhas.push(`    Motivo: ${item.motivoVazio}`);
+      continue;
+    }
+    const gerado = await gerarArquivoPacoteOmie(item, ctx, templatesPorTipo);
+    const bytes = new Uint8Array(await gerado.blob.arrayBuffer());
+    entries.set(gerado.nomeArquivo, bytes);
+    arquivosGerados.push({ ...gerado, ordem: item.ordem, tipoId: item.tipoId, titulo: item.titulo });
+
+    const selo = gerado.modo === 'oficial_omie'
+      ? 'MODELO OFICIAL OMIE (pronto para importar)'
+      : (gerado.modo === 'apoio_tecnico'
+        ? 'APOIO TECNICO/COMPRAS (nao importar no OMIE)'
+        : 'CONFERENCIA (carregue o modelo oficial OMIE para importacao direta)');
+    guiaLinhas.push(`${String(item.ordem).padStart(2, '0')}. ${gerado.nomeArquivo} — ${gerado.linhas} linha(s) [${selo}]`);
+    guiaLinhas.push(`    Finalidade: ${item.finalidade}`);
+    if (item.limitacao) guiaLinhas.push(`    Limitacao OMIE: ${item.limitacao}`);
+    if (item.fluxoAlternativo) guiaLinhas.push(`    Orientacao: ${item.fluxoAlternativo}`);
+  }
+
+  guiaLinhas.push('');
+  guiaLinhas.push('REGRAS IMPORTANTES:');
+  guiaLinhas.push('- Fabricacao de esquadrias (produto / NF-e) segue em 03_Omie_Pedido_Venda_Fabricacao.');
+  guiaLinhas.push('- Instalacao de esquadrias (servico / NFS-e) segue em 04_Omie_Ordens_Servico_Instalacao.');
+  guiaLinhas.push('- Necessidades de perfis, acessorios e materiais de compra seguem em 08_EWGEST_Necessidades_Materiais_e_Compras e NUNCA sao convertidas em Contas a Pagar automaticamente.');
+  guiaLinhas.push('- Itens sem NCM fiscal confirmado estao sinalizados como "Sem NCM confirmado" e devem ser conferidos antes da emissao fiscal.');
+
+  entries.set('00_LEIA_ME_ORDEM_IMPORTACAO.txt', guiaLinhas.join('\n'));
+  const zipBlob = zipEntries(entries);
+
+  return {
+    nomeZip: `EWGEST_OMIE_Pacote_${slugObra}.zip`,
+    blob: zipBlob,
+    arquivos: arquivosGerados,
+    pacote,
+  };
+}
+
