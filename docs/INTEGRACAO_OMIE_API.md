@@ -79,3 +79,19 @@ Funciona imediatamente na prévia do PR sem risco a dados reais e sem precisar p
 6. **Trava de integridade antes de qualquer sincronização real em produção:** a Edge Function responde `423 bloqueado_integridade` para toda ação em `modo_operacao = producao` enquanto o segredo `OMIE_LIBERAR_PRODUCAO` não for definido como `true` pelo proprietário. Pré-requisitos para definir esse segredo:
    - Resolver o **alerta crítico de integridade — obra excluída e importada novamente apresentando registros de faturamento mesmo estando zerada** (ver diagnóstico técnico e consultas somente leitura em `docs/INTEGRIDADE_OBRA_REIMPORTADA_FATURAMENTO.md`; distinto da issue #189, que trata de paridade de homologação de romaneios/faturamento fracionado).
    - Concluir a validação em homologação (passo 5) com Aplicativo Teste OMIE e registrar evidências no PR.
+
+
+## Consulta real de demonstração — sem migração
+
+A função separada `ewgest-omie-consulta` permite somente o método fixo `ListarClientes` no aplicativo OMIE de demonstração. Retorna contagem e latência, sem retornar os cadastros, sem gravar dados e sem executar sincronização. A função completa `ewgest-omie` e a flag `OMIE_API_REAL_LIBERADA = false` permanecem bloqueadas.
+
+O servidor autentica o JWT via Auth, consulta exclusivamente `ew_meu_nivel` no contexto do usuário (sessão única e vínculo ativo), exige nível 01 com `omie.configurar_credenciais` ou, na ausência dessa flag, `niveis.gerenciar`. Restringe a empresa ao identificador configurado em `OMIE_DEMO_EMPRESA_ID`. Não usa service_role.
+
+Configurar em Edge Function Secrets somente as credenciais **do aplicativo de demonstração**:
+
+- `OMIE_DEMO_EMPRESA_ID`: UUID da empresa autorizada do EWGEST.
+- `OMIE_APP_KEY_GVG_HOMOLOG`: APP_KEY do aplicativo trial.
+- `OMIE_APP_SECRET_GVG_HOMOLOG`: APP_SECRET do aplicativo trial.
+
+Não registrar valores em código, logs ou PR. Publicar a função separada apenas após revisão, com verificação JWT ativa. No EWGEST, aba API Direta OMIE, clicar em “Consultar OMIE real (demonstração)”. O resultado real depende de configuração e da disponibilidade do OMIE; não se confunde com os demais botões simulados. Não aplicar SQL neste escopo. Teste unitário: `node scripts/test-omie-consulta.mjs`; teste browser: `node scripts/test-omie-api-browser.mjs`. Rollback: reverter o PR e remover os três secrets exclusivos (a ausência de configuração bloqueia a consulta); desativar a função se necessário.
+
