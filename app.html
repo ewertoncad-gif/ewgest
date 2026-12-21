@@ -816,7 +816,7 @@
 <link rel="stylesheet" href="/assets/niveis-acesso.css?v=20261124c">
 <link rel="stylesheet" href="/assets/cadastros-pages.css?v=20261121b">
 <link rel="stylesheet" href="/assets/compras-estoque.css?v=20261125e">
-<link rel="stylesheet" href="/assets/omie-integracao.css?v=20261221b">
+<link rel="stylesheet" href="/assets/omie-integracao.css?v=20261221c">
 </head>
 <body>
 <div class="wrap">
@@ -1052,7 +1052,7 @@
             <p id="finCostMessage" class="feedback" role="status"></p>
           </div>
     </section>
-    <section id="omiePage" class="hidden"><div class="head"><div><h1>Integração OMIE</h1><p class="muted">Integração direta e bidirecional via API oficial do OMIE e geração automática de planilhas no formato original por obra.</p></div></div><div id="omieContent"></div></section>
+    <section id="omiePage" class="hidden"><div class="head"><div><h1>Integração OMIE</h1><p class="muted">Diagnóstico de pendências, equivalências e geração automática de planilhas no formato original do OMIE por obra.</p></div></div><div id="omieContent"></div></section>
     <section id="auditoriaPage" class="hidden"><div class="head"><div><h1>Central de auditoria</h1><p class="muted">Verificações integradas de consistência por setor, sem alteração de dados.</p></div><button id="auditRefresh" type="button" class="btn secondary">Conferir novamente</button></div><div class="section panel"><p id="auditStatus" role="status" class="feedback"></p><div id="auditConteudo"></div></div><div class="section panel"><h2>Histórico de conferências</h2><p class="hint">Registre uma nova conferência para guardar seus resultados e autoria. A consulta normal não cria registros.</p><div class="finFormRows"><button id="auditRegistrar" type="button" class="btn primary">Registrar auditoria</button><button id="auditHistorico" type="button" class="btn secondary">Consultar histórico</button></div><p id="auditHistoricoStatus" role="status" class="feedback"></p><div id="auditHistoricoConteudo"></div></div></section>
     <section id="rhPage" class="hidden"><div class="head"><div><h1>Recursos humanos</h1><p class="muted">Funcionários, horas-homem e folha gerencial.</p></div></div><div class="section panel"><div class="finFormRows"><label>De <input id="rhInicio" type="date"></label><label>Até <input id="rhFim" type="date"></label><button id="rhRefresh" type="button" class="btn secondary">Atualizar</button></div><p id="rhStatus" role="status" class="feedback"></p><div id="rhConteudo"></div></div></section>
     <section id="toolsPage" class="hidden"><div class="head"><div><h1>Ferramentas e máquinas</h1><p class="muted">Cadastros, maletas, custódia e romaneios de entrega e devolução.</p></div><button id="toolRefresh" type="button" class="btn secondary">Atualizar</button></div><div class="section panel"><p id="toolStatus" role="status" class="feedback"></p><div id="toolConteudo"></div></div></section>
@@ -12408,6 +12408,6 @@ restaurarSessaoSalva().catch(e=>{
 <script src="/assets/cadastro-obras.js?v=20261125a"></script>
 <script defer src="/pwa-install.js?v=25"></script>
 <script src="/assets/cem-catalogo.js?v=20261220"></script>
-<script src="/assets/omie-integracao.js?v=20261221b"></script>
+<script src="/assets/omie-integracao.js?v=20261221c"></script>
 </body>
 </html>

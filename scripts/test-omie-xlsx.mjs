@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import {
   OMIE_TIPOS,
   analisarProntidaoObra,
+  gerarPlanilhaComplementarSimplificada,
   gerarPlanilhaConferenciaOmie,
   injetarNoModeloOmie,
   inspecionarModeloOmie,
+  lerPlanilhaComplementarSimplificada,
   montarLinhasOmie,
   unzipAll,
   zipEntries,
@@ -82,11 +84,14 @@ assert.equal(diagSemCfg.prontoPorTipo.contas_receber.pronto, false);
 const ctxCompleto = {
   ...obraBase,
   configEmpresa: {
-    conta_corrente_padrao: 'Banco Itaú',
     local_estoque_padrao: 'PADRAO',
     categoria_venda_padrao: 'Venda de Esquadrias',
     categoria_remessa_padrao: 'Remessa para Obra',
+    categoria_servico_padrao: 'Clientes - Serviços Prestados',
     categoria_despesa_padrao: 'Compra de Matéria-Prima',
+    tributacao_servico_padrao: 'Exigível',
+    codigo_servico_municipal_padrao: '0702',
+    codigo_servico_lc116_padrao: '07.02',
     ncm_esquadria_padrao: '76101000',
     origem_mercadoria_padrao: '0 - Nacional',
     cfop_venda_interna: '5.101',
@@ -99,6 +104,7 @@ const ctxCompleto = {
     cliente_cnpj_cpf: '12.345.678/0001-99',
     cliente_razao_social: 'Construtora Alpha Ltda',
     cliente_nome_fantasia: 'Alpha',
+    omie_conta_corrente: 'Banco Itaú',
     omie_projeto_nome: 'OB-2026 - Essence',
     omie_departamento: 'Obras',
   },
@@ -219,4 +225,78 @@ assert.ok(dec(confFiles.get('xl/workbook.xml')).includes('Dados_OMIE'));
 assert.ok(dec(confFiles.get('xl/workbook.xml')).includes('Pendencias'));
 assert.ok(dec(confFiles.get('xl/workbook.xml')).includes('Equivalencias'));
 
-console.log('OK: test-omie-xlsx validou 6 layouts OMIE, unicidade financeira, proteção/abas ocultas preservadas, anti-macro e planilha de conferência.');
+// 7. Modelo oficial Omie_Ordens_Servico_v1_3_2.xlsx (estrutura original, proteção e abas ocultas)
+assert.equal(OMIE_TIPOS.ordem_servico.modeloOficial, 'Omie_Ordens_Servico_v1_3_2.xlsx');
+const ctxOs = {
+  ...ctxCompleto,
+  obraDados: {
+    ...ctxCompleto.obraDados,
+    omie_conta_corrente: 'Caixinha',
+    omie_categoria_servico: 'Clientes - Serviços Prestados',
+    omie_parcelas_descricao: 'À Vista',
+    os_tributacao_servico: 'Exigível',
+    os_codigo_servico_municipal: '0702',
+    os_codigo_servico_lc116: '07.02',
+    os_etapa: '10',
+  },
+};
+const diagOs = analisarProntidaoObra(ctxOs);
+assert.equal(diagOs.prontoPorTipo.ordem_servico.pronto, true, 'ordem_servico deve estar pronto com campos obrigatórios preenchidos');
+const osRows = montarLinhasOmie('ordem_servico', ctxOs);
+assert.ok(osRows.length >= 1, 'Deve gerar ao menos 1 linha de Ordem de Serviço');
+assert.equal(osRows[0].etapa, '10', 'Etapa inicial da OS deve ser 10 (sem faturamento automático)');
+assert.equal(osRows[0].codigo_servico_lc116, '07.02');
+
+const headersOS = [
+  'Código de Integração',
+  'Cliente (Razão Social, Nome Fantasia, CNPJ ou CPF)',
+  'Previsão de Faturamento',
+  'Número de Parcelas',
+  'Categoria',
+  'Conta Corrente',
+  'Tributação do Serviço',
+  'Código do Serviço Municipal',
+  'Código do Serviço LC116',
+  'Quantidade',
+  'Valor Unitário',
+  'Descrição do Serviço',
+  'Projeto',
+  'Código da Obra',
+  'Etapa',
+];
+const modeloOSBlob = criarModeloOmieSimulado({ abaNome: 'Omie_Ordens_Servico', headers: headersOS });
+const modeloOSBytes = new Uint8Array(await modeloOSBlob.arrayBuffer());
+const inspOS = await inspecionarModeloOmie(modeloOSBytes, 'ordem_servico');
+assert.equal(inspOS.temProtecao, true);
+assert.equal(inspOS.temAbasOcultas, true);
+assert.equal(inspOS.obrigatoriosFaltandoNoModelo.length, 0);
+
+const outOS = await injetarNoModeloOmie(modeloOSBytes, 'ordem_servico', osRows);
+assert.equal(outOS.report.linhasInjetadas, osRows.length);
+const outOSFiles = await unzipAll(new Uint8Array(await outOS.blob.arrayBuffer()));
+const outOSSheet1 = dec(outOSFiles.get('xl/worksheets/sheet1.xml'));
+assert.ok(outOSSheet1.includes('<sheetProtection sheet="1" password="ABCD"'), 'Proteção original de Omie_Ordens_Servico_v1_3_2.xlsx preservada');
+assert.ok(dec(outOSFiles.get('xl/worksheets/sheet3.xml')).includes('OMIE_VERSION_2026'), 'Aba oculta de Omie_Ordens_Servico_v1_3_2.xlsx preservada');
+assert.ok(outOSSheet1.includes('12345678000199'), 'CNPJ injetado na OS v1.3.2');
+assert.ok(outOSSheet1.includes('07.02'), 'Código LC116 injetado na OS v1.3.2');
+
+// 8. Planilha Complementar Simplificada (.xlsx): geração e reimportação em memória
+const compBlob = gerarPlanilhaComplementarSimplificada({
+  empresa: 'GVG Esquadrias',
+  obra: ctxCompleto.obra,
+  fornecedores: [{ nome: 'Alumínio Brasil' }],
+});
+const compBytes = new Uint8Array(await compBlob.arrayBuffer());
+const compLido = await lerPlanilhaComplementarSimplificada(compBytes);
+assert.equal(compLido.obraDados.omie_parcelas_descricao, 'À Vista');
+assert.equal(compLido.obraDados.os_etapa, '10');
+assert.equal(compLido.obraDados.os_tributacao_servico, 'Exigível');
+
+// Rejeita planilha complementar com macro VBA
+await assert.rejects(
+  async () => lerPlanilhaComplementarSimplificada(new Uint8Array(await modeloComMacro.arrayBuffer())),
+  /macros/i,
+  'Planilha complementar com VBA deve ser rejeitada'
+);
+
+console.log('OK: test-omie-xlsx validou 7 layouts OMIE (incluindo Omie_Ordens_Servico_v1_3_2.xlsx), Planilha Complementar Simplificada, unicidade financeira, proteção/abas ocultas preservadas, anti-macro e planilha de conferência.');

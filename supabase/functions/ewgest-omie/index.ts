@@ -409,14 +409,14 @@ Deno.serve(async req => {
     }
 
     // Trava de integridade (gate operacional): nenhuma operação real em modo 'producao'
-    // até o proprietário resolver o alerta crítico de integridade dos dados e definir,
-    // no servidor, o segredo OMIE_LIBERAR_PRODUCAO=true. Não há como liberar pela interface.
+    // até o proprietário resolver o alerta crítico de integridade (obra excluída e reimportada
+    // com registros de faturamento residual) e definir no servidor OMIE_LIBERAR_PRODUCAO=true.
     if (modo === 'producao' && String(Deno.env.get('OMIE_LIBERAR_PRODUCAO') || '').toLowerCase() !== 'true') {
       return reply(423, {
         ok: false,
         bloqueado_integridade: true,
         modo_operacao: 'producao',
-        error: 'Sincronização real com o OMIE bloqueada: aguardando resolução do alerta crítico de integridade dos dados e liberação explícita do proprietário (OMIE_LIBERAR_PRODUCAO).',
+        error: 'Sincronização real com o OMIE bloqueada: aguardando resolução do alerta crítico de integridade (obra excluída/reimportada com faturamento residual) e liberação explícita do proprietário (OMIE_LIBERAR_PRODUCAO).',
       }, origin);
     }
 

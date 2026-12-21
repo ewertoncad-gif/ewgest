@@ -9,7 +9,7 @@ import {
   formatarDataBR,
   normalizarDocumento,
   normalizarTexto,
-} from './omie-xlsx.mjs?v=20261221a';
+} from './omie-xlsx.mjs?v=20261221c';
 
 export const OMIE_API_BASE = 'https://app.omie.com.br/api/v1';
 

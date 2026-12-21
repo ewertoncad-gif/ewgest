@@ -75,6 +75,5 @@ Funciona imediatamente na prévia do PR sem risco a dados reais e sem precisar p
 4. Publicar a Edge Function em homologação: `supabase functions deploy ewgest-omie`.
 5. No EWGEST (Nível `01`), configurar `Modo = Homologação`, deixar `Permitir envio` desmarcado inicialmente, clicar em **Testar conexão OMIE** e validar **Sincronizar clientes e fornecedores** e **Consultar pedidos de compra** (somente leitura) antes de liberar a escrita em homologação.
 6. **Trava de integridade antes de qualquer sincronização real em produção:** a Edge Function responde `423 bloqueado_integridade` para toda ação em `modo_operacao = producao` enquanto o segredo `OMIE_LIBERAR_PRODUCAO` não for definido como `true` pelo proprietário. Pré-requisitos para definir esse segredo:
-   - Resolver o alerta crítico de integridade dos dados (fila de prioridades do proprietário) e registrar a evidência na issue correspondente.
-   - Alinhar o esquema de homologação com produção (ver `docs/HOMOLOGACAO_PARIDADE.md`: 17 objetos divergentes e 2 ausentes; issue #189: `ew_obra_faturamentos` sem 7 colunas na restauração e `quantidade` inteira em vez de numérica) para que a homologação OMIE seja representativa.
-   - Concluir a validação em homologação (passo 5) com evidências registradas no PR.
+   - Resolver o **alerta crítico de integridade — obra excluída e importada novamente apresentando registros de faturamento mesmo estando zerada** (ver diagnóstico técnico e consultas somente leitura em `docs/INTEGRIDADE_OBRA_REIMPORTADA_FATURAMENTO.md`; distinto da issue #189, que trata de paridade de homologação de romaneios/faturamento fracionado).
+   - Concluir a validação em homologação (passo 5) com Aplicativo Teste OMIE e registrar evidências no PR.

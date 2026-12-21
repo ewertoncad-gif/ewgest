@@ -83,12 +83,12 @@ try {
 
   await page.waitForSelector('#omieObraSelect');
 
-  // 1. Preencher CNPJ do cliente na Aba 2 (compartilhado entre Planilhas e API)
-  await page.click('[data-omie-tab="obra"]');
-  await page.fill('input[name="cliente_cnpj_cpf"]', '12.345.678/0001-99');
-  await page.fill('input[name="cliente_razao_social"]', 'Construtora Alpha Ltda');
-  await page.click('#omieObraForm button[type="submit"]');
-  await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('Dados fiscais da obra'));
+  // 1. Preencher CNPJ do cliente na Aba 2 (somente memória da sessão — compartilhado entre Planilhas e API)
+  await page.click('[data-omie-tab="cadastros"]');
+  await page.fill('#omieObraDadosForm input[name="cliente_cnpj_cpf"]', '12.345.678/0001-99');
+  await page.fill('#omieObraDadosForm input[name="cliente_razao_social"]', 'Construtora Alpha Ltda');
+  await page.click('#omieObraDadosForm button[type="submit"]');
+  await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('somente na memória'));
 
   // 2. Abrir aba API Direta OMIE e executar todo o roteiro de demonstração
   await page.click('[data-omie-tab="api"]');
@@ -118,18 +118,25 @@ try {
   assert.ok((await page.innerText('#omieContent')).includes('PC-2026-0041'), 'Pedido de compra importado deve aparecer na tela');
   assert.ok((await page.innerText('#omieContent')).includes('EWGEST-OS-'), 'OS enviada deve aparecer na tabela');
 
-  // 3. Tentar informar segredo sem Edge Function ativa → deve bloquear e jamais gravar no localStorage
+  // 3. Tentar informar segredo sem Edge Function ativa → deve bloquear e jamais gravar no navegador
   await page.fill('#omieConexaoForm input[name="app_key"]', 'CHAVE_TESTE_NAO_SALVAR');
   await page.fill('#omieConexaoForm input[name="app_secret"]', 'SEGREDO_TESTE_NAO_SALVAR');
   await page.click('#omieConexaoForm button[type="submit"]');
   await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('Edge Function ewgest-omie'));
-  const dumpLs = await page.evaluate(() => JSON.stringify(localStorage));
-  assert.ok(!dumpLs.includes('CHAVE_TESTE_NAO_SALVAR') && !dumpLs.includes('SEGREDO_TESTE_NAO_SALVAR'), 'Segredos jamais podem ser gravados no localStorage');
+  const storageCheck = await page.evaluate(async () => ({
+    lsLen: localStorage.length,
+    ssLen: sessionStorage.length,
+    idbLen: typeof indexedDB.databases === 'function' ? (await indexedDB.databases()).length : 0,
+  }));
+  assert.equal(storageCheck.lsLen, 0, 'localStorage deve permanecer 100% vazio');
+  assert.equal(storageCheck.ssLen, 0, 'sessionStorage deve permanecer 100% vazio');
+  assert.equal(storageCheck.idbLen, 0, 'IndexedDB não deve armazenar dados OMIE');
 
-  // 4. Verificar que aba de Planilhas permanece 100% íntegra
+  // 4. Verificar que aba de Planilhas (incluindo Omie_Ordens_Servico_v1_3_2.xlsx e Planilha Complementar) permanece 100% íntegra
   await page.click('[data-omie-tab="geracao"]');
   await page.waitForSelector('#omieTemplateInput');
-  assert.ok(await page.locator('#omieGerarConferencia').isVisible());
+  assert.ok(await page.locator('#omieBtnGerarConferencia').isVisible());
+  assert.ok(await page.locator('#omieBtnBaixarComplementar').isVisible());
 
   // 5. Verificar mobile 375px na aba API Direta
   await page.click('[data-omie-tab="api"]');
