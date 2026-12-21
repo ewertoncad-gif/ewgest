@@ -981,8 +981,8 @@ export function montarLinhasOmie(tipoId, ctx) {
   const parcelas = Number(obraDados.omie_parcelas || configEmpresa.parcelas_padrao || 1);
   const prazoDias = Number(configEmpresa.prazo_vencimento_dias ?? 30);
   const unidadePadrao = (configEmpresa.unidade_padrao || 'UN').trim();
-  const ncmPadrao = (configEmpresa.ncm_esquadria_padrao || '76101000').replace(/\D+/g, '') || '76101000';
-  const origemPadrao = (configEmpresa.origem_mercadoria_padrao || '0 - Nacional').trim();
+  const origemPadrao = (configEmpresa.origem_mercadoria_padrao || '').trim();
+  const prefixoObraCod = slugArquivoOmie(obra.codigo || '').slice(0, 16);
 
   const esqById = new Map(esquadrias.map(e => [e.id, e]));
   const precByEsq = new Map(precificacaoItens.map(p => [p.esquadria_id, p]));
@@ -998,7 +998,8 @@ export function montarLinhasOmie(tipoId, ctx) {
     if (eq?.valor_omie) return eq.valor_omie;
     if (fallbackCategoria === 'instalacao' && configEmpresa.codigo_produto_instalacao) return configEmpresa.codigo_produto_instalacao;
     if (configEmpresa.codigo_produto_fabricacao) return configEmpresa.codigo_produto_fabricacao;
-    return String(codigoEsq || 'ESQUADRIA').trim();
+    const codBase = String(codigoEsq || 'ESQUADRIA').trim();
+    return prefixoObraCod ? `${prefixoObraCod}-${codBase}`.slice(0, 60) : codBase;
   };
 
   if (tipoId === 'pedido_venda') {
@@ -1069,8 +1070,11 @@ export function montarLinhasOmie(tipoId, ctx) {
         const prec = precByEsq.get(esq.id);
         const qtd = Number(esq.quantidade || 0);
         if (qtd <= 0) continue;
-        const fabReais = prec ? arredondar2(Number(prec.fabricacao_centavos || 0) / 100) : 0;
-        const unit = qtd > 0 ? arredondar2(fabReais / qtd) : 0;
+        const fabCent = Math.round(Number(prec?.fabricacao_centavos || 0));
+        const divisivelExato = (fabCent % qtd) === 0;
+        const qtdLinha = divisivelExato ? qtd : 1;
+        const unit = divisivelExato ? (fabCent / qtd) / 100 : fabCent / 100;
+        const qtdNota = divisivelExato ? '' : ` · ${qtd} un (total exato sem arredondamento)`;
         rows.push({
           cliente,
           previsao_faturamento: dataPrev,
@@ -1078,7 +1082,7 @@ export function montarLinhasOmie(tipoId, ctx) {
           numero_parcelas: parcelas,
           produto: resolverProduto(esq.codigo, 'fabricacao'),
           local_estoque: localEstoque,
-          quantidade: qtd,
+          quantidade: qtdLinha,
           preco_unitario: unit,
           valor_desconto: 0,
           categoria_item: catOmie,
@@ -1089,7 +1093,7 @@ export function montarLinhasOmie(tipoId, ctx) {
           vendedor: obraDados.omie_vendedor || '',
           cfop: configEmpresa.cfop_venda_interna || '',
           unidade: unidadePadrao,
-          observacoes: `Obra ${projeto} · ${esq.codigo} ${esq.descricao || ''} (${esq.largura_mm || 0}x${esq.altura_mm || 0}mm)`.trim(),
+          observacoes: `Obra ${projeto} · ${esq.codigo} ${esq.descricao || ''} (${esq.largura_mm || 0}x${esq.altura_mm || 0}mm)${qtdNota}`.trim(),
         });
       }
     }
@@ -1247,9 +1251,11 @@ export function montarLinhasOmie(tipoId, ctx) {
         preco_unitario: arredondar2(item.valor_unitario || 0),
         observacoes: [
           `Cadastro catálogo (${item.grupo})`,
+          item.codigo_visivel && item.codigo_visivel !== cod ? `Código na obra: ${item.codigo_visivel}` : '',
           item.acabamento ? `Acabamento: ${item.acabamento}` : '',
           item.fabricante ? `Fabricante: ${item.fabricante}` : '',
           !item.ncm_confirmado ? 'ATENÇÃO: NCM pendente de confirmação fiscal' : '',
+          !origemPadrao ? 'ATENÇÃO: Origem fiscal pendente de confirmação' : '',
         ].filter(Boolean).join(' · ').slice(0, 240),
       });
     }
@@ -1344,26 +1350,32 @@ export function montarLinhasOmie(tipoId, ctx) {
       );
     }
 
-    // Aproveita os valores de instalação já precificados por esquadria/categoria no EWGEST (sem exigir redigitação)
+    // Aproveita os valores de instalação já precificados por esquadria/categoria no EWGEST (sem exigir redigitação),
+    // agrupando todos os itens na MESMA Ordem de Serviço da obra (mesmo codigo_integracao, item único EWIT por esquadria).
     const itensInstPrec = [];
+    const codOsObraUnico = chaveOs('EWOS-', 'OBRA-INST');
     for (const esq of esquadrias) {
       const prec = precByEsq.get(esq.id);
       const qtd = Number(esq.quantidade || 0);
-      const instCent = Number(prec?.instalacao_centavos || 0);
+      const instCent = Math.round(Number(prec?.instalacao_centavos || 0));
       if (qtd <= 0 || instCent <= 0) continue;
-      const instTotal = arredondar2(instCent / 100);
-      const instUnit = arredondar2(instTotal / qtd);
+      // Arredondamento exato em centavos: se divisível exatamente por qtd, usa valor unitário exato;
+      // caso contrário mantém qtd=1 com o total exato da esquadria para evitar divergência de centavos.
+      const divisivelExato = (instCent % qtd) === 0;
+      const qtdLinha = divisivelExato ? qtd : 1;
+      const unitLinha = divisivelExato ? (instCent / qtd) / 100 : instCent / 100;
       const catSnap = prec?.categoria_nome_snapshot ? ` [${prec.categoria_nome_snapshot}]` : '';
-      itensInstPrec.push(
-        makeOsRow(
-          `INST-${esq.codigo || esq.id}`,
-          `Instalação ${esq.codigo || ''} - ${esq.descricao || 'Esquadria'}${catSnap}`.replace(/\s+/g, ' ').trim(),
-          qtd,
-          instUnit,
-          obraDados.os_previsao_faturamento || obra.prazo_previsto,
-          esq.localizacao ? `Local: ${esq.localizacao}` : ''
-        )
+      const qtdInfo = divisivelExato ? '' : ` (${qtd} un — total exato sem arredondamento)`;
+      const row = makeOsRow(
+        `INST-${esq.codigo || esq.id}`,
+        `Instalação ${esq.codigo || ''} - ${esq.descricao || 'Esquadria'}${catSnap}${qtdInfo}`.replace(/\s+/g, ' ').trim(),
+        qtdLinha,
+        unitLinha,
+        obraDados.os_previsao_faturamento || obra.prazo_previsto,
+        esq.localizacao ? `Local: ${esq.localizacao}` : ''
       );
+      row.codigo_integracao = codOsObraUnico;
+      itensInstPrec.push(row);
     }
     if (itensInstPrec.length) return itensInstPrec;
 
@@ -1583,6 +1595,7 @@ export async function calcularHashLote(tipoId, obraId, rows) {
 
 export function montarMateriaisNecessariosObra(ctx = {}) {
   const {
+    obra = {},
     configEmpresa = {},
     equivalencias = [],
     esquadrias = [],
@@ -1591,6 +1604,7 @@ export function montarMateriaisNecessariosObra(ctx = {}) {
     perfis = [],
     acessorios = [],
     variacoes = [],
+    estoqueMovimentos = [],
   } = ctx || {};
 
   const normalizarNcm8 = v => {
@@ -1599,14 +1613,23 @@ export function montarMateriaisNecessariosObra(ctx = {}) {
   };
   const ncmEsquadriaCfg = normalizarNcm8(configEmpresa.ncm_esquadria_padrao);
   const unidadePadrao = (configEmpresa.unidade_padrao || 'UN').trim();
+  const prefixoObraCod = slugArquivoOmie(obra.codigo || '').slice(0, 16);
   const precByEsq = new Map(precificacaoItens.map(p => [p.esquadria_id, p]));
   const perfById = new Map(perfis.map(p => [p.id, p]));
   const acesById = new Map(acessorios.map(a => [a.id, a]));
   const varById = new Map(variacoes.map(v => [v.id, v]));
 
+  // Recebimentos físicos já registrados na obra por variacao_id (somente entradas positivas)
+  const recebidoPorVar = new Map();
+  for (const mov of (estoqueMovimentos || [])) {
+    const delta = Number(mov.quantidade_delta || 0);
+    if (!mov.variacao_id || delta <= 0) continue;
+    recebidoPorVar.set(mov.variacao_id, arredondar2((recebidoPorVar.get(mov.variacao_id) || 0) + delta));
+  }
+
   const itens = [];
 
-  // 1. Esquadrias da obra (com quantidades, unidades, valores unitários e totais)
+  // 1. Esquadrias da obra (código visível preservado; código OMIE escopado por obra se não houver equivalência confirmada)
   for (const esq of esquadrias) {
     const eq = buscarEquivalencia(equivalencias, 'tipologia_produto', esq.codigo);
     const prec = precByEsq.get(esq.id);
@@ -1617,11 +1640,16 @@ export function montarMateriaisNecessariosObra(ctx = {}) {
       : 0;
     const unit = qtd > 0 ? arredondar2(totalReais / qtd) : 0;
     const ncmEsq = normalizarNcm8(eq?.ncm || esq.ncm || ncmEsquadriaCfg);
+    const codVisivel = String(esq.codigo || '').trim();
+    const codOmie = eq?.codigo_omie
+      || configEmpresa.codigo_produto_fabricacao
+      || (prefixoObraCod ? `${prefixoObraCod}-${codVisivel}`.slice(0, 60) : (codVisivel || 'ESQUADRIA'));
     itens.push({
       grupo: 'Esquadria',
-      codigo: String(esq.codigo || '').trim(),
-      codigo_omie: eq?.codigo_omie || configEmpresa.codigo_produto_fabricacao || String(esq.codigo || 'ESQUADRIA').trim(),
-      descricao: (eq?.valor_omie || `${esq.codigo} - ${esq.descricao || 'Esquadria de alumínio'}`).slice(0, 120),
+      codigo: codVisivel,
+      codigo_visivel: codVisivel,
+      codigo_omie: codOmie,
+      descricao: (eq?.valor_omie || `${codVisivel} - ${esq.descricao || 'Esquadria de alumínio'}`).slice(0, 120),
       acabamento: esq.localizacao || '',
       fabricante: '',
       unidade: eq?.unidade_omie || unidadePadrao,
@@ -1635,6 +1663,7 @@ export function montarMateriaisNecessariosObra(ctx = {}) {
   }
 
   // 2. Perfis de alumínio e acessórios necessários (ew_cem_obras_materiais)
+  // Para perfis: NUNCA confundir quantidade_prevista (cortes) com barras_planejadas (barras comerciais do CEM).
   const matPorChave = new Map();
   for (const m of materiaisObra) {
     const tipo = String(m.tipo || '').toLowerCase();
@@ -1644,15 +1673,40 @@ export function montarMateriaisNecessariosObra(ctx = {}) {
     const codBase = String(base?.codigo || m.codigo || (isPerfil ? 'PERFIL' : 'ACESSORIO')).trim();
     const acab = String(vari?.cor || vari?.acabamento || m.cor || m.acabamento || '').trim();
     const codComp = acab ? `${codBase}-${acab.replace(/[^A-Za-z0-9]+/g, '').slice(0, 12)}` : codBase;
-    const qtd = Number(m.quantidade_prevista ?? m.quantidade ?? 0);
-    if (qtd <= 0) continue;
-    const unid = String(m.unidade_prevista || m.unidade || (isPerfil ? 'BARRA' : (base?.unidade_item || 'UN'))).trim().toUpperCase();
-    const key = `${isPerfil ? 'P' : 'A'}|${codComp}|${unid}`;
+    const cortesOuQtd = Number(m.quantidade_prevista ?? m.quantidade ?? 0);
+    const metrosPrev = Number(m.comprimento_total_m ?? 0);
+    const barrasArr = isPerfil && Array.isArray(m.barras_planejadas)
+      ? m.barras_planejadas.filter(b => Number(b?.quantidade || 0) > 0 && Number(b?.comprimento_mm || 0) > 0)
+      : [];
+    const barrasQtd = barrasArr.length
+      ? barrasArr.reduce((acc, b) => acc + Number(b.quantidade || 0), 0)
+      : null;
+    const barrasDetalhe = barrasArr.length
+      ? barrasArr.map(b => `${Number(b.quantidade)}x ${Number(b.comprimento_mm)}mm`).join(' + ')
+      : '';
+    if (cortesOuQtd <= 0 && !barrasQtd) continue;
+
+    const unidComercial = isPerfil
+      ? (barrasQtd !== null ? 'BARRA' : String(m.unidade_prevista || 'CORTE').trim().toUpperCase())
+      : String(base?.unidade_embalagem || base?.unidade_item || m.unidade_prevista || m.unidade || 'UN').trim().toUpperCase();
+    const qtdRecebida = m.variacao_id ? (recebidoPorVar.get(m.variacao_id) || 0) : 0;
+
+    const key = `${isPerfil ? 'P' : 'A'}|${codComp}|${unidComercial}`;
     const prev = matPorChave.get(key);
     if (prev) {
-      prev.quantidade = arredondar2(prev.quantidade + qtd);
+      prev.cortes_previstos = arredondar2((prev.cortes_previstos || 0) + cortesOuQtd);
+      prev.metros_previstos = arredondar2((prev.metros_previstos || 0) + metrosPrev);
+      if (barrasQtd !== null) {
+        prev.barras_planejadas_qtd = arredondar2((prev.barras_planejadas_qtd || 0) + barrasQtd);
+        prev.barras_detalhe = [prev.barras_detalhe, barrasDetalhe].filter(Boolean).join(' + ');
+      }
+      prev.qtd_recebida = arredondar2((prev.qtd_recebida || 0) + qtdRecebida);
+      const baseCompra = isPerfil ? prev.barras_planejadas_qtd : prev.cortes_previstos;
+      prev.quantidade = baseCompra !== null ? baseCompra : prev.cortes_previstos;
+      prev.saldo_pendente_compra = baseCompra !== null ? Math.max(0, arredondar2(baseCompra - prev.qtd_recebida)) : null;
       continue;
     }
+
     const descBase = String(base?.descricao || m.descricao || codBase).trim();
     const compTxt = isPerfil && base?.comprimento_comercial_mm ? ` (${base.comprimento_comercial_mm}mm)` : '';
     const tipoEq = isPerfil ? 'perfil_produto' : 'acessorio_produto';
@@ -1661,15 +1715,29 @@ export function montarMateriaisNecessariosObra(ctx = {}) {
       || buscarEquivalencia(equivalencias, 'tipologia_produto', codComp)
       || buscarEquivalencia(equivalencias, 'tipologia_produto', codBase);
     const ncmMat = normalizarNcm8(eqMat?.ncm || vari?.ncm || base?.ncm || m.ncm);
+    const baseCompra = isPerfil ? barrasQtd : cortesOuQtd;
+    const saldoPendente = baseCompra !== null ? Math.max(0, arredondar2(baseCompra - qtdRecebida)) : null;
+    const statusCompra = isPerfil
+      ? (barrasQtd !== null ? (saldoPendente === 0 ? 'Atendido pelo estoque' : 'Plano de barras CEM pronto para compra') : 'Sem plano de barras CEM (somente cortes/metragem — não inferir barras)')
+      : (saldoPendente === 0 ? 'Atendido pelo estoque' : 'Pronto para cotação/compra');
+
     matPorChave.set(key, {
       grupo: isPerfil ? 'Perfil de Alumínio' : 'Acessório',
       codigo: codComp,
+      codigo_visivel: codBase,
       codigo_omie: eqMat?.codigo_omie || codComp,
       descricao: (eqMat?.valor_omie || `${codBase} - ${descBase}${acab ? ' · ' + acab : ''}${compTxt}`).slice(0, 120),
       acabamento: acab,
       fabricante: String(base?.fabricante || '').trim(),
-      unidade: eqMat?.unidade_omie || unid,
-      quantidade: arredondar2(qtd),
+      unidade: eqMat?.unidade_omie || unidComercial,
+      quantidade: baseCompra !== null ? arredondar2(baseCompra) : arredondar2(cortesOuQtd),
+      cortes_previstos: arredondar2(cortesOuQtd),
+      metros_previstos: arredondar2(metrosPrev),
+      barras_planejadas_qtd: barrasQtd !== null ? arredondar2(barrasQtd) : null,
+      barras_detalhe: barrasDetalhe,
+      qtd_recebida: arredondar2(qtdRecebida),
+      saldo_pendente_compra: saldoPendente,
+      status_compra: statusCompra,
       valor_unitario: 0,
       valor_total: 0,
       ncm: ncmMat,
@@ -1819,31 +1887,55 @@ export function gerarPlanilhaApoioObraCompras(ctx = {}) {
     {
       name: 'Perfis_Aluminio',
       xml: buildSimpleSheetXml(
-        ['Código', 'Descrição', 'Cor/Acabamento', 'Fabricante', 'Unidade', 'Quantidade Necessária', 'NCM Confirmado', 'Status Fiscal NCM'],
+        ['Código', 'Descrição', 'Cor/Acabamento', 'Fabricante', 'Cortes Previstos (CEM)', 'Metros Previstos (m)', 'Barras Planejadas CEM', 'Plano de Comprimentos', 'Recebido (Estoque)', 'Saldo Pendente Compra', 'Status de Compra', 'NCM Confirmado', 'Status Fiscal NCM'],
         perfisList.length
-          ? perfisList.map(m => [m.codigo, m.descricao, m.acabamento, m.fabricante, m.unidade, Number(m.quantidade || 0), m.ncm_confirmado ? m.ncm : '', m.ncm_status])
-          : [['', 'Nenhum perfil de alumínio previsto na obra', '', '', '', 0, '', '']],
-        ['texto', 'texto', 'texto', 'texto', 'texto', 'numero', 'texto', 'texto']
+          ? perfisList.map(m => [
+              m.codigo, m.descricao, m.acabamento, m.fabricante,
+              Number(m.cortes_previstos || 0), Number(m.metros_previstos || 0),
+              m.barras_planejadas_qtd !== null ? Number(m.barras_planejadas_qtd) : '',
+              m.barras_detalhe || 'Sem plano de barras CEM',
+              Number(m.qtd_recebida || 0),
+              m.saldo_pendente_compra !== null ? Number(m.saldo_pendente_compra) : '',
+              m.status_compra || '',
+              m.ncm_confirmado ? m.ncm : '', m.ncm_status,
+            ])
+          : [['', 'Nenhum perfil de alumínio previsto na obra', '', '', 0, 0, '', '', 0, '', '', '', '']],
+        ['texto', 'texto', 'texto', 'texto', 'numero', 'numero', 'texto', 'texto', 'numero', 'texto', 'texto', 'texto', 'texto']
       ),
     },
     {
       name: 'Acessorios',
       xml: buildSimpleSheetXml(
-        ['Código', 'Descrição', 'Cor/Acabamento', 'Fabricante', 'Unidade', 'Quantidade Necessária', 'NCM Confirmado', 'Status Fiscal NCM'],
+        ['Código', 'Descrição', 'Cor/Acabamento', 'Fabricante', 'Unidade Comercial', 'Quantidade Necessária', 'Recebido (Estoque)', 'Saldo Pendente Compra', 'NCM Confirmado', 'Status Fiscal NCM'],
         acessList.length
-          ? acessList.map(m => [m.codigo, m.descricao, m.acabamento, m.fabricante, m.unidade, Number(m.quantidade || 0), m.ncm_confirmado ? m.ncm : '', m.ncm_status])
-          : [['', 'Nenhum acessório previsto na obra', '', '', '', 0, '', '']],
-        ['texto', 'texto', 'texto', 'texto', 'texto', 'numero', 'texto', 'texto']
+          ? acessList.map(m => [
+              m.codigo, m.descricao, m.acabamento, m.fabricante, m.unidade,
+              Number(m.quantidade || 0), Number(m.qtd_recebida || 0),
+              m.saldo_pendente_compra !== null ? Number(m.saldo_pendente_compra) : Number(m.quantidade || 0),
+              m.ncm_confirmado ? m.ncm : '', m.ncm_status,
+            ])
+          : [['', 'Nenhum acessório previsto na obra', '', '', '', 0, 0, 0, '', '']],
+        ['texto', 'texto', 'texto', 'texto', 'texto', 'numero', 'numero', 'numero', 'texto', 'texto']
       ),
     },
     {
       name: 'Necessidades_Compras',
       xml: buildSimpleSheetXml(
-        ['Grupo', 'Código', 'Descrição', 'Cor/Acabamento', 'Fabricante', 'Unidade', 'Quantidade Necessária', 'NCM Confirmado', 'Status Fiscal NCM', 'Natureza Operacional'],
+        ['Grupo', 'Código', 'Descrição', 'Cor/Acabamento', 'Fabricante', 'Unidade Compra', 'Qtd. a Comprar (Barras/Un)', 'Cortes/Obs. Técnica', 'Recebido (Estoque)', 'Saldo Pendente Compra', 'NCM Confirmado', 'Status Fiscal NCM', 'Natureza Operacional'],
         comprasNecList.length
-          ? comprasNecList.map(m => [m.grupo, m.codigo, m.descricao, m.acabamento, m.fabricante, m.unidade, Number(m.quantidade || 0), m.ncm_confirmado ? m.ncm : '', m.ncm_status, 'Necessidade de compra/suprimento (NÃO é Conta a Pagar)'])
-          : [['', '', 'Nenhuma necessidade de material pendente', '', '', '', 0, '', '', '']],
-        ['texto', 'texto', 'texto', 'texto', 'texto', 'texto', 'numero', 'texto', 'texto', 'texto']
+          ? comprasNecList.map(m => [
+              m.grupo, m.codigo, m.descricao, m.acabamento, m.fabricante, m.unidade,
+              m.grupo === 'Perfil de Alumínio'
+                ? (m.barras_planejadas_qtd !== null ? Number(m.barras_planejadas_qtd) : 'Pendente plano de barras CEM')
+                : Number(m.quantidade || 0),
+              m.grupo === 'Perfil de Alumínio' ? `${m.cortes_previstos || 0} cortes · ${m.barras_detalhe || 'sem otimização de barras'}` : '',
+              Number(m.qtd_recebida || 0),
+              m.saldo_pendente_compra !== null ? Number(m.saldo_pendente_compra) : 'Definir plano de barras',
+              m.ncm_confirmado ? m.ncm : '', m.ncm_status,
+              'Necessidade de compra/suprimento (NÃO é Conta a Pagar)',
+            ])
+          : [['', '', 'Nenhuma necessidade de material pendente', '', '', '', '', '', 0, '', '', '', '']],
+        ['texto', 'texto', 'texto', 'texto', 'texto', 'texto', 'texto', 'texto', 'numero', 'texto', 'texto', 'texto', 'texto']
       ),
     },
     {

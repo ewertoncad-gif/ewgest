@@ -42,8 +42,67 @@ const BLOCKED_OMIE_METHODS = new Set([
   'ExcluirPedCompra',
 ]);
 
-// Lock lógico em memória do processo para impedir corrida em envios simultâneos da mesma chave.
+// Lock distribuído entre instâncias da Edge Function via registro persistente em ew_omie_vinculos
+// (complementado pelo lock em memória local). Evita corrida entre isolates e impede sobrescrita indevida em reenvios.
 const inFlightLocks = new Set<string>();
+const LOCK_TTL_MS = 45000;
+
+async function adquirirLockDistribuido(
+  empresaId: string,
+  entidade: string,
+  codigoIntegracao: string,
+  ewgestId: string,
+  userId: string
+): Promise<{ existenteOmieId: number | null; liberacao: () => Promise<void> }> {
+  const memKey = `${empresaId}:${entidade}:${codigoIntegracao}`;
+  if (inFlightLocks.has(memKey)) {
+    throw new Error('Operação idêntica já está em andamento nesta instância. Aguarde a conclusão para evitar duplicidade.');
+  }
+  inFlightLocks.add(memKey);
+  try {
+    const { data: atual } = await admin
+      .from('ew_omie_vinculos')
+      .select('omie_id,status,ultima_sync_em')
+      .eq('empresa_id', empresaId)
+      .eq('entidade', entidade)
+      .eq('codigo_integracao', codigoIntegracao)
+      .maybeSingle();
+
+    if (atual?.status === 'em_processamento' && atual.ultima_sync_em) {
+      const idade = Date.now() - new Date(String(atual.ultima_sync_em)).getTime();
+      if (idade >= 0 && idade < LOCK_TTL_MS) {
+        inFlightLocks.delete(memKey);
+        throw new Error('Operação concorrente já em andamento em outra instância do servidor para esta chave de integração. Aguarde alguns segundos.');
+      }
+    }
+
+    if (Number(atual?.omie_id || 0) > 0 && atual?.status === 'sincronizado') {
+      return {
+        existenteOmieId: Number(atual.omie_id),
+        liberacao: async () => { inFlightLocks.delete(memKey); },
+      };
+    }
+
+    await admin.from('ew_omie_vinculos').upsert({
+      empresa_id: empresaId,
+      entidade,
+      ewgest_id: ewgestId,
+      codigo_integracao: codigoIntegracao,
+      status: 'em_processamento',
+      ultima_sync_em: new Date().toISOString(),
+      atualizado_por: userId,
+    }, { onConflict: 'empresa_id,entidade,codigo_integracao' });
+
+    return {
+      existenteOmieId: Number(atual?.omie_id || 0) || null,
+      liberacao: async () => { inFlightLocks.delete(memKey); },
+    };
+  } catch (err) {
+    inFlightLocks.delete(memKey);
+    throw err;
+  }
+}
+
 async function comLockIdempotente<T>(chave: string, fn: () => Promise<T>): Promise<T> {
   if (inFlightLocks.has(chave)) {
     throw new Error('Operação idêntica já está em andamento no servidor. Aguarde a conclusão para evitar duplicidade.');
@@ -852,35 +911,41 @@ Deno.serve(async req => {
       if (!codIntPv) throw new Error('codigo_pedido_integracao obrigatório para controle anti-duplicidade.');
       // Trava permanente: pedido em etapa inicial, sem faturar NF-e
       cab.etapa = '10';
-      const lockKey = `${empresaId}:pv:${codIntPv}`;
-      return await comLockIdempotente(lockKey, async () => {
-        let callName = body.call === 'AlterarPedido' ? 'AlterarPedido' : 'IncluirPedido';
+      const permitirAtualizacao = body.permitir_atualizacao === true || body.call === 'AlterarPedido';
+      const lock = await adquirirLockDistribuido(empresaId, 'pedido_venda', codIntPv, obraId, user.id);
+      try {
+        // Se já existe vínculo sincronizado e não houve pedido explícito de atualização, preserva sem sobrescrever!
+        if (lock.existenteOmieId && !permitirAtualizacao) {
+          const msg = `Pedido de Venda já sincronizado no OMIE (ID ${lock.existenteOmieId}) preservado sem sobrescrita (reenvio idempotente).`;
+          await logSync({ operacaoId, empresaId, obraId, acao, direcao: 'ewgest_para_omie', modo, status: 'sucesso', processados: 1, duplicados: 1, mensagem: msg, userId: user.id });
+          return reply(200, { ok: true, mensagem: msg, omie_codigo_pedido: lock.existenteOmieId, reconciliado_idempotente: true, preservado_sem_sobrescrita: true }, origin);
+        }
+        let callName = permitirAtualizacao && lock.existenteOmieId ? 'AlterarPedido' : 'IncluirPedido';
+        if (lock.existenteOmieId) cab.codigo_pedido = lock.existenteOmieId;
         let reconciliadoIdempotente = false;
         if (callName === 'IncluirPedido') {
-          const { data: vincLocal } = await admin
-            .from('ew_omie_vinculos')
-            .select('omie_id')
-            .eq('empresa_id', empresaId)
-            .eq('entidade', 'pedido_venda')
-            .eq('codigo_integracao', codIntPv)
-            .maybeSingle();
-          if (Number(vincLocal?.omie_id || 0) > 0) {
-            cab.codigo_pedido = Number(vincLocal!.omie_id);
-            callName = 'AlterarPedido';
-            reconciliadoIdempotente = true;
-          } else {
-            try {
-              const { data: pvRemoto } = await callOmieApi('/produtos/pedido/', 'ConsultarPedido', { codigo_pedido_integracao: codIntPv }, creds);
-              const pvCab = (pvRemoto?.pedido_venda_produto?.cabecalho || {}) as Record<string, unknown>;
-              const omiePvRemoto = Number(pvCab.codigo_pedido || pvRemoto?.codigo_pedido || 0);
-              if (omiePvRemoto > 0) {
-                cab.codigo_pedido = omiePvRemoto;
-                callName = 'AlterarPedido';
-                reconciliadoIdempotente = true;
+          try {
+            const { data: pvRemoto } = await callOmieApi('/produtos/pedido/', 'ConsultarPedido', { codigo_pedido_integracao: codIntPv }, creds);
+            const pvCab = (pvRemoto?.pedido_venda_produto?.cabecalho || {}) as Record<string, unknown>;
+            const omiePvRemoto = Number(pvCab.codigo_pedido || pvRemoto?.codigo_pedido || 0);
+            if (omiePvRemoto > 0) {
+              await admin.from('ew_omie_vinculos').upsert({
+                empresa_id: empresaId, entidade: 'pedido_venda', ewgest_id: obraId, codigo_integracao: codIntPv,
+                omie_id: omiePvRemoto, documento_chave: String(pvCab.numero_pedido || ''),
+                nome_referencia: String(pvCab.numero_pedido || codIntPv), status: 'sincronizado',
+                ultimo_erro: '', ultima_sync_em: new Date().toISOString(), atualizado_por: user.id,
+              }, { onConflict: 'empresa_id,entidade,codigo_integracao' });
+              if (!permitirAtualizacao) {
+                const msg = `Pedido de Venda já existente no OMIE (ID ${omiePvRemoto}) reconciliado e preservado sem sobrescrita.`;
+                await logSync({ operacaoId, empresaId, obraId, acao, direcao: 'ewgest_para_omie', modo, status: 'sucesso', processados: 1, duplicados: 1, mensagem: msg, userId: user.id });
+                return reply(200, { ok: true, mensagem: msg, omie_codigo_pedido: omiePvRemoto, numero_pedido: String(pvCab.numero_pedido || ''), reconciliado_idempotente: true, preservado_sem_sobrescrita: true }, origin);
               }
-            } catch {
-              // Não existe no OMIE: segue com IncluirPedido
+              cab.codigo_pedido = omiePvRemoto;
+              callName = 'AlterarPedido';
+              reconciliadoIdempotente = true;
             }
+          } catch {
+            // Não existe no OMIE: segue com IncluirPedido
           }
         }
         const { data, latency } = await callOmieApi('/produtos/pedido/', callName, payload, creds);
@@ -900,11 +965,13 @@ Deno.serve(async req => {
           atualizado_por: user.id,
         }, { onConflict: 'empresa_id,entidade,codigo_integracao' });
         const msg = reconciliadoIdempotente
-          ? `Pedido de Venda ${numPv || omiePvId} já existente no OMIE reconciliado sem duplicidade (etapa 10, sem NF-e).`
+          ? `Pedido de Venda ${numPv || omiePvId} atualizado no OMIE (etapa 10, sem NF-e).`
           : `Pedido de Venda ${numPv || omiePvId} enviado ao OMIE em etapa inicial (10, sem NF-e).`;
         await logSync({ operacaoId, empresaId, obraId, acao, direcao: 'ewgest_para_omie', modo, status: 'sucesso', processados: 1, criados: callName === 'IncluirPedido' ? 1 : 0, atualizados: callName === 'AlterarPedido' ? 1 : 0, duplicados: reconciliadoIdempotente ? 1 : 0, mensagem: msg, latenciaMs: latency, userId: user.id });
         return reply(200, { ok: true, mensagem: msg, omie_codigo_pedido: omiePvId, numero_pedido: numPv, reconciliado_idempotente: reconciliadoIdempotente }, origin);
-      });
+      } finally {
+        await lock.liberacao();
+      }
     }
 
     if (acao === 'consultar_situacao_faturamentos') {

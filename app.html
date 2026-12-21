@@ -878,7 +878,7 @@
     <div class="workspaceNavCaption workspaceNavCaptionSecond">CONFIGURAÇÕES</div>
     <button id="navCadastros" class="workspaceLink hidden" type="button"><span class="navSymbol">▤</span> Cadastros do sistema</button>
     <button id="navAccessLevels" class="workspaceLink hidden" type="button"><span class="navSymbol">⚙</span> Níveis de acesso</button>
-    <div class="workspaceNavFooter">EWGEST <strong>· v46.29.99</strong><small>Gestão em movimento</small></div>
+    <div class="workspaceNavFooter">EWGEST <strong>· v46.30.00</strong><small>Gestão em movimento</small></div>
   </aside>
   <main>
     <section id="startup" class="panel startup" role="status" aria-live="polite" aria-label="Preparando o EWGEST">
@@ -899,7 +899,7 @@
         <button id="restoreSessionBtn" class="btn secondary full hidden" type="button" style="margin-top:10px">Tentar restaurar sessão sem informar senha</button>
         <div id="status" class="status" role="status" aria-live="polite">Página carregada. Preparando autenticação…</div>
         <div id="error" class="error" role="alert"></div>
-        <div class="build">EWGEST • v46.29.99</div>
+        <div class="build">EWGEST • v46.30.00</div>
       </form>
       <button id="installEwgest" class="btn secondary full" type="button">Instalar aplicativo</button>
       <p id="installHelp" class="hint" role="status" aria-live="polite" hidden></p>
@@ -5900,7 +5900,8 @@ function comparacaoEstritaDescricao(s){
 function normalizarDescricaoEquivalente(s){
   return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'')
     .toLocaleUpperCase('pt-BR').replace(/[^A-Z0-9]+/g,' ').trim().replace(/\s+/g,' ')
-    .replace(/\bMODULO\s+S\b|\bMODULOS\b/g,'MODULO');
+    .replace(/\bMODULO\s+S\b|\bMODULOS\b/g,'MODULO')
+    .replace(/\bMODULO\s+(\d+)\b/g,'$1 MODULO');
 }
 function codigoReferenciaEquivalente(a,b){
   const x=String(a||'').trim().toUpperCase(),y=String(b||'').trim().toUpperCase();
@@ -6080,8 +6081,8 @@ function abrirConferenciaDescricao(item){
     opt.textContent=m.descricao+(descIgual?' · opção '+(idx+1):'');
     seletor.append(opt);
   }
-  const igual=configs.find(m=>normalizarReconhecimento(m.descricao)===
-    normalizarReconhecimento(item.descricao));
+  const igual=configs.find(m=>normalizarDescricaoEquivalente(m.descricao)===
+    normalizarDescricaoEquivalente(item.descricao));
   seletor.value=igual?.id||(configs.length===1?configs[0].id:'');
   renderListaDescritiva('differenceConfig',linhasConfiguracoes(tipologia,configs,item));
   node('differenceNewDescription').value=item.descricao||'';
@@ -6094,18 +6095,23 @@ function abrirConferenciaDescricao(item){
 }
 // Somente apresentação na comparação: preserva quantidades reais no banco, no seletor e no relatório.
 function descricaoComparacaoComModulosN(descricao){
-  return String(descricao||'').replace(/\b\d+(?=\s+M[ÓO]DULO(?:S|\(S\))?(?=$|[\s.,;:/-]))/gi,'N');
+  return String(descricao||'')
+    .replace(/\b\d+(?=\s+M[ÓO]DULO(?:S|\(S\))?(?=$|[\s.,;:/-]))/gi,'N')
+    .replace(/\b(M[ÓO]DULO(?:S|\(S\))?)\s*[:=\-]?\s*\d+(?=$|[\s.,;:/-])/gi,'N $1');
 }
 // Sem comparar número de módulos por aproximação: só reutiliza configuração já cadastrada
-// quando as descrições completas correspondem após normalização de escrita.
+// quando as descrições completas correspondem após normalização de escrita e posição de módulos.
 function modulacaoMesmaDescricao(tipologia,descricao){
-  return modulacoesDaTipologia(tipologia).find(m=>
-    normalizarReconhecimento(m.descricao)===normalizarReconhecimento(descricao))||null;
+  const eq=typeof normalizarDescricaoEquivalente==='function'?normalizarDescricaoEquivalente:normalizarReconhecimento;
+  return modulacoesDaTipologia(tipologia).find(m=>eq(m.descricao)===eq(descricao))||null;
 }
 function quantidadeModulosExpressa(descricao){
-  const encontrados=[...String(descricao||'').matchAll(/\b(\d+)\s+M[ÓO]DULO(?:S|\(S\))?(?=$|[\s.,;:/-])/gi)];
+  const texto=String(descricao||'');
+  const antes=[...texto.matchAll(/\b(\d+)\s+M[ÓO]DULO(?:S|\(S\))?(?=$|[\s.,;:/-])/gi)].map(m=>Number(m[1]));
+  const depois=[...texto.matchAll(/\bM[ÓO]DULO(?:S|\(S\))?\s*[:=\-]?\s*(\d+)(?=$|[\s.,;:/-])/gi)].map(m=>Number(m[1]));
+  const encontrados=[...antes,...depois];
   if(encontrados.length!==1)return null;
-  const numero=Number(encontrados[0][1]);
+  const numero=encontrados[0];
   return Number.isInteger(numero)&&numero>=1&&numero<=100?numero:null;
 }
 function atualizarTelaDiferenca(){
@@ -12409,6 +12415,6 @@ restaurarSessaoSalva().catch(e=>{
 <script src="/assets/cadastro-obras.js?v=20261125a"></script>
 <script defer src="/pwa-install.js?v=25"></script>
 <script src="/assets/cem-catalogo.js?v=20261220"></script>
-<script src="/assets/omie-integracao.js?v=20261221k"></script>
+<script src="/assets/omie-integracao.js?v=20261221l"></script>
 </body>
 </html>
