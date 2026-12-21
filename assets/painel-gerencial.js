@@ -133,10 +133,111 @@ function render(r){
  '<h3>Desempenho documental por obra</h3>'+table(['Obra','Fabricação','Instalação','Total faturado','Despesas aprovadas'],r.grupos.map(g=>[g.nome,brl(g.fab),brl(g.inst),brl(g.fab+g.inst),brl(g.despesas)]))+
  '<div class="topactions"><button type="button" class="btn secondary" id="gerencialIrFinanceiro">Financeiro das obras</button><button type="button" class="btn secondary" id="gerencialIrEmpresa">Financeiro empresarial</button><button type="button" class="btn secondary" id="gerencialIrRelatorios">Relatórios</button><button type="button" class="btn secondary" id="gerencialIrEstoque">Estoque</button></div>';
 }
-function limpar(){seq++;el('gerencialPanel').classList.add('hidden');el('gerencialConteudo').replaceChildren();el('gerencialStatus').textContent='';}
+const modal=document.createElement('dialog');
+modal.id='ewDiretoria';modal.setAttribute('aria-label','Painel da diretoria');
+document.body.append(modal);
+const style=document.createElement('style');
+style.textContent=`
+#ewDiretoria{width:min(100%,560px);height:100dvh;max-height:100dvh;max-width:100%;margin:auto;border:0;background:#f1f5f8;color:#162f42;padding:0;overflow:auto;overscroll-behavior:contain;font:16px/1.5 system-ui;overflow-wrap:anywhere}
+#ewDiretoria::backdrop{background:#102a43b3}
+#ewDiretoria header{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;background:#12344b;color:white;position:sticky;top:0;z-index:1}
+#ewDiretoria article{padding:16px}
+#ewDiretoria section,#ewDiretoria details{background:white;padding:16px;border-radius:14px;margin:12px 0;border:1px solid #d7e3eb}
+#ewDiretoria button,#ewDiretoria select,#ewDiretoria input{font:inherit;min-height:46px;max-width:100%;color:#12485a;background:white;border:1px solid #b6cbd7;border-radius:10px;padding:8px 12px;cursor:pointer}
+#ewDiretoria select{display:block;width:100%}
+#ewDiretoria summary{cursor:pointer;font-weight:600;min-height:44px}
+#ewDiretoria small{display:block;color:#486478;font-size:14px;margin:6px 0}
+#ewDiretoria progress{display:block;width:100%;accent-color:#008673;height:16px}
+#ewDiretoria h2{font-size:19px;color:inherit;margin:12px 0}
+#ewDiretoria nav{display:flex;gap:6px;margin:12px 0}
+#ewDiretoria nav button{flex:1;padding:6px}
+#ewDiretoria [aria-pressed=true]{background:#125e70;color:white}
+#ewDiretoria p{margin:10px 0;border-top:1px solid #e1e9ee;padding-top:10px}
+`;
+document.head.append(style);
+let generation=0;
+function fecharDiretoria(){
+ generation++;modal.close();modal.replaceChildren();
+}
+modal.addEventListener('close',()=>{if(!modal.open){generation++;modal.replaceChildren();}});
+const permitido=()=>auth()&&temPermissao('estoque.consultar')&&temPermissao('obras.consultar')&&temPermissao('relatorios.operacionais')&&temPermissao('romaneios.consultar');
+const fmt=x=>x.toLocaleString('pt-BR',{maximumFractionDigits:3});
+function abrirDiretoria(){
+ if(!permitido()||!currentCompany?.id||!currentUser?.id||!session||el('dashboard').classList.contains('hidden'))return;
+ const company=currentCompany.id,uid=currentUser.id;
+ const active=()=>modal.open&&session&&currentCompany?.id===company&&currentUser?.id===uid&&permitido()&&!el('dashboard').classList.contains('hidden');
+ const catalog=works.filter(w=>w.empresa_id===company&&(w.cadastro_manual||elements.some(e=>e.obra_id===w.id)));
+ modal.innerHTML='<header><strong>Diretoria · '+esc(currentCompany.nome)+'</strong><button type="button" id="dirClose">Fechar</button></header>'+
+ '<article><h2>Posição das obras</h2><select id="dirObra" aria-label="Obra"><option value="">Todas as obras ('+catalog.length+')</option>'+catalog.map(w=>'<option value="'+esc(w.id)+'">'+esc(w.nome)+' · '+esc(w.codigo)+'</option>').join('')+'</select>'+
+ '<div id="dirResumo"></div><button type="button" id="dirExcel">Excel das obras</button>'+
+ '<h2>Galpões · empresa inteira</h2><small>O filtro de obra acima se aplica apenas à posição das obras.</small>'+
+ '<nav>'+['Dia','Mês','Ano'].map((x,i)=>'<button type="button" data-period="'+i+'">'+x+'</button>').join('')+'</nav>'+
+ '<label>Data de referência <input type="date" id="dirData" value="'+todayLocal()+'"></label><div role="status" id="dirGalpoes"></div></article>';
+ modal.showModal();modal.scrollTop=0;
+ el('dirClose').onclick=fecharDiretoria;
+ function obrasResumo(){
+  if(!active())return fecharDiretoria();
+  const id=el('dirObra').value,ids=new Set(catalog.filter(w=>!id||id===w.id).map(w=>w.id));
+  const list=elements.filter(x=>x.empresa_id===company&&ids.has(x.obra_id));
+  const names=new Map(catalog.map(w=>[w.id,w.nome+' · '+w.codigo]));
+  const data=list.map(x=>{
+   const t=totals([x]),d=progressoExpedicao([x]);
+   return [names.get(x.obra_id),x.codigo,t.total,t.released,d.disponivel?d.areaEnviada:null,t.total-t.released,d.disponivel?t.total-d.areaEnviada:null,x.id];
+  });
+  const limited=[works,elements,releaseHistory,shipmentHistory,dispatchConfig].some(a=>a.length>=1000);
+  const good=!limited&&data.length&&data.every(row=>row[2]>0&&row.slice(2,7).every(v=>v===null||Number.isFinite(v)&&v>=-0.000001));
+  el('dirExcel').disabled=!good;
+  const total=totals(list);
+  function etapa(label,key,pend){
+   if(data.some(row=>row[key]===null))return '<section>'+label+' · A apurar</section>';
+   const value=data.reduce((a,row)=>a+row[key],0),faltam=data.filter(r=>r[pend]>0.000001);
+   return '<details><summary>'+label+' · '+fmt(100*value/total.total)+'%<progress max="'+total.total+'" value="'+value+'"></progress><small>'+fmt(value)+' de '+fmt(total.total)+' m²</small></summary>'+
+    (faltam.length?'<b>Faltam '+fmt(total.total-value)+' m²</b>'+faltam.map(r=>'<p>'+esc(r[1])+' · '+fmt(r[pend])+' m²<small>'+esc(r[0])+(r[key]>0?' · Em andamento':' · A iniciar')+'</small></p>').join(''):'Sem pendências nesta etapa.')+'</details>';
+  }
+  el('dirResumo').innerHTML=good?etapa('Liberado',3,5)+etapa('Enviado à obra',4,6):limited?'<section>A consulta atingiu o limite da tela. Confira os relatórios completos.</section>':'<section>Sem área válida para calcular o progresso.</section>';
+  const meta=[['Empresa',currentCompany.nome],['Obras',names.get(id)||'Todas as obras ativas'],['Posição da tela',new Date().toISOString()],['Usuário',uid],['Versão',document.querySelector('.build')?.textContent||'EWGEST'],['Unidade','m² · células vazias representam dados indisponíveis']];
+  el('dirExcel').onclick=async()=>{
+   try{
+    const m=await import('./espelho.mjs?v=20261220a');
+    if(active()&&id===el('dirObra').value&&good)m.baixar({meta,tipo:'obras',headers:['Obra','Código','Área total','Liberada','Enviada','A liberar','A enviar','ID'],rows:data.map(r=>r.map(v=>typeof v==='number'?String(v).replace('.',','):v))});
+   }catch{if(active())el('dirResumo').textContent='Falha ao gerar o Excel. Reabra o painel.';}
+  };
+ }
+ let period=1;
+ async function galpoes(){
+  if(!active())return fecharDiretoria();
+  const n=++generation,out=el('dirGalpoes'),date=el('dirData').value;
+  modal.querySelectorAll('[data-period]').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.period===period)));
+  if(!date){out.textContent='Escolha uma data.';return;}
+  const start=[date,date.slice(0,7)+'-01',date.slice(0,4)+'-01-01'][period];
+  const end=[date,new Date(Date.UTC(+date.slice(0,4),+date.slice(5,7),0)).toISOString().slice(0,10),date.slice(0,4)+'-12-31'][period];
+  out.textContent='Consultando o período…';
+  try{
+   await ensureSession();if(n!==generation||!active())return;
+   const r=await request('/rest/v1/rpc/ew_resultados_gerenciais',{method:'POST',token:session.access_token,timeoutMs:45000,body:{p_empresa_id:company,p_inicio:start,p_fim:end}});
+   if(n!==generation||!active())return;
+   renderResultados(r);
+   const cats=new Map();
+   for(const x of r.manuais.filter(x=>x.tipo==='PAGAR')){
+    const k=x.categoria||'Sem categoria';cats.set(k,(cats.get(k)||0)+integer(x.valor_centavos));
+   }
+   out.innerHTML='<small>'+[start,end].map(d=>d.split('-').reverse().join('/')).join(' a ')+'</small>'+
+    (r.fabrica.map(g=>'<section><b>'+esc(g.fabrica||'A atribuir')+'</b><p>Expedido · '+(g.area_expedida_m2==null?'A apurar':fmt(Number(g.area_expedida_m2))+' m²'+(+g.areas_pendentes?' (parcial)':''))+'</p><p>Material consumido · '+(!+g.consumos?'Sem registro':+g.consumos_pendentes===+g.consumos?'A apurar':brl(g.material_centavos)+(+g.consumos_pendentes?' (parcial)':''))+'</p><small>Faturamento de fabricação · '+brl(g.faturamento_centavos)+'</small></section>').join('')||'<p>Sem registros de galpão.</p>')+
+    '<small>A expedição pode ocorrer depois da fabricação. O custo de material não inclui mão de obra e despesas indiretas.</small>'+
+    '<details><summary>Maiores contas a pagar da empresa</summary><small>Lançamentos manuais por competência. Pagamento não confirmado.</small>'+
+    ([...cats].sort((a,b)=>b[1]-a[1]).map(([k,v])=>'<p>'+esc(k)+' · '+brl(v)+'</p>').join('')||'Sem lançamentos.')+'</details>';
+  }catch{if(n===generation&&active())out.textContent='Dados indisponíveis ou divergentes. Confira a Visão gerencial.';}
+ }
+ el('dirObra').onchange=obrasResumo;el('dirData').onchange=galpoes;
+ modal.querySelectorAll('[data-period]').forEach(b=>b.onclick=()=>{period=+b.dataset.period;void galpoes();});
+ obrasResumo();void galpoes();
+}
+el('diretoriaAbrir').onclick=abrirDiretoria;
+function limpar(){fecharDiretoria();seq++;el('gerencialPanel').classList.add('hidden');el('gerencialConteudo').replaceChildren();el('gerencialStatus').textContent='';}
 async function abrir(){
  limpar();
  if(!auth()||!currentCompany||!session||el('dashboard').classList.contains('hidden'))return;
+ el('diretoriaAbrir').hidden=!permitido();
  el('gerencialPanel').classList.remove('hidden');
  const fim=el('gerencialFim'),inicio=el('gerencialInicio');
  if(!fim.value)fim.value=todayLocal();
