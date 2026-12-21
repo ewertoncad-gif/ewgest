@@ -7,11 +7,12 @@
 
 ## 1. Versão atual e identificação
 
-- **Versão da interface (`app.html`):** `v46.29.98` (branch `gemini/omie-pacote-completo-zip` → `main`)
-- **Base anterior na `main`:** `87fbbad` (`v46.29.97`, PR #245, publicada no Cloudflare Pages com sucesso)
-- **PRs abertos paralelos:**
-  - **PR #246** (`gemini/omie-idempotencia-homologacao` → `main`, commit `2893b15`): idempotência no servidor em `ewgest-omie` (`ConsultarProjeto`/`ConsultarOS` antes de incluir), `deno.json` das Edge Functions e guia `docs/IMPLANTACAO_EDGE_FUNCTIONS_OMIE.md` (37/37 checks aprovados).
-  - **PR #240** (`gemini/fix-integridade-obra-reimportada` → `main`, commit `90ade80`): revisão técnica concluída, `MERGEABLE / CLEAN`, 35/35 checks aprovados, aguardando homologação SQL em base de teste.
+- **Versão da interface (`app.html`):** `v46.29.99` (branch `gemini/omie-api-completa-v462999` → `main`)
+- **Base anterior na `main`:** `34a4f95` (`v46.29.98`, PR #247, pacote completo de planilhas + ZIP)
+- **Estado consolidado dos PRs paralelos:**
+  - **PR #246** (`gemini/omie-idempotencia-homologacao`): consolidado integralmente nesta entrega (`v46.29.99`), somado a Produtos (`/geral/produtos/`), Pedido de Venda (`/produtos/pedido/`), Retorno OMIE → EWGEST (`consultar_situacao_faturamentos`) e lock de concorrência (`inFlightLocks`).
+  - **PR #240** (`gemini/fix-integridade-obra-reimportada`, commit `90ade80`): revisão técnica concluída, 35/35 checks aprovados, aguardando homologação SQL controlada em base de teste (sem aplicar em produção).
+  - **PR #239**: superado pela trilha integrada na `main` (#241–#247 + `v46.29.99`).
   - **PR #186** (`DRAFT` — bloqueio de segurança preservado) e trilha de homologação GVG (**PRs #190–#220**).
 
 ## 2. Arquitetura do sistema

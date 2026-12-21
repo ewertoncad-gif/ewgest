@@ -21,7 +21,8 @@ const fixtureHtml = `<!doctype html>
 <section id="omiePage"><div id="omieContent"></div></section>
 <script>
 let currentCompany = { id: 'emp-1', nome: 'GVG Esquadrias' };
-let currentAccessFlags = { 'omie.consultar': true, 'omie.configurar': true, 'omie.exportar': true };
+let currentAccessLevel = 1;
+let currentAccessFlags = { 'omie.consultar': true, 'omie.configurar': true, 'omie.exportar': true, 'omie.sincronizar': true };
 let session = { access_token: 'tok-test' };
 let works = [
   { id: 'obra-treino', empresa_id: 'emp-1', codigo: 'TESTE-TREINAMENTO', nome: 'Residencial Horizonte', cliente: 'Construtora Horizonte Ltda', prazo_previsto: '2027-02-15' },
@@ -199,11 +200,20 @@ try {
   const osXml = await readSheet1('04_Omie_Ordens_Servico_Instalacao_');
   assert.ok(osXml.includes('EA2') && osXml.includes('EA5') && osXml.includes('PA1') && osXml.includes('500') && osXml.includes('1200') && osXml.includes('700'), '04 Ordens de Serviço deve detalhar instalação por esquadria (500, 1200, 700), nunca colapsar em 1 linha genérica');
 
-  // 5. Mobile 375px sem erro JS
+  // 5. Verifica Card de Conferência Unificada e Fluxo de Sincronização Completa (6 etapas) via API no Chromium
+  assert.ok((await page.locator('#omieConferenciaObraCard').textContent())?.includes('24.400,00'), 'Card de conferência deve exibir total de fabricação (R$ 24.400,00)');
+  await page.click('[data-omie-tab="api"]');
+  await page.waitForSelector('#omieBtnSyncObraCompleta');
+  await page.click('#omieBtnSyncObraCompleta');
+  await page.waitForSelector('#omieSyncProgressTable');
+  const syncRows = await page.locator('#omieSyncProgressTable tbody tr').count();
+  assert.equal(syncRows, 6, 'Tabela de progresso da API deve exibir as 6 etapas da obra');
+
+  // 6. Mobile 375px sem erro JS
   await page.setViewportSize({ width: 375, height: 812 });
   assert.equal(pageErrors.length, 0, 'Zero erros de runtime no navegador: ' + pageErrors.join('; '));
 
-  console.log('OK: test-omie-pacote-browser validou pacote completo no Chromium, download individual e ZIP com inspeção real de cada XLSX:', nomesNoZip.join(', '));
+  console.log('OK: test-omie-pacote-browser validou pacote completo + ZIP + conferência unificada + fluxo API 6 etapas no Chromium:', nomesNoZip.join(', '));
 } finally {
   await browser.close();
 }

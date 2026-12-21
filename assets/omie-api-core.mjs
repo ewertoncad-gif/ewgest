@@ -4,12 +4,17 @@
 // Trava permanente de segurança: NENHUMA operação de faturamento, lançamento financeiro ou emissão NF-e/NFS-e.
 
 import {
+  analisarProntidaoObra,
   arredondar2,
   documentoValido,
   formatarDataBR,
+  identificarClienteObra,
+  identificarProjetoObra,
+  montarLinhasOmie,
+  montarMateriaisNecessariosObra,
   normalizarDocumento,
   normalizarTexto,
-} from './omie-xlsx.mjs?v=20261221j';
+} from './omie-xlsx.mjs?v=20261221k';
 
 export const OMIE_API_BASE = 'https://app.omie.com.br/api/v1';
 
@@ -20,6 +25,7 @@ export const OMIE_ENDPOINTS = {
   projetos: '/geral/projetos/',
   categorias: '/geral/categorias/',
   contas_correntes: '/geral/contacorrente/',
+  pedidos_venda: '/produtos/pedido/',
   pedidos_compra: '/produtos/pedidocompra/',
   ordens_servico: '/servicos/os/',
   servicos: '/servicos/servico/',
@@ -41,6 +47,7 @@ export const OMIE_METODOS_BLOQUEADOS = new Set([
   'ExcluirProduto',
   'ExcluirProjeto',
   'ExcluirOS',
+  'ExcluirPedido',
   'ExcluirPedCompra',
 ]);
 
@@ -66,6 +73,7 @@ export function codigoIntegracao(entidade, idOuChave) {
     fornecedor: 'EWGEST-FORN',
     produto: 'EWGEST-PROD',
     projeto: 'EWGEST-OBRA',
+    pedido_venda: 'EWGEST-PV',
     pedido_compra: 'EWGEST-PC',
     ordem_servico: 'EWGEST-OS',
   };
@@ -419,6 +427,7 @@ export function executarSimulacaoOmie(acao, ctx, estado = {}) {
       ...(estado.conexao || {}),
     },
     vinculos: Array.isArray(estado.vinculos) ? [...estado.vinculos] : [],
+    pedidos_venda: Array.isArray(estado.pedidos_venda) ? [...estado.pedidos_venda] : [],
     pedidos_compra: Array.isArray(estado.pedidos_compra) ? [...estado.pedidos_compra] : [],
     ordens_servico: Array.isArray(estado.ordens_servico) ? [...estado.ordens_servico] : [],
     historico: Array.isArray(estado.historico) ? [...estado.historico] : [],
@@ -636,7 +645,245 @@ export function executarSimulacaoOmie(acao, ctx, estado = {}) {
     return { ok: true, mensagem: msg, payload: req, omie_id: omieOsId, estado: next };
   }
 
+  const simId = (chave, base) => {
+    let h = 0;
+    for (const ch of String(chave || '')) h = ((h * 31) + ch.charCodeAt(0)) % 90000;
+    return base + h;
+  };
+
+  if (acao === 'cadastrar_produtos_obra') {
+    const lote = prepararLoteProdutosObraOmie(ctx, next.vinculos);
+    let criados = 0;
+    let atualizados = 0;
+    const enviados = [];
+    for (const entry of lote.prontos) {
+      const codIntProd = entry.payload.param.codigo_produto_integracao;
+      const vinc = next.vinculos.find(v => v.entidade === 'produto' && v.codigo_integracao === codIntProd);
+      const novo = !vinc?.omie_id;
+      const omieProdId = vinc?.omie_id || simId(`PROD:${codIntProd}`, 600000);
+      if (novo) criados++; else atualizados++;
+      upsertVinculo({
+        entidade: 'produto',
+        ewgest_id: entry.item.codigo,
+        codigo_integracao: codIntProd,
+        omie_id: omieProdId,
+        nome_referencia: entry.item.descricao,
+        status: 'sincronizado',
+        ultima_sync_em: nowIso,
+      });
+      enviados.push({ codigo: entry.item.codigo, grupo: entry.item.grupo, omie_id: omieProdId, call: entry.payload.call, ncm: entry.payload.param.ncm });
+    }
+    const msg = `Produtos sincronizados no OMIE: ${criados} criado(s), ${atualizados} atualizado(s)${lote.pendentesNcm.length ? ` · ${lote.pendentesNcm.length} item(ns) retido(s) sem NCM confirmado` : ''}.`;
+    addHist({ acao, direcao: 'ewgest_para_omie', status: 'sucesso', total_processados: lote.prontos.length, total_criados: criados, total_atualizados: atualizados, total_duplicados_ignorados: atualizados, total_erros: 0, mensagem: msg, detalhes: { endpoint: OMIE_ENDPOINTS.produtos, retidos_sem_ncm: lote.pendentesNcm.length } });
+    return { ok: true, mensagem: msg, enviados, pendentesNcm: lote.pendentesNcm, estado: next };
+  }
+
+  if (acao === 'enviar_pedido_venda') {
+    const vincCli = next.vinculos.find(v => v.entidade === 'cliente' && v.ewgest_id === obra.id);
+    const vincProj = next.vinculos.find(v => v.entidade === 'projeto' && v.ewgest_id === obra.id);
+    const codIntPv = codigoIntegracao('pedido_venda', `${obra.codigo || obra.id || 'OBRA'}-FAB`);
+    const vincPv = next.vinculos.find(v => v.entidade === 'pedido_venda' && v.codigo_integracao === codIntPv);
+    const req = buildPayloadPedidoVendaOmie(ctx, vincCli, vincProj, vincPv);
+    const novo = !vincPv?.omie_id;
+    const omiePvId = vincPv?.omie_id || simId(`PV:${codIntPv}`, 700000);
+    const numPv = `PV-${String(omiePvId).slice(-5)}`;
+    upsertVinculo({
+      entidade: 'pedido_venda',
+      ewgest_id: obra.id || codIntPv,
+      codigo_integracao: codIntPv,
+      omie_id: omiePvId,
+      documento_chave: numPv,
+      nome_referencia: `${numPv} · Fabricação (${req.param.det.length} esquadria(s))`,
+      status: 'sincronizado',
+      ultima_sync_em: nowIso,
+    });
+    if (!Array.isArray(next.pedidos_venda)) next.pedidos_venda = [];
+    const totalPv = arredondar2(req.param.det.reduce((acc, d) => acc + Number(d.produto.quantidade || 0) * Number(d.produto.valor_unitario || 0), 0));
+    const pvRec = {
+      codigo_pedido_integracao: codIntPv,
+      omie_codigo_pedido: omiePvId,
+      numero_pedido: numPv,
+      etapa: '10',
+      itens: req.param.det.length,
+      valor_total: totalPv,
+      faturamento_bloqueado: true,
+      enviado_em: nowIso,
+    };
+    const pvIdx = next.pedidos_venda.findIndex(x => x.codigo_pedido_integracao === codIntPv);
+    if (pvIdx >= 0) next.pedidos_venda[pvIdx] = pvRec;
+    else next.pedidos_venda.unshift(pvRec);
+    const msg = novo
+      ? `Pedido de Venda ${numPv} (Fabricação) enviado via IncluirPedido em etapa inicial (10), ${req.param.det.length} esquadria(s), sem faturar NF-e.`
+      : `Pedido de Venda ${numPv} (Fabricação) atualizado via AlterarPedido sem duplicidade (etapa 10, sem faturar NF-e).`;
+    addHist({ acao, direcao: 'ewgest_para_omie', status: 'sucesso', total_processados: 1, total_criados: novo ? 1 : 0, total_atualizados: novo ? 0 : 1, total_duplicados_ignorados: novo ? 0 : 1, total_erros: 0, mensagem: msg, detalhes: { endpoint: req.endpoint, call: req.call, codigo_pedido_integracao: codIntPv } });
+    return { ok: true, mensagem: msg, payload: req, omie_id: omiePvId, numero_pedido: numPv, estado: next };
+  }
+
+  if (acao === 'consultar_situacao_faturamentos') {
+    const osList = (next.ordens_servico || []).map(o => ({
+      tipo: 'Ordem de Serviço (Instalação)',
+      codigo_integracao: o.c_cod_int_os,
+      omie_id: o.omie_n_cod_os,
+      numero: o.omie_c_num_os,
+      etapa: o.etapa || '10',
+      status: 'Em aberto (etapa inicial — sem NFS-e)',
+      divergencia: null,
+    }));
+    const pvList = (next.pedidos_venda || []).map(p => ({
+      tipo: 'Pedido de Venda (Fabricação)',
+      codigo_integracao: p.codigo_pedido_integracao,
+      omie_id: p.omie_codigo_pedido,
+      numero: p.numero_pedido,
+      etapa: p.etapa || '10',
+      status: 'Em aberto (etapa inicial — sem NF-e)',
+      divergencia: null,
+    }));
+    const pcList = (next.pedidos_compra || []).map(pc => ({
+      tipo: 'Pedido de Compra',
+      omie_id: pc.omie_n_cod_ped,
+      numero: pc.numero_pedido,
+      fornecedor: pc.fornecedor_nome,
+      status: pc.status_omie || 'aberto',
+      previsao_entrega: pc.data_previsao || '',
+      valor_total: arredondar2((pc.valor_total_centavos || 0) / 100),
+    }));
+    const divergencias = [];
+    const conf = resumirConferenciaObraOmie(ctx);
+    if (conf.itensSemNcm > 0) {
+      divergencias.push(`${conf.itensSemNcm} item(ns) técnicos sem NCM fiscal confirmado (não enviados ao catálogo OMIE).`);
+    }
+    const msg = `Retorno OMIE conciliado: ${pvList.length} Pedido(s) de Venda, ${osList.length} OS(s), ${pcList.length} Pedido(s) de Compra e ${divergencias.length} divergência(s).`;
+    addHist({ acao, direcao: 'omie_para_ewgest', status: 'sucesso', total_processados: pvList.length + osList.length + pcList.length, total_criados: 0, total_atualizados: 0, total_duplicados_ignorados: 0, total_erros: 0, mensagem: msg });
+    return { ok: true, mensagem: msg, pedidos_venda: pvList, ordens_servico: osList, pedidos_compra: pcList, divergencias, estado: next };
+  }
+
   throw Error('Ação OMIE não suportada: ' + acao);
+}
+
+/**
+ * Consolida a conferência unificada da obra (compartilhada entre Planilhas Excel e API Direta)
+ * sem exigir redigitação de dados já cadastrados no EWGEST.
+ */
+export function resumirConferenciaObraOmie(ctx = {}) {
+  const obra = ctx?.obra || {};
+  const obraDados = ctx?.obraDados || {};
+  const diag = analisarProntidaoObra(ctx);
+  const materiais = montarMateriaisNecessariosObra(ctx);
+  const precByEsq = new Map((ctx?.precificacaoItens || []).map(p => [p.esquadria_id, p]));
+  let totalFab = 0;
+  let totalInst = 0;
+  for (const esq of (ctx?.esquadrias || [])) {
+    if (Number(esq.quantidade || 0) <= 0) continue;
+    const p = precByEsq.get(esq.id);
+    if (p) {
+      totalFab = arredondar2(totalFab + Number(p.fabricacao_centavos || 0) / 100);
+      totalInst = arredondar2(totalInst + Number(p.instalacao_centavos || 0) / 100);
+    }
+  }
+  const esquadrias = materiais.filter(m => m.grupo === 'Esquadria');
+  const perfis = materiais.filter(m => m.grupo === 'Perfil de Alumínio');
+  const acessorios = materiais.filter(m => m.grupo === 'Acessório');
+  const itensComNcm = materiais.filter(m => m.ncm_confirmado);
+  const itensSemNcm = materiais.filter(m => !m.ncm_confirmado);
+  const linhasPv = montarLinhasOmie('pedido_venda', ctx);
+  const linhasOs = montarLinhasOmie('ordem_servico', ctx);
+  return {
+    cliente: identificarClienteObra(obra, obraDados),
+    projeto: identificarProjetoObra(obra, obraDados),
+    esquadriasQtdTipos: esquadrias.length,
+    esquadriasQtdPecas: esquadrias.reduce((acc, e) => acc + Number(e.quantidade || 0), 0),
+    perfisQtdTipos: perfis.length,
+    acessoriosQtdTipos: acessorios.length,
+    totalFabricacao: totalFab,
+    totalInstalacao: totalInst,
+    totalContratado: arredondar2(totalFab + totalInst),
+    itensComNcm: itensComNcm.length,
+    itensSemNcm: itensSemNcm.length,
+    pendenciasCriticas: diag.resumo.pendenciasCriticas,
+    alertas: diag.resumo.alertas,
+    registrosEnvioApi: {
+      cliente: identificarClienteObra(obra, obraDados) ? 1 : 0,
+      projeto: obra.id ? 1 : 0,
+      produtosProntos: itensComNcm.length,
+      produtosRetidosNcm: itensSemNcm.length,
+      itensPedidoVenda: linhasPv.length,
+      itensOrdemServico: linhasOs.length,
+    },
+  };
+}
+
+/**
+ * Separa esquadrias, perfis e acessórios da obra em:
+ * - `prontos`: itens com NCM fiscal confirmado (8 dígitos) prontos para /geral/produtos/
+ * - `pendentesNcm`: itens sem NCM confirmado (retidos sem classificação genérica indevida)
+ */
+export function prepararLoteProdutosObraOmie(ctx = {}, vinculos = []) {
+  const materiais = montarMateriaisNecessariosObra(ctx);
+  const prontos = [];
+  const pendentesNcm = [];
+  const vistos = new Set();
+  for (const item of materiais) {
+    const cod = String(item.codigo_omie || item.codigo || '').trim();
+    if (!cod || vistos.has(cod)) continue;
+    vistos.add(cod);
+    if (!item.ncm_confirmado) {
+      pendentesNcm.push({ codigo: cod, grupo: item.grupo, descricao: item.descricao, motivo: 'Sem NCM fiscal confirmado (8 dígitos)' });
+      continue;
+    }
+    const codInt = codigoIntegracao('produto', cod);
+    const vinc = (vinculos || []).find(v => v.entidade === 'produto' && v.codigo_integracao === codInt) || null;
+    const payload = buildPayloadProdutoOmie(item, ctx?.configEmpresa || {}, vinc);
+    prontos.push({ item, payload });
+  }
+  return { prontos, pendentesNcm };
+}
+
+/**
+ * Monta payload oficial de Pedido de Venda (/produtos/pedido/) para Fabricação (NF-e / ICMS)
+ * a partir da mesma base de esquadrias/precificação das planilhas, sempre em etapa inicial '10' (sem faturar).
+ */
+export function buildPayloadPedidoVendaOmie(ctx = {}, vinculoCliente = null, vinculoProjeto = null, vinculoPedidoExistente = null) {
+  const obra = ctx?.obra || {};
+  const obraDados = ctx?.obraDados || {};
+  const configEmpresa = ctx?.configEmpresa || {};
+  const linhasPv = montarLinhasOmie('pedido_venda', ctx);
+  if (!linhasPv.length) {
+    throw Error('Nenhuma esquadria ou faturamento de fabricação encontrado para gerar Pedido de Venda.');
+  }
+  const codIntPv = vinculoPedidoExistente?.codigo_integracao || codigoIntegracao('pedido_venda', `${obra.codigo || obra.id || 'OBRA'}-FAB`);
+  const det = linhasPv.map((row, idx) => ({
+    ide: {
+      codigo_item_integracao: `${codIntPv}-IT${String(idx + 1).padStart(3, '0')}`.slice(0, 60),
+    },
+    produto: {
+      codigo: String(row.produto || `ESQ-${idx + 1}`).slice(0, 60),
+      descricao: String(row.observacoes || row.produto || 'Esquadria de alumínio').slice(0, 120),
+      unidade: String(row.unidade || configEmpresa.unidade_padrao || 'UN').toUpperCase().slice(0, 6),
+      quantidade: Number(row.quantidade || 1),
+      valor_unitario: arredondar2(row.preco_unitario || 0),
+    },
+  }));
+  const param = {
+    cabecalho: {
+      codigo_pedido_integracao: codIntPv,
+      codigo_cliente: vinculoCliente?.omie_id ? Number(vinculoCliente.omie_id) : 0,
+      data_previsao: linhasPv[0].previsao_faturamento || formatarDataBR(obra.prazo_previsto || new Date().toISOString().slice(0, 10)),
+      etapa: '10', // Trava permanente: pedido em etapa inicial, SEM faturar NF-e
+      quantidade_itens: det.length,
+      codigo_parcela: '000',
+    },
+    det,
+    informacoes_adicionais: {
+      codigo_categoria: String(linhasPv[0].categoria || configEmpresa.categoria_venda_padrao || '').trim(),
+      codProj: vinculoProjeto?.omie_id ? Number(vinculoProjeto.omie_id) : 0,
+      dados_adicionais_nf: `Obra ${identificarProjetoObra(obra, obraDados)}`.slice(0, 200),
+    },
+  };
+  if (vinculoPedidoExistente?.omie_id) {
+    param.cabecalho.codigo_pedido = Number(vinculoPedidoExistente.omie_id);
+    return { endpoint: OMIE_ENDPOINTS.pedidos_venda, call: 'AlterarPedido', param };
+  }
+  return { endpoint: OMIE_ENDPOINTS.pedidos_venda, call: 'IncluirPedido', param };
 }
 
 export function buildPayloadProdutoOmie(item = {}, configEmpresa = {}, vinculoExistente = null) {

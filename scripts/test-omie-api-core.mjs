@@ -145,10 +145,11 @@ const edgeCode = readFileSync(new URL('../supabase/functions/ewgest-omie/index.t
 assert.ok(edgeCode.includes('AES-GCM'), 'Edge Function deve usar AES-GCM para cifragem de credenciais');
 assert.ok(edgeCode.includes('ew_sessoes_unicas'), 'Edge Function deve validar sessão única');
 assert.ok(edgeCode.includes('ew_meu_nivel'), 'Edge Function deve validar permissões no servidor');
-assert.ok(edgeCode.includes('BLOCKED_OMIE_METHODS'), 'Edge Function deve manter lista de bloqueio fiscal');
+assert.ok(edgeCode.includes('BLOCKED_OMIE_METHODS') && edgeCode.includes("'ExcluirProduto'"), 'Edge Function deve manter lista de bloqueio fiscal incluindo ExcluirProduto');
 assert.ok(edgeCode.includes("cab.cEtapa = '10'"), 'Edge Function deve forçar etapa inicial 10 em OS');
 assert.ok(!edgeCode.includes('Access-Control-Allow-Origin\': \'*\''), 'CORS jamais pode ser wildcard *');
 assert.ok(edgeCode.includes("OMIE_LIBERAR_PRODUCAO") && edgeCode.includes('bloqueado_integridade'), 'Modo produção deve ficar bloqueado até liberação explícita (alerta de integridade)');
+assert.ok(edgeCode.includes('ConsultarProjeto') && edgeCode.includes('ConsultarOS') && edgeCode.includes('reconciliado_idempotente'), 'Edge Function deve consultar OMIE/vínculo local antes de incluir para impedir duplicidade após timeout no navegador');
 
 console.log('OK: test-omie-api-core validou builders oficiais OMIE, hard-guards fiscais, reconciliação anti-duplicidade, simulação completa e segurança da Edge Function.');
 
@@ -197,3 +198,84 @@ const exec2 = await executarFluxoComRecuperacao(etapas, async e => {
 assert.equal(exec2.ok, true);
 assert.deepEqual(executadasRetomada, ['projeto', 'compras', 'os'], 'Retomada deve pular etapas já concluídas sem duplicar');
 console.log('OK: buildPayloadProdutoOmie (NCM confirmado obrigatório) e ciclo completo com recuperação segura validados.');
+
+// 11. Comparativo integral API Direta x Planilhas Excel para a mesma obra fictícia + guards de servidor
+import { montarLinhasOmie } from '../assets/omie-xlsx.mjs';
+import {
+  buildPayloadPedidoVendaOmie,
+  prepararLoteProdutosObraOmie,
+  resumirConferenciaObraOmie,
+} from '../assets/omie-api-core.mjs';
+
+assert.ok(edgeCode.includes('comLockIdempotente') && edgeCode.includes('inFlightLocks'), 'Edge Function deve bloquear envios simultâneos da mesma chave');
+assert.ok(edgeCode.includes('ConsultarProduto') && edgeCode.includes('ConsultarPedido') && edgeCode.includes('consultar_situacao_faturamentos'), 'Edge Function deve suportar Produtos, Pedido de Venda e Retorno OMIE -> EWGEST com idempotência');
+
+const ctxComp = {
+  obra: { id: 'obra-comp-1', codigo: 'OB-COMP', nome: 'Residencial Comparativo', cliente: 'Construtora Beta', prazo_previsto: '2027-03-10' },
+  configEmpresa: { ncm_esquadria_padrao: '76101000', categoria_venda_padrao: 'Venda de Esquadrias', categoria_servico_padrao: 'Serviços de Instalação', local_estoque_padrao: 'Galpão 1' },
+  obraDados: { cliente_cnpj_cpf: '12.345.678/0001-99', cliente_razao_social: 'Construtora Beta Ltda' },
+  equivalencias: [
+    { tipo: 'perfil_produto', chave_ewgest: 'SU-001', valor_omie: 'Marco Suprema', codigo_omie: 'SU-001-PRETO', ncm: '76042920', unidade_omie: 'BARRA' },
+  ],
+  esquadrias: [
+    { id: 'e1', codigo: 'EA2', descricao: 'Janela 2F', quantidade: 4 },
+    { id: 'e2', codigo: 'EA5', descricao: 'Porta 3F', quantidade: 2 },
+  ],
+  precificacaoItens: [
+    { esquadria_id: 'e1', fabricacao_centavos: 800000, instalacao_centavos: 200000 },
+    { esquadria_id: 'e2', fabricacao_centavos: 1000000, instalacao_centavos: 300000 },
+  ],
+  materiaisObra: [
+    { tipo: 'perfil', perfil_id: 'p1', variacao_id: 'v1', quantidade_prevista: 20, unidade_prevista: 'BARRA' },
+    { tipo: 'acessorio', acessorio_id: 'a1', variacao_id: 'v2', quantidade_prevista: 16, unidade_prevista: 'UN' },
+  ],
+  perfis: [{ id: 'p1', codigo: 'SU-001', descricao: 'Marco Suprema' }],
+  acessorios: [{ id: 'a1', codigo: 'ROLD-10', descricao: 'Roldana' }],
+  variacoes: [
+    { id: 'v1', perfil_id: 'p1', tipo: 'perfil', cor: 'PRETO' },
+    { id: 'v2', acessorio_id: 'a1', tipo: 'acessorio', acabamento: 'INOX' },
+  ],
+  osDados: { referencia: 'INST-COMP', descricao: 'Instalação Residencial Comparativo', quantidade: 1, valor_unitario: 5000 },
+};
+
+const confUnificada = resumirConferenciaObraOmie(ctxComp);
+assert.equal(confUnificada.totalFabricacao, 18000);
+assert.equal(confUnificada.totalInstalacao, 5000);
+assert.equal(confUnificada.itensComNcm, 3, '2 esquadrias + 1 perfil com NCM confirmado');
+assert.equal(confUnificada.itensSemNcm, 1, '1 acessório sem NCM confirmado deve ficar retido');
+
+const linhasExcelPv = montarLinhasOmie('pedido_venda', ctxComp);
+const loteProdsApi = prepararLoteProdutosObraOmie(ctxComp, []);
+assert.equal(loteProdsApi.prontos.length, 3);
+assert.equal(loteProdsApi.pendentesNcm.length, 1);
+
+let stComp = {};
+stComp = executarSimulacaoOmie('cadastrar_cliente_obra', ctxComp, stComp).estado;
+stComp = executarSimulacaoOmie('cadastrar_obra_projeto', ctxComp, stComp).estado;
+const resProds = executarSimulacaoOmie('cadastrar_produtos_obra', ctxComp, stComp);
+stComp = resProds.estado;
+assert.equal(resProds.enviados.length, 3);
+assert.equal(resProds.pendentesNcm.length, 1);
+
+const resPv = executarSimulacaoOmie('enviar_pedido_venda', ctxComp, stComp);
+stComp = resPv.estado;
+assert.equal(resPv.payload.param.cabecalho.etapa, '10', 'Pedido de venda via API deve travar em etapa 10');
+assert.equal(resPv.payload.param.det.length, linhasExcelPv.length, 'API e Excel devem ter exatamente a mesma quantidade de itens de fabricação');
+assert.equal(
+  resPv.payload.param.det.reduce((a, d) => a + d.produto.quantidade * d.produto.valor_unitario, 0),
+  linhasExcelPv.reduce((a, r) => a + r.quantidade * r.preco_unitario, 0),
+  'Total financeiro de fabricação na API deve bater exatamente com a planilha Excel'
+);
+
+// Reenvio não pode duplicar
+const resPv2 = executarSimulacaoOmie('enviar_pedido_venda', ctxComp, stComp);
+stComp = resPv2.estado;
+assert.equal(stComp.pedidos_venda.length, 1, 'Reenvio de Pedido de Venda não pode duplicar');
+
+stComp = executarSimulacaoOmie('enviar_ordem_servico', ctxComp, stComp).estado;
+const ret = executarSimulacaoOmie('consultar_situacao_faturamentos', ctxComp, stComp);
+assert.equal(ret.pedidos_venda.length, 1);
+assert.equal(ret.ordens_servico.length, 1);
+assert.equal(ret.divergencias.length, 1, 'Retorno deve apontar divergência de 1 item sem NCM confirmado');
+console.log('OK: comparativo API x Excel, Pedido de Venda, Produtos, Retorno OMIE -> EWGEST e lock de concorrência validados.');
+
