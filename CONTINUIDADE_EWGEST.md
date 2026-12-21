@@ -7,11 +7,11 @@
 
 ## 1. Versão atual e identificação
 
-- **Versão da interface (`app.html`):** `v46.29.97`
-- **Branch de trabalho / PR:** `gemini/omie-fluxo-planilhas-api` (**PR #245** → `main`)
-- **Base anterior na `main`:** `50928fc` (`OMIE: solicitar dados apenas após escolher a operação (#244)`)
+- **Versão da interface (`app.html`):** `v46.29.98` (branch `gemini/omie-pacote-completo-zip` → `main`)
+- **Base anterior na `main`:** `87fbbad` (`v46.29.97`, PR #245, publicada no Cloudflare Pages com sucesso)
 - **PRs abertos paralelos:**
-  - **PR #240** (`gemini/fix-integridade-obra-reimportada` → `main`): proteção e auditoria de faturamentos em obras arquivadas e reimportadas (verificado: tinha conflito pontual em `assets/painel-gerencial.js`, tratado em separado para homologação).
+  - **PR #246** (`gemini/omie-idempotencia-homologacao` → `main`, commit `2893b15`): idempotência no servidor em `ewgest-omie` (`ConsultarProjeto`/`ConsultarOS` antes de incluir), `deno.json` das Edge Functions e guia `docs/IMPLANTACAO_EDGE_FUNCTIONS_OMIE.md` (37/37 checks aprovados).
+  - **PR #240** (`gemini/fix-integridade-obra-reimportada` → `main`, commit `90ade80`): revisão técnica concluída, `MERGEABLE / CLEAN`, 35/35 checks aprovados, aguardando homologação SQL em base de teste.
   - **PR #186** (`DRAFT` — bloqueio de segurança preservado) e trilha de homologação GVG (**PRs #190–#220**).
 
 ## 2. Arquitetura do sistema
@@ -23,23 +23,24 @@
   - **EWGEST:** obras, esquadrias, tipologias, importação CEM, perfis/acessórios, necessidade de materiais, compras/recebimentos, estoque físico, transferências entre galpões, liberação/produção, expedição/romaneios, instalação, indicadores gerenciais, relatórios e custos operacionais.
   - **OMIE:** financeiro transacional oficial, documentos fiscais (NF-e/NFS-e), pagamentos e recebimentos financeiros.
 
-## 3. Funcionalidades implementadas nesta entrega (Integração EWGEST × OMIE — v46.29.97)
+## 3. Funcionalidades implementadas nesta entrega (Integração EWGEST × OMIE — v46.29.98)
 
-1. **Fluxo guiado em 5 etapas claras** (`assets/omie-integracao.js` + `assets/omie-integracao.css`):
+1. **Pacote completo da obra na ordem oficial de importação no OMIE + Download ZIP (`assets/omie-xlsx.mjs`, `assets/omie-integracao.js`):**
+   - Ao selecionar a obra e abrir a aba Planilhas, a tela apresenta diretamente a tabela **`Pacote completo da obra — ordem oficial de importação no OMIE`** (`01` a `08`) com finalidade, natureza comercial/fiscal, contagem de linhas, download individual `.xlsx` e botão **"Baixar pacote completo da obra (.zip)"** (incluindo `00_LEIA_ME_ORDEM_IMPORTACAO.txt`):
+     - `01_Omie_Clientes_Fornecedores`: cliente da obra e fornecedores vinculados.
+     - `02_Omie_Produtos_Catalogo`: catálogo de esquadrias, perfis de alumínio e acessórios (sem misturar quantidades da obra e sem NCM genérico automático).
+     - `03_Omie_Pedido_Venda_Fabricacao`: fabricação de esquadrias (**NF-e / ICMS**) com códigos, descrições, quantidades e valores unitários contratados por esquadria.
+     - `04_Omie_Ordens_Servico_Instalacao`: instalação de esquadrias (**NFS-e / ISS**, modelo `v1.3.2`) detalhada por esquadria/categoria precificada no EWGEST (sem colapsar em 1 linha genérica nem exigir redigitação).
+     - `05_Omie_Remessa_Produto`: romaneios ativos da obra (quando existirem).
+     - `06_Omie_Contas_Receber`: somente faturamentos já emitidos.
+     - `07_Omie_Contas_Pagar`: somente notas/despesas já aprovadas (**necessidades de compras nunca são convertidas em Contas a Pagar**).
+     - `08_EWGEST_Necessidades_Materiais_e_Compras`: planilha técnico-operacional com 7 abas (`Resumo_Obra_Projeto`, `Esquadrias_Contratadas`, `Perfis_Aluminio`, `Acessorios`, `Necessidades_Compras`, `Compras_EWGEST`, `Pendencias_e_NCM`), explicitando a limitação oficial do OMIE (Projetos e Necessidades de Compras não possuem planilha oficial de importação) e o fluxo alternativo recomendado.
+2. **Fluxo guiado em 5 etapas claras e proteção contra travamentos (`assets/omie-integracao.js`):**
    - Stepper visual (`1. Obra e método` → `2. Conferência` → `3. Validação` → `4. Planilha Excel / Envio API` → `5. Confirmação`).
-   - Botão revisado para **"Conferir e seguir para próxima etapa"**, validando dados em memória e avançando suavemente para a geração/envio.
-2. **Proteção contra travamentos ("bolinha girando infinita") e duplicidades:**
-   - Controle real de cancelamento com `AbortController` (`iniciarOperacaoControlada`, `abortarTodasOperacoes`) e sequência monotônica (`opSeq`): ao estourar timeout, trocar de obra/sessão ou clicar em "Tentar novamente", a operação anterior é efetivamente abortada e qualquer resposta atrasada é descartada sem sobrescrever estado nem duplicar envio.
-   - `comTimeout` aplicado na carga da obra (15s por consulta / 20s global), na consulta real de demonstração (25s) e na geração de planilhas (20s).
-   - Barra de progresso `#omieProcessBar` exibindo exatamente qual etapa está em processamento, erro acionável e botão **"Tentar novamente"** (`#omieBtnRetry`).
-   - Trava anti-duplicidade (`state.exportBusy` / `state.syncBusy`) e caixa de confirmação efetiva `#omieConfirmBox` (nunca declara concluído sem confirmação real).
-3. **Formatação padronizada brasileira (`assets/omie-xlsx.mjs` + `assets/omie-integracao.js`):**
-   - `formatarCpfCnpj`, `formatarCep`, `formatarTelefoneBR`, `formatarMoedaBR` e `parseMoedaBR` aplicados na UI e normalizados tecnicamente para a API/XLSX do OMIE.
-4. **Planilhas oficiais Excel ampliadas com rigor fiscal e separação de domínios (sem inventar formatos):**
-   - **NCMs sem classificação genérica automática:** removidos quaisquer fallbacks genéricos (`76042100`, `83024100`, `76101000`). O sistema prioriza exclusivamente o NCM efetivamente cadastrado no item/equivalência (8 dígitos) e, para esquadrias, o padrão explicitamente configurado pela empresa. Itens sem NCM confirmado ficam com `ncm: ''`, `ncm_confirmado: false`, são sinalizados em `analisarProntidaoObra`, na aba `Materiais_Necessarios` (`NCM Confirmado` + `Status Fiscal NCM`) e bloqueados no envio via API (`buildPayloadProdutoOmie`).
-   - **Separação cadastro vs. obra:** `Omie_Produtos` exporta catálogo puro (sem misturar quantidade contratada da obra); `Omie_Pedidos_Venda` e `Omie_Ordens_Servico_v1_3_2` levam quantidades/valores contratados vinculados ao projeto/obra; `Materiais_Necessarios` e `Omie_Contas_Pagar` concentram necessidades de materiais e preparação de compras.
-   - `carregarDadosObra()` carrega `ew_cem_obras_materiais`, `ew_perfis`, `ew_acessorios` e `ew_materiais_variacoes` (isolados por `empresa_id` e `obra_id`).
-   - Painel de **arquivos separados exigidos pelo OMIE** (`resumirPacotePlanilhasOmie`) listando os 7 modelos oficiais (incluindo `Omie_Ordens_Servico_v1_3_2.xlsx` com `B6` e coluna `BF`).
+   - Botão **"Conferir e seguir para próxima etapa"**, barra `#omieProcessBar` com etapa ativa + **"Tentar novamente"**, `AbortController` real + `opSeq` nos timeouts, trava anti-duplicidade (`state.exportBusy`/`state.syncBusy`) e caixa `#omieConfirmBox`.
+3. **Formatação brasileira e rigor fiscal nos NCMs (`assets/omie-xlsx.mjs`, `assets/omie-api-core.mjs`):**
+   - `formatarCpfCnpj`, `formatarCep`, `formatarTelefoneBR`, `formatarMoedaBR` e `parseMoedaBR`.
+   - Zero NCM genérico automático: itens sem NCM cadastrado saem vazios e sinalizados como `"Sem NCM confirmado"`.
 5. **Correção do erro na integração automática via API OMIE:**
    - **Causa raiz identificada:** quando o Aplicativo Teste do OMIE ainda possui 0 clientes cadastrados, `ListarClientes` retorna HTTP 500 com `faultcode: "SOAP-ENV:Client-5113"` (`"Não existem registros para a página"`), o que antes gerava erro `502` tanto em `supabase/functions/ewgest-omie-consulta/consulta.mjs` quanto em `supabase/functions/ewgest-omie/index.ts`.
    - **Correções:**

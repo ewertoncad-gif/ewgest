@@ -50,6 +50,8 @@ jobs:
         run: node scripts/test-omie-api-core.mjs
       - name: Executar teste E2E Chromium — Planilhas OMIE
         run: node scripts/test-omie-integracao-browser.mjs
+      - name: Executar teste E2E Chromium — Pacote Completo e ZIP OMIE
+        run: node scripts/test-omie-pacote-browser.mjs
       - name: Executar teste E2E Chromium — API Direta OMIE
         run: node scripts/test-omie-api-browser.mjs
 

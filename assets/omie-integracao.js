@@ -18,11 +18,11 @@
   let corePromise = null;
   let apiCorePromise = null;
   const loadCore = () => {
-    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261221i');
+    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261221j');
     return corePromise;
   };
   const loadApiCore = () => {
-    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261221i');
+    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261221j');
     return apiCorePromise;
   };
 
@@ -250,7 +250,7 @@
 
     const [
       esquadrias, faturamentos, despesas, romaneios, fornecedores, locais, revisoes,
-      materiaisObra, perfis, acessorios, variacoes,
+      materiaisObra, perfis, acessorios, variacoes, comprasSolicitacoes, comprasPedidos,
     ] = await Promise.all([
       safeGet('esquadrias', { select: 'id,codigo,descricao,localizacao,largura_mm,altura_mm,quantidade,qtd_liberada,qtd_fabricada', empresa_id: eqEmp, obra_id: eqObra, limit: '2000' }),
       safeGet('ew_obra_faturamentos', { select: '*', empresa_id: eqEmp, obra_id: eqObra, order: 'criado_em.desc', limit: '1000' }),
@@ -263,6 +263,8 @@
       safeGet('ew_perfis', { select: 'id,codigo,descricao,fabricante,comprimento_comercial_mm', empresa_id: eqEmp, limit: '5000' }),
       safeGet('ew_acessorios', { select: 'id,codigo,descricao,fabricante,unidade_item', empresa_id: eqEmp, limit: '5000' }),
       safeGet('ew_materiais_variacoes', { select: 'id,perfil_id,acessorio_id,tipo,cor,acabamento', empresa_id: eqEmp, limit: '5000' }),
+      safeGet('ew_compras_solicitacoes', { select: 'id,numero,status,criado_em,observacoes', empresa_id: eqEmp, obra_id: eqObra, order: 'criado_em.desc', limit: '500' }),
+      safeGet('ew_compras_pedidos', { select: 'id,numero,status,criado_em,fornecedor_nome,observacoes', empresa_id: eqEmp, obra_id: eqObra, order: 'criado_em.desc', limit: '500' }),
     ]);
 
     const fatIds = faturamentos.map(f => f.id).filter(Boolean);
@@ -289,7 +291,19 @@
       perfis,
       acessorios,
       variacoes,
+      comprasSolicitacoes,
+      comprasPedidos,
     };
+  }
+
+  function templatesEmpresaMap() {
+    const out = {};
+    if (!state.companyId || !state.core?.OMIE_TIPOS) return out;
+    for (const tipoId of Object.keys(state.core.OMIE_TIPOS)) {
+      const rec = loadTemplateMem(state.companyId, tipoId);
+      if (rec) out[tipoId] = rec;
+    }
+    return out;
   }
 
   function contextoAtual() {
@@ -305,6 +319,7 @@
       return fd ? { ...fd, fornecedor_id: f.id } : null;
     }).filter(Boolean);
     return {
+      empresaNome: currentCompany?.nome || '',
       obra,
       configEmpresa: state.configEmpresa || {},
       obraDados: state.obraDados || {},
@@ -323,6 +338,8 @@
       perfis: d.perfis || [],
       acessorios: d.acessorios || [],
       variacoes: d.variacoes || [],
+      comprasSolicitacoes: d.comprasSolicitacoes || [],
+      comprasPedidos: d.comprasPedidos || [],
     };
   }
 
@@ -803,27 +820,95 @@
         </form>
       </div>
 
-      <div class="panel" id="omieGerarPlanilhaPanel">
-        <h3>Gerar planilha</h3>
-        <p class="hint">Use o modelo oficial do OMIE para manter o formato de importação. O OMIE exige arquivos separados por tipo de cadastro/operação (Clientes, Produtos com esquadrias/perfis/acessórios, Ordens de Serviço, Pedidos, Remessas, Contas a Receber e Contas a Pagar).</p>
-        ${state.core?.resumirPacotePlanilhasOmie ? `
-          <details class="omieDisclosure" style="margin-bottom:10px">
-            <summary>Ver arquivos separados exigidos pelo OMIE para esta obra (${state.core.montarMateriaisNecessariosObra(contextoAtual()).length} item(ns) técnicos entre esquadrias, perfis e acessórios)</summary>
-            <div class="omiePreviewWrap" style="margin-top:8px">
-              <table class="omieTable">
-                <thead><tr><th>Modelo oficial OMIE</th><th>Linhas</th><th>Prontidão</th><th>Ação</th></tr></thead>
+      <div class="panel" id="omiePacoteObraPanel">
+        <h3>Pacote completo da obra — ordem oficial de importação no OMIE</h3>
+        <p class="hint">
+          O OMIE exige arquivos separados por finalidade comercial/fiscal. Todos os dados já cadastrados no EWGEST (cliente, obra/projeto, esquadrias, valores contratados de fabricação e instalação, perfis, acessórios e necessidades de materiais) são aproveitados automaticamente.
+        </p>
+        ${(() => {
+          if (!state.core?.montarPacoteObraOmie) return '';
+          const pacote = state.core.montarPacoteObraOmie(contextoAtual(), templatesEmpresaMap());
+          const aplicaveis = pacote.itens.filter(i => i.aplicavel);
+          const qtdEsq = pacote.materiais.filter(m => m.grupo === 'Esquadria').length;
+          const qtdPerf = pacote.materiais.filter(m => m.grupo === 'Perfil de Alumínio').length;
+          const qtdAces = pacote.materiais.filter(m => m.grupo === 'Acessório').length;
+          const semNcm = pacote.diagnostico?.resumo?.itensSemNcmConfirmado || 0;
+          return `
+            <div class="omieActions" style="margin:10px 0 12px;align-items:center">
+              <button type="button" class="btn primary" id="omieBtnBaixarPacoteZip" ${(!podeExp || !aplicaveis.length) ? 'disabled' : ''}>
+                Baixar pacote completo da obra (.zip — ${aplicaveis.length} arquivo(s))
+              </button>
+              <span class="hint">
+                <strong>${qtdEsq}</strong> esquadria(s) · <strong>${qtdPerf}</strong> perfil(is) · <strong>${qtdAces}</strong> acessório(s)
+                ${semNcm ? ` · <strong style="color:#92400e">${semNcm} item(ns) sem NCM confirmado</strong>` : ''}
+              </span>
+            </div>
+            <div class="omiePreviewWrap">
+              <table class="omieTable" id="omiePacoteTable">
+                <thead>
+                  <tr>
+                    <th>Ordem</th>
+                    <th>Arquivo / Finalidade</th>
+                    <th>Natureza</th>
+                    <th>Linhas</th>
+                    <th>Status</th>
+                    <th>Ações</th>
+                  </tr>
+                </thead>
                 <tbody>
-                  ${state.core.resumirPacotePlanilhasOmie(contextoAtual()).map(p => `<tr>
-                    <td><strong>${esc(p.titulo)}</strong></td>
-                    <td>${p.linhas}</td>
-                    <td><span class="omieBadge ${p.pronto ? 'ok' : 'warn'}">${p.pronto ? 'Pronto' : `${p.bloqueios} pendência(s)`}</span></td>
-                    <td><button type="button" class="btn secondary" data-omie-switch-tipo="${esc(p.tipoId)}" ${p.tipoId === state.tipoId ? 'disabled' : ''}>${p.tipoId === state.tipoId ? 'Selecionado' : 'Selecionar'}</button></td>
-                  </tr>`).join('')}
+                  ${pacote.itens.map(item => {
+                    const badgeCls = !item.aplicavel
+                      ? 'warn'
+                      : (!item.suportadoOficialOmie
+                        ? 'info'
+                        : (item.temModeloOficialCarregado && item.pronto ? 'ok' : 'warn'));
+                    const badgeTxt = !item.aplicavel
+                      ? 'Sem lançamentos'
+                      : (!item.suportadoOficialOmie
+                        ? 'Apoio EWGEST (não importar)'
+                        : (item.temModeloOficialCarregado
+                          ? (item.pronto ? 'Modelo oficial pronto' : `${item.bloqueios} pendência(s)`)
+                          : (item.pronto ? 'Pronto (conferência)' : `${item.bloqueios} pendência(s)`)));
+                    return `
+                      <tr>
+                        <td><strong>${String(item.ordem).padStart(2, '0')}</strong></td>
+                        <td>
+                          <strong>${esc(item.titulo)}</strong>
+                          <div class="hint" style="margin-top:2px">${esc(item.finalidade)}</div>
+                          ${item.limitacao ? `<div class="hint" style="margin-top:2px;color:#92400e"><strong>Limitação OMIE:</strong> ${esc(item.limitacao)} ${esc(item.fluxoAlternativo || '')}</div>` : ''}
+                          ${!item.aplicavel && item.motivoVazio ? `<div class="hint" style="margin-top:2px">${esc(item.motivoVazio)}</div>` : ''}
+                        </td>
+                        <td>${esc(item.naturezaFiscal)}</td>
+                        <td>${item.linhas}</td>
+                        <td><span class="omieBadge ${badgeCls}">${esc(badgeTxt)}</span></td>
+                        <td>
+                          <div style="display:flex;gap:6px;flex-wrap:wrap">
+                            <button type="button" class="btn secondary" data-omie-baixar-item="${esc(item.tipoId)}" ${(!podeExp || !item.aplicavel) ? 'disabled' : ''}>
+                              Baixar .xlsx
+                            </button>
+                            ${item.suportadoOficialOmie ? `
+                              <button type="button" class="btn secondary" data-omie-switch-tipo="${esc(item.tipoId)}" ${item.tipoId === state.tipoId ? 'disabled' : ''}>
+                                ${item.tipoId === state.tipoId ? 'Selecionado' : 'Modelo oficial'}
+                              </button>
+                            ` : ''}
+                          </div>
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
                 </tbody>
               </table>
             </div>
-          </details>
-        ` : ''}
+            <p class="hint" style="margin-top:8px">
+              <strong>Transparência fiscal:</strong> Fabricação (produto/NF-e) sai em <em>03 — Pedido de Venda</em>; Instalação (serviço/NFS-e) sai em <em>04 — Ordem de Serviço (v1.3.2)</em>; necessidades de perfis/acessórios e compras saem no arquivo <em>08</em> e <strong>nunca</strong> são convertidas em Contas a Pagar automaticamente.
+            </p>
+          `;
+        })()}
+      </div>
+
+      <div class="panel" id="omieGerarPlanilhaPanel">
+        <h3>Injetar no modelo oficial OMIE (${esc(state.core?.OMIE_TIPOS?.[state.tipoId]?.titulo || state.tipoId)})</h3>
+        <p class="hint">Para importação direta no OMIE com formatação/proteção oficiais, carregue abaixo o arquivo original <strong>${esc(modeloNomeEsperado)}</strong> baixado do OMIE. Ao carregar, o arquivo oficial também entra automaticamente no download individual e no ZIP acima.</p>
         <div class="omieUploadBox">
           ${tpl ? `
             <div>
@@ -855,7 +940,7 @@
       </div>
 
       <details class="panel omieDisclosure">
-        <summary>Conferir linhas da planilha (${state.linhasPrevias.length})</summary>
+        <summary>Conferir linhas da planilha selecionada (${state.linhasPrevias.length})</summary>
         ${previewHtml}
       </details>
     `;
@@ -880,8 +965,9 @@
     for (const p of state.diagnostico?.pendencias || []) {
       if (p.severidade === 'CRITICA' && p.tipos?.includes(state.tipoId) && map[p.campo]) obrigatorios.add(map[p.campo]);
     }
+    const temInstPrec = (state.obraData?.precificacaoItens || []).some(p => Number(p.instalacao_centavos || 0) > 0);
     if (isOs && !(state.obraData?.faturamentos || []).some(f => f.status !== 'cancelado') &&
-        !state.itensOsManuais?.length) {
+        !temInstPrec && !state.itensOsManuais?.length) {
       obrigatorios.add('os_descricao_servico');
       obrigatorios.add('os_quantidade');
       obrigatorios.add('os_valor_unitario');
@@ -1540,6 +1626,79 @@
         render();
         setFeedback(msgErr, true);
       }
+    });
+
+    el('omieBtnBaixarPacoteZip')?.addEventListener('click', async () => {
+      if (state.exportBusy) return;
+      state.exportBusy = true;
+      state.confirmacao = null;
+      state.processo = { ativo: true, etapa: 'Gerando pacote completo da obra (.zip) na ordem oficial de importação no OMIE…', erro: null, retryFn: null };
+      render();
+      try {
+        if (!podeExportar()) throw Error('Sem permissão para exportar planilhas OMIE.');
+        const ctx = contextoAtual();
+        const templates = templatesEmpresaMap();
+        const out = await comTimeout(
+          state.core.gerarPacoteZipObraOmie(ctx, templates),
+          25000,
+          'Geração do pacote completo da obra (.zip)'
+        );
+        baixarBlob(out.blob, out.nomeZip);
+        await registrarLogExportacao('pacote_zip', out.nomeZip, out.arquivos);
+        descartarDadosSensiveisMemoria();
+        state.processo = null;
+        state.etapaValidada = false;
+        const msgOk = `Pacote "${out.nomeZip}" gerado com ${out.arquivos.length} arquivo(s) + guia 00_LEIA_ME_ORDEM_IMPORTACAO.txt. Dados sensíveis descartados automaticamente da memória.`;
+        state.confirmacao = { titulo: 'Pacote completo (.zip) confirmado', detalhe: msgOk, timestamp: new Date().toISOString() };
+        state.exportBusy = false;
+        render();
+        setFeedback(msgOk);
+      } catch (err) {
+        state.exportBusy = false;
+        const msgErr = err.message || String(err);
+        state.processo = { ativo: false, etapa: 'Falha ao gerar pacote completo (.zip)', erro: msgErr, retryFn: null };
+        render();
+        setFeedback(msgErr, true);
+      }
+    });
+
+    el('omieContent')?.querySelectorAll('[data-omie-baixar-item]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        if (state.exportBusy) return;
+        const tipoItem = btn.getAttribute('data-omie-baixar-item');
+        if (!tipoItem) return;
+        state.exportBusy = true;
+        state.confirmacao = null;
+        state.processo = { ativo: true, etapa: `Gerando arquivo individual (${tipoItem})…`, erro: null, retryFn: null };
+        render();
+        try {
+          if (!podeExportar()) throw Error('Sem permissão para exportar planilhas OMIE.');
+          const ctx = contextoAtual();
+          const templates = templatesEmpresaMap();
+          const pacote = state.core.montarPacoteObraOmie(ctx, templates);
+          const item = pacote.itens.find(i => i.tipoId === tipoItem);
+          if (!item || !item.aplicavel) throw Error(item?.motivoVazio || 'Arquivo sem registros para exportação.');
+          const out = await comTimeout(
+            state.core.gerarArquivoPacoteOmie(item, ctx, templates),
+            20000,
+            `Geração do arquivo ${item.titulo}`
+          );
+          baixarBlob(out.blob, out.nomeArquivo);
+          await registrarLogExportacao(out.modo, out.nomeArquivo, item.dados || []);
+          state.processo = null;
+          const msgOk = `Arquivo "${out.nomeArquivo}" gerado com ${out.linhas} linha(s) (${out.modo === 'oficial_omie' ? 'modelo oficial OMIE' : (out.modo === 'apoio_tecnico' ? 'apoio técnico/compras' : 'conferência')}).`;
+          state.confirmacao = { titulo: 'Download individual confirmado', detalhe: msgOk, timestamp: new Date().toISOString() };
+          state.exportBusy = false;
+          render();
+          setFeedback(msgOk);
+        } catch (err) {
+          state.exportBusy = false;
+          const msgErr = err.message || String(err);
+          state.processo = { ativo: false, etapa: 'Falha ao gerar arquivo individual', erro: msgErr, retryFn: null };
+          render();
+          setFeedback(msgErr, true);
+        }
+      });
     });
 
     el('omieObraDadosForm')?.addEventListener('submit', e => {
