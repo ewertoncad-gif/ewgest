@@ -133,9 +133,9 @@ try {
   await page.click('[data-omie-tab="geracao"]');
   await page.waitForSelector('#omiePacoteTable');
 
-  // 1. Verifica que a tabela do pacote exibe os 8 arquivos na ordem oficial (01 a 08)
+  // 1. Verifica que a tabela do pacote exibe os 10 arquivos na ordem oficial (01 a 10)
   const rowsCount = await page.locator('#omiePacoteTable tbody tr').count();
-  assert.equal(rowsCount, 8, 'Pacote da obra deve apresentar os 8 itens ordenados (01 a 08)');
+  assert.equal(rowsCount, 10, 'Pacote da obra deve apresentar os 10 itens ordenados (01 a 10)');
   const tableText = await page.locator('#omiePacoteObraPanel').textContent();
   assert.ok(tableText.includes('3 esquadria(s) · 2 perfil(is) · 2 acessório(s)'), 'Resumo deve mostrar esquadrias, perfis e acessórios');
   assert.ok(tableText.includes('Limitação OMIE:'), 'Interface deve informar claramente limitações oficiais do OMIE');
@@ -154,11 +154,11 @@ try {
     page.waitForEvent('download'),
     page.click('[data-omie-baixar-item="apoio_materiais_compras"]'),
   ]);
-  assert.ok(dlApoio.suggestedFilename().startsWith('08_EWGEST_Necessidades_Materiais_e_Compras_TESTE-TREINAMENTO'));
+  assert.ok(dlApoio.suggestedFilename().startsWith('10_EWGEST_Necessidades_Materiais_e_Compras_TESTE-TREINAMENTO'));
   const apoioFiles = await unzipAll(new Uint8Array(await streamToBuffer(dlApoio)));
   const apoioWb = dec(apoioFiles.get('xl/workbook.xml'));
   for (const aba of ['Resumo_Obra_Projeto', 'Esquadrias_Contratadas', 'Perfis_Aluminio', 'Acessorios', 'Necessidades_Compras', 'Compras_EWGEST', 'Pendencias_e_NCM']) {
-    assert.ok(apoioWb.includes(aba), `Arquivo 08 deve conter a aba ${aba}`);
+    assert.ok(apoioWb.includes(aba), `Arquivo 10 deve conter a aba ${aba}`);
   }
   const sheetEsq = dec(apoioFiles.get('xl/worksheets/sheet2.xml'));
   assert.ok(sheetEsq.includes('EA2') && sheetEsq.includes('EA5') && sheetEsq.includes('PA1'), 'Aba Esquadrias_Contratadas deve listar EA2, EA5 e PA1');
@@ -180,10 +180,11 @@ try {
   assert.ok(nomesNoZip.includes('00_LEIA_ME_ORDEM_IMPORTACAO.txt'), 'ZIP deve conter guia de ordem de importação');
   assert.ok(nomesNoZip.some(n => n.startsWith('01_Omie_Clientes_Fornecedores_')), 'ZIP deve conter 01 Clientes');
   assert.ok(nomesNoZip.some(n => n.startsWith('02_Omie_Produtos_Catalogo_')), 'ZIP deve conter 02 Produtos');
-  assert.ok(nomesNoZip.some(n => n.startsWith('03_Omie_Pedido_Venda_Fabricacao_')), 'ZIP deve conter 03 Pedido de Venda (Fabricação)');
-  assert.ok(nomesNoZip.some(n => n.startsWith('04_Omie_Ordens_Servico_Instalacao_')), 'ZIP deve conter 04 Ordens de Serviço (Instalação)');
-  assert.ok(!nomesNoZip.some(n => n.startsWith('07_Omie_Contas_Pagar_')), 'ZIP NÃO deve gerar Contas a Pagar a partir de necessidades de compras');
-  assert.ok(nomesNoZip.some(n => n.startsWith('08_EWGEST_Necessidades_Materiais_e_Compras_')), 'ZIP deve conter 08 Apoio Técnico/Compras');
+  assert.ok(nomesNoZip.some(n => n.startsWith('03_Omie_Servicos_Instalacao_')), 'ZIP deve conter 03 Serviços');
+  assert.ok(nomesNoZip.some(n => n.startsWith('04_Omie_Pedido_Venda_Fabricacao_')), 'ZIP deve conter 04 Pedido de Venda (Fabricação)');
+  assert.ok(nomesNoZip.some(n => n.startsWith('05_Omie_Ordens_Servico_Instalacao_')), 'ZIP deve conter 05 Ordens de Serviço (Instalação)');
+  assert.ok(!nomesNoZip.some(n => n.startsWith('09_Omie_Contas_Pagar_')), 'ZIP NÃO deve gerar Contas a Pagar a partir de necessidades de compras');
+  assert.ok(nomesNoZip.some(n => n.startsWith('10_EWGEST_Necessidades_Materiais_e_Compras_')), 'ZIP deve conter 10 Apoio Técnico/Compras');
 
   // Inspeciona conteúdo real de cada .xlsx dentro do ZIP (sheet1.xml = aba Dados_OMIE)
   const readSheet1 = async prefix => {
@@ -195,10 +196,10 @@ try {
   assert.ok(cliXml.includes('Construtora Horizonte Ltda') && cliXml.includes('12345678000199'), '01 Clientes deve conter cliente e CNPJ');
   const prodXml = await readSheet1('02_Omie_Produtos_Catalogo_');
   assert.ok(prodXml.includes('EA2') && prodXml.includes('SU-001-PRETO') && prodXml.includes('ROLD-10'), '02 Produtos deve conter esquadrias, perfis e acessórios');
-  const pvXml = await readSheet1('03_Omie_Pedido_Venda_Fabricacao_');
-  assert.ok(pvXml.includes('EA2') && pvXml.includes('EA5') && pvXml.includes('PA1') && pvXml.includes('2000') && pvXml.includes('4800'), '03 Pedido de Venda deve conter valores unitários de fabricação por esquadria (2000, 4800, 2800)');
-  const osXml = await readSheet1('04_Omie_Ordens_Servico_Instalacao_');
-  assert.ok(osXml.includes('EA2') && osXml.includes('EA5') && osXml.includes('PA1') && osXml.includes('500') && osXml.includes('1200') && osXml.includes('700'), '04 Ordens de Serviço deve detalhar instalação por esquadria (500, 1200, 700), nunca colapsar em 1 linha genérica');
+  const pvXml = await readSheet1('04_Omie_Pedido_Venda_Fabricacao_');
+  assert.ok(pvXml.includes('EA2') && pvXml.includes('EA5') && pvXml.includes('PA1') && pvXml.includes('2000') && pvXml.includes('4800'), '04 Pedido de Venda deve conter valores unitários de fabricação por esquadria (2000, 4800, 2800)');
+  const osXml = await readSheet1('05_Omie_Ordens_Servico_Instalacao_');
+  assert.ok(osXml.includes('EA2') && osXml.includes('EA5') && osXml.includes('PA1') && osXml.includes('500') && osXml.includes('1200') && osXml.includes('700'), '05 Ordens de Serviço deve detalhar instalação por esquadria (500, 1200, 700), nunca colapsar em 1 linha genérica');
 
   // 5. Verifica Card de Conferência Unificada e Fluxo de Sincronização Completa (6 etapas) via API no Chromium
   assert.ok((await page.locator('#omieConferenciaObraCard').textContent())?.includes('24.400,00'), 'Card de conferência deve exibir total de fabricação (R$ 24.400,00)');

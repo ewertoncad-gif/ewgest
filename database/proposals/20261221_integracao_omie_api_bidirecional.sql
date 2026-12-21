@@ -46,23 +46,31 @@ CREATE TABLE IF NOT EXISTS public.ew_omie_conexoes (
  atualizado_em timestamptz NOT NULL DEFAULT now()
 );
 
--- 3. Tabela universal de vínculos / equivalências de IDs EWGEST ↔ OMIE (controle estrito de duplicidade)
+-- 3. Tabela universal de vínculos / equivalências de IDs EWGEST ↔ OMIE (controle estrito de duplicidade e lock distribuído)
 CREATE TABLE IF NOT EXISTS public.ew_omie_vinculos (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  empresa_id uuid NOT NULL REFERENCES public.empresas(id) ON DELETE CASCADE,
- entidade text NOT NULL CHECK (entidade IN ('cliente', 'fornecedor', 'projeto', 'pedido_compra', 'ordem_servico')),
+ entidade text NOT NULL CHECK (entidade IN ('cliente', 'fornecedor', 'projeto', 'produto', 'pedido_venda', 'pedido_compra', 'ordem_servico')),
  ewgest_id text NOT NULL DEFAULT '',
  codigo_integracao text NOT NULL CHECK (char_length(btrim(codigo_integracao)) BETWEEN 1 AND 80),
  omie_id bigint,
  documento_chave text NOT NULL DEFAULT '',
  nome_referencia text NOT NULL DEFAULT '',
  payload_hash text NOT NULL DEFAULT '',
- status text NOT NULL DEFAULT 'sincronizado' CHECK (status IN ('sincronizado', 'pendente', 'erro')),
+ status text NOT NULL DEFAULT 'sincronizado' CHECK (status IN ('sincronizado', 'pendente', 'em_processamento', 'erro')),
  ultimo_erro text NOT NULL DEFAULT '',
  ultima_sync_em timestamptz NOT NULL DEFAULT now(),
  atualizado_por uuid,
  UNIQUE (empresa_id, entidade, codigo_integracao)
 );
+
+-- Compatibilidade idempotente caso a tabela já exista de revisão anterior
+ALTER TABLE public.ew_omie_vinculos DROP CONSTRAINT IF EXISTS ew_omie_vinculos_entidade_check;
+ALTER TABLE public.ew_omie_vinculos ADD CONSTRAINT ew_omie_vinculos_entidade_check
+ CHECK (entidade IN ('cliente', 'fornecedor', 'projeto', 'produto', 'pedido_venda', 'pedido_compra', 'ordem_servico'));
+ALTER TABLE public.ew_omie_vinculos DROP CONSTRAINT IF EXISTS ew_omie_vinculos_status_check;
+ALTER TABLE public.ew_omie_vinculos ADD CONSTRAINT ew_omie_vinculos_status_check
+ CHECK (status IN ('sincronizado', 'pendente', 'em_processamento', 'erro'));
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_ew_omie_vinculos_omie_id
  ON public.ew_omie_vinculos(empresa_id, entidade, omie_id)
@@ -274,5 +282,84 @@ $fn$;
 
 REVOKE ALL ON FUNCTION public.ew_omie_api_status_consultar(uuid, uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.ew_omie_api_status_consultar(uuid, uuid) TO authenticated;
+
+-- 9. Lock distribuído atômico no PostgreSQL (exclusão mútua real entre isolates da Edge Function).
+-- Usa INSERT ... ON CONFLICT DO UPDATE ... WHERE para garantir atomicidade no nível do banco:
+-- - Se o vínculo já está sincronizado com omie_id, retorna adquirido=false e existente_omie_id (preserva sem sobrescrever).
+-- - Se outra instância está em_processamento dentro do TTL, retorna adquirido=false e status_atual='em_processamento'.
+-- - Caso contrário, marca atomicamente status='em_processamento' e retorna adquirido=true.
+CREATE OR REPLACE FUNCTION public.ew_omie_adquirir_lock_distribuido(
+ p_empresa_id uuid,
+ p_entidade text,
+ p_codigo_integracao text,
+ p_ewgest_id text DEFAULT '',
+ p_user_id uuid DEFAULT NULL,
+ p_ttl_segundos integer DEFAULT 45,
+ p_permitir_atualizacao boolean DEFAULT false
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO ''
+AS $fn$
+DECLARE
+ v_ttl integer := LEAST(GREATEST(COALESCE(p_ttl_segundos, 45), 5), 300);
+ v_row public.ew_omie_vinculos%ROWTYPE;
+ v_atual public.ew_omie_vinculos%ROWTYPE;
+BEGIN
+ IF p_empresa_id IS NULL OR NULLIF(btrim(COALESCE(p_codigo_integracao, '')), '') IS NULL THEN
+  RAISE EXCEPTION 'empresa_id e codigo_integracao são obrigatórios.' USING ERRCODE = '22023';
+ END IF;
+
+ INSERT INTO public.ew_omie_vinculos(
+  empresa_id, entidade, ewgest_id, codigo_integracao, status, ultima_sync_em, atualizado_por
+ ) VALUES (
+  p_empresa_id, p_entidade, COALESCE(p_ewgest_id, ''), btrim(p_codigo_integracao), 'em_processamento', now(), p_user_id
+ )
+ ON CONFLICT (empresa_id, entidade, codigo_integracao) DO UPDATE SET
+  ewgest_id = COALESCE(NULLIF(EXCLUDED.ewgest_id, ''), public.ew_omie_vinculos.ewgest_id),
+  status = 'em_processamento',
+  ultima_sync_em = now(),
+  atualizado_por = COALESCE(EXCLUDED.atualizado_por, public.ew_omie_vinculos.atualizado_por)
+ WHERE (
+  public.ew_omie_vinculos.status <> 'em_processamento'
+  OR public.ew_omie_vinculos.ultima_sync_em < now() - make_interval(secs => v_ttl)
+ )
+ AND (
+  p_permitir_atualizacao = true
+  OR public.ew_omie_vinculos.status <> 'sincronizado'
+  OR public.ew_omie_vinculos.omie_id IS NULL
+ )
+ RETURNING * INTO v_row;
+
+ IF v_row.id IS NOT NULL THEN
+  RETURN jsonb_build_object(
+   'adquirido', true,
+   'existente_omie_id', v_row.omie_id,
+   'status_atual', v_row.status
+  );
+ END IF;
+
+ SELECT * INTO v_atual
+ FROM public.ew_omie_vinculos
+ WHERE empresa_id = p_empresa_id
+   AND entidade = p_entidade
+   AND codigo_integracao = btrim(p_codigo_integracao);
+
+ RETURN jsonb_build_object(
+  'adquirido', false,
+  'existente_omie_id', v_atual.omie_id,
+  'status_atual', COALESCE(v_atual.status, 'desconhecido')
+ );
+END;
+$fn$;
+
+REVOKE ALL ON FUNCTION public.ew_omie_adquirir_lock_distribuido(uuid, text, text, text, uuid, integer, boolean) FROM PUBLIC, anon, authenticated;
+DO $$
+BEGIN
+ IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+  GRANT EXECUTE ON FUNCTION public.ew_omie_adquirir_lock_distribuido(uuid, text, text, text, uuid, integer, boolean) TO service_role;
+ END IF;
+END $$;
 
 COMMIT;

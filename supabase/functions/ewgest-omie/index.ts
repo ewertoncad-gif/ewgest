@@ -42,60 +42,76 @@ const BLOCKED_OMIE_METHODS = new Set([
   'ExcluirPedCompra',
 ]);
 
-// Lock distribuído entre instâncias da Edge Function via registro persistente em ew_omie_vinculos
-// (complementado pelo lock em memória local). Evita corrida entre isolates e impede sobrescrita indevida em reenvios.
+// Lock distribuído atômico no PostgreSQL via RPC ew_omie_adquirir_lock_distribuido
+// (complementado pelo lock em memória local). Garante exclusão mútua real entre múltiplas instâncias da Edge Function
+// e impede sobrescrita indevida em reenvios idempotentes.
 const inFlightLocks = new Set<string>();
-const LOCK_TTL_MS = 45000;
+const LOCK_TTL_SEGUNDOS = 45;
 
 async function adquirirLockDistribuido(
   empresaId: string,
   entidade: string,
   codigoIntegracao: string,
   ewgestId: string,
-  userId: string
-): Promise<{ existenteOmieId: number | null; liberacao: () => Promise<void> }> {
+  userId: string,
+  permitirAtualizacao = false
+): Promise<{ existenteOmieId: number | null; preservadoSemSobrescrita: boolean; liberacao: (marcarErro?: string) => Promise<void> }> {
   const memKey = `${empresaId}:${entidade}:${codigoIntegracao}`;
   if (inFlightLocks.has(memKey)) {
     throw new Error('Operação idêntica já está em andamento nesta instância. Aguarde a conclusão para evitar duplicidade.');
   }
   inFlightLocks.add(memKey);
   try {
-    const { data: atual } = await admin
-      .from('ew_omie_vinculos')
-      .select('omie_id,status,ultima_sync_em')
-      .eq('empresa_id', empresaId)
-      .eq('entidade', entidade)
-      .eq('codigo_integracao', codigoIntegracao)
-      .maybeSingle();
+    const { data: lockRes, error: lockErr } = await admin.rpc('ew_omie_adquirir_lock_distribuido', {
+      p_empresa_id: empresaId,
+      p_entidade: entidade,
+      p_codigo_integracao: codigoIntegracao,
+      p_ewgest_id: ewgestId,
+      p_user_id: userId,
+      p_ttl_segundos: LOCK_TTL_SEGUNDOS,
+      p_permitir_atualizacao: permitirAtualizacao,
+    });
+    if (lockErr) {
+      throw new Error('Falha ao adquirir lock distribuído no banco de dados: ' + lockErr.message);
+    }
+    const adquirido = Boolean(lockRes?.adquirido);
+    const existenteOmieId = Number(lockRes?.existente_omie_id || 0) || null;
+    const statusAtual = String(lockRes?.status_atual || '');
 
-    if (atual?.status === 'em_processamento' && atual.ultima_sync_em) {
-      const idade = Date.now() - new Date(String(atual.ultima_sync_em)).getTime();
-      if (idade >= 0 && idade < LOCK_TTL_MS) {
-        inFlightLocks.delete(memKey);
-        throw new Error('Operação concorrente já em andamento em outra instância do servidor para esta chave de integração. Aguarde alguns segundos.');
+    if (!adquirido) {
+      if (statusAtual === 'sincronizado' && existenteOmieId && !permitirAtualizacao) {
+        return {
+          existenteOmieId,
+          preservadoSemSobrescrita: true,
+          liberacao: async () => { inFlightLocks.delete(memKey); },
+        };
       }
+      inFlightLocks.delete(memKey);
+      throw new Error('Operação concorrente já em andamento em outra instância do servidor para esta chave de integração. Aguarde alguns segundos.');
     }
-
-    if (Number(atual?.omie_id || 0) > 0 && atual?.status === 'sincronizado') {
-      return {
-        existenteOmieId: Number(atual.omie_id),
-        liberacao: async () => { inFlightLocks.delete(memKey); },
-      };
-    }
-
-    await admin.from('ew_omie_vinculos').upsert({
-      empresa_id: empresaId,
-      entidade,
-      ewgest_id: ewgestId,
-      codigo_integracao: codigoIntegracao,
-      status: 'em_processamento',
-      ultima_sync_em: new Date().toISOString(),
-      atualizado_por: userId,
-    }, { onConflict: 'empresa_id,entidade,codigo_integracao' });
 
     return {
-      existenteOmieId: Number(atual?.omie_id || 0) || null,
-      liberacao: async () => { inFlightLocks.delete(memKey); },
+      existenteOmieId,
+      preservadoSemSobrescrita: false,
+      liberacao: async (marcarErro?: string) => {
+        try {
+          if (marcarErro) {
+            await admin
+              .from('ew_omie_vinculos')
+              .update({
+                status: 'erro',
+                ultimo_erro: String(marcarErro).slice(0, 400),
+                ultima_sync_em: new Date().toISOString(),
+              })
+              .eq('empresa_id', empresaId)
+              .eq('entidade', entidade)
+              .eq('codigo_integracao', codigoIntegracao)
+              .eq('status', 'em_processamento');
+          }
+        } finally {
+          inFlightLocks.delete(memKey);
+        }
+      },
     };
   } catch (err) {
     inFlightLocks.delete(memKey);
@@ -748,7 +764,6 @@ Deno.serve(async req => {
 
     if (acao === 'enviar_ordem_servico') {
       if (!obraId) throw new Error('Informe obra_id.');
-      let callName = body.call === 'AlterarOS' ? 'AlterarOS' : 'IncluirOS';
       const payload = { ...(body.payload as Record<string, unknown>) };
       const cab = { ...((payload?.Cabecalho || {}) as Record<string, unknown>) };
       payload.Cabecalho = cab;
@@ -756,79 +771,98 @@ Deno.serve(async req => {
       if (!codIntOs) throw new Error('cCodIntOS obrigatório para controle anti-duplicidade.');
       // Garante etapa inicial sem faturamento/NFS-e
       cab.cEtapa = '10';
+      const permitirAtualizacao = body.permitir_atualizacao === true || body.call === 'AlterarOS';
 
-      // Idempotência no servidor: protege contra timeout/abort no navegador após envio já recebido pelo OMIE.
-      let reconciliadoIdempotente = false;
-      if (callName === 'IncluirOS') {
-        const { data: osLocal } = await admin
-          .from('ew_omie_ordens_servico_envios')
-          .select('omie_n_cod_os')
-          .eq('empresa_id', empresaId)
-          .eq('c_cod_int_os', codIntOs)
-          .maybeSingle();
-        if (Number(osLocal?.omie_n_cod_os || 0) > 0) {
-          cab.nCodOS = Number(osLocal!.omie_n_cod_os);
-          callName = 'AlterarOS';
-          reconciliadoIdempotente = true;
-        } else {
-          try {
-            const { data: consultaOs } = await callOmieApi('/servicos/os/', 'ConsultarOS', { cCodIntOS: codIntOs }, creds);
-            const cabRemoto = (consultaOs?.Cabecalho || {}) as Record<string, unknown>;
-            const omieOsRemoto = Number(cabRemoto.nCodOS || consultaOs?.nCodOS || 0);
-            if (omieOsRemoto > 0) {
-              cab.nCodOS = omieOsRemoto;
-              callName = 'AlterarOS';
-              reconciliadoIdempotente = true;
+      const lock = await adquirirLockDistribuido(empresaId, 'ordem_servico', codIntOs, obraId, user.id, permitirAtualizacao);
+      let errMsgLock: string | undefined;
+      try {
+        if (lock.preservadoSemSobrescrita && lock.existenteOmieId) {
+          const msg = `Ordem de Serviço já sincronizada no OMIE (ID ${lock.existenteOmieId}) preservada sem sobrescrita (reenvio idempotente).`;
+          await logSync({ operacaoId, empresaId, obraId, acao, direcao: 'ewgest_para_omie', modo, status: 'sucesso', processados: 1, duplicados: 1, mensagem: msg, userId: user.id });
+          return reply(200, { ok: true, mensagem: msg, omie_n_cod_os: lock.existenteOmieId, reconciliado_idempotente: true, preservado_sem_sobrescrita: true }, origin);
+        }
+
+        let callName = permitirAtualizacao && lock.existenteOmieId ? 'AlterarOS' : 'IncluirOS';
+        if (lock.existenteOmieId) cab.nCodOS = lock.existenteOmieId;
+
+        // Idempotência no servidor: protege contra timeout/abort no navegador após envio já recebido pelo OMIE.
+        let reconciliadoIdempotente = false;
+        if (callName === 'IncluirOS') {
+          const { data: osLocal } = await admin
+            .from('ew_omie_ordens_servico_envios')
+            .select('omie_n_cod_os')
+            .eq('empresa_id', empresaId)
+            .eq('c_cod_int_os', codIntOs)
+            .maybeSingle();
+          if (Number(osLocal?.omie_n_cod_os || 0) > 0) {
+            cab.nCodOS = Number(osLocal!.omie_n_cod_os);
+            callName = 'AlterarOS';
+            reconciliadoIdempotente = true;
+          } else {
+            try {
+              const { data: consultaOs } = await callOmieApi('/servicos/os/', 'ConsultarOS', { cCodIntOS: codIntOs }, creds);
+              const cabRemoto = (consultaOs?.Cabecalho || {}) as Record<string, unknown>;
+              const omieOsRemoto = Number(cabRemoto.nCodOS || consultaOs?.nCodOS || 0);
+              if (omieOsRemoto > 0) {
+                cab.nCodOS = omieOsRemoto;
+                callName = 'AlterarOS';
+                reconciliadoIdempotente = true;
+              }
+            } catch {
+              // Não encontrada no OMIE: segue com IncluirOS
             }
-          } catch {
-            // Não encontrada no OMIE: segue com IncluirOS
           }
         }
+
+        const { data, latency } = await callOmieApi('/servicos/os/', callName, payload, creds);
+        const omieOsId = Number(data.nCodOS || cab.nCodOS || 0);
+        const numOs = String(data.cNumOS || '');
+        const servs = Array.isArray(payload.ServicosPrestados) ? payload.ServicosPrestados : [];
+        const firstServ = (servs[0] || {}) as Record<string, unknown>;
+        const valorCent = Math.round(Number(firstServ.nQtde || 1) * Number(firstServ.nValUnit || 0) * 100);
+
+        await admin.from('ew_omie_ordens_servico_envios').upsert({
+          empresa_id: empresaId,
+          obra_id: obraId,
+          c_cod_int_os: codIntOs,
+          omie_n_cod_os: omieOsId || null,
+          omie_c_num_os: numOs,
+          etapa: '10',
+          valor_total_centavos: valorCent,
+          descricao_servico: String(firstServ.cDescServ || ''),
+          faturamento_bloqueado: true,
+          status: callName === 'AlterarOS' ? 'atualizada' : 'enviada',
+          mensagem_retorno: String(data.cDescStatus || 'OS enviada em etapa inicial (sem faturamento).'),
+          payload_resumo: { cCodIntOS: codIntOs, nCodOS: omieOsId, cNumOS: numOs, reconciliado_idempotente: reconciliadoIdempotente },
+          enviado_por: user.id,
+          atualizado_em: new Date().toISOString(),
+        }, { onConflict: 'empresa_id,c_cod_int_os' });
+
+        await admin.from('ew_omie_vinculos').upsert({
+          empresa_id: empresaId,
+          entidade: 'ordem_servico',
+          ewgest_id: obraId,
+          codigo_integracao: codIntOs,
+          omie_id: omieOsId || null,
+          documento_chave: numOs,
+          nome_referencia: `${numOs || codIntOs}`,
+          status: 'sincronizado',
+          ultimo_erro: '',
+          ultima_sync_em: new Date().toISOString(),
+          atualizado_por: user.id,
+        }, { onConflict: 'empresa_id,entidade,codigo_integracao' });
+
+        const msg = reconciliadoIdempotente
+          ? `Ordem de Serviço ${numOs || omieOsId} já existente no OMIE reconciliada sem duplicidade (etapa inicial, sem faturamento/NFS-e).`
+          : `Ordem de Serviço ${numOs || omieOsId} enviada ao OMIE em etapa inicial (sem faturamento/NFS-e).`;
+        await logSync({ operacaoId, empresaId, obraId, acao, direcao: 'ewgest_para_omie', modo, status: 'sucesso', processados: 1, criados: callName === 'IncluirOS' ? 1 : 0, atualizados: callName === 'AlterarOS' ? 1 : 0, duplicados: reconciliadoIdempotente ? 1 : 0, mensagem: msg, latenciaMs: latency, userId: user.id });
+        return reply(200, { ok: true, mensagem: msg, omie_n_cod_os: omieOsId, omie_c_num_os: numOs, reconciliado_idempotente: reconciliadoIdempotente }, origin);
+      } catch (e) {
+        errMsgLock = e instanceof Error ? e.message : String(e);
+        throw e;
+      } finally {
+        await lock.liberacao(errMsgLock);
       }
-
-      const { data, latency } = await callOmieApi('/servicos/os/', callName, payload, creds);
-      const omieOsId = Number(data.nCodOS || cab.nCodOS || 0);
-      const numOs = String(data.cNumOS || '');
-      const servs = Array.isArray(payload.ServicosPrestados) ? payload.ServicosPrestados : [];
-      const firstServ = (servs[0] || {}) as Record<string, unknown>;
-      const valorCent = Math.round(Number(firstServ.nQtde || 1) * Number(firstServ.nValUnit || 0) * 100);
-
-      await admin.from('ew_omie_ordens_servico_envios').upsert({
-        empresa_id: empresaId,
-        obra_id: obraId,
-        c_cod_int_os: codIntOs,
-        omie_n_cod_os: omieOsId || null,
-        omie_c_num_os: numOs,
-        etapa: '10',
-        valor_total_centavos: valorCent,
-        descricao_servico: String(firstServ.cDescServ || ''),
-        faturamento_bloqueado: true,
-        status: callName === 'AlterarOS' ? 'atualizada' : 'enviada',
-        mensagem_retorno: String(data.cDescStatus || 'OS enviada em etapa inicial (sem faturamento).'),
-        payload_resumo: { cCodIntOS: codIntOs, nCodOS: omieOsId, cNumOS: numOs, reconciliado_idempotente: reconciliadoIdempotente },
-        enviado_por: user.id,
-        atualizado_em: new Date().toISOString(),
-      }, { onConflict: 'empresa_id,c_cod_int_os' });
-
-      await admin.from('ew_omie_vinculos').upsert({
-        empresa_id: empresaId,
-        entidade: 'ordem_servico',
-        ewgest_id: obraId,
-        codigo_integracao: codIntOs,
-        omie_id: omieOsId || null,
-        documento_chave: numOs,
-        nome_referencia: `${numOs || codIntOs}`,
-        status: 'sincronizado',
-        ultimo_erro: '',
-        ultima_sync_em: new Date().toISOString(),
-        atualizado_por: user.id,
-      }, { onConflict: 'empresa_id,entidade,codigo_integracao' });
-
-      const msg = reconciliadoIdempotente
-        ? `Ordem de Serviço ${numOs || omieOsId} já existente no OMIE reconciliada sem duplicidade (etapa inicial, sem faturamento/NFS-e).`
-        : `Ordem de Serviço ${numOs || omieOsId} enviada ao OMIE em etapa inicial (sem faturamento/NFS-e).`;
-      await logSync({ operacaoId, empresaId, obraId, acao, direcao: 'ewgest_para_omie', modo, status: 'sucesso', processados: 1, criados: callName === 'IncluirOS' ? 1 : 0, atualizados: callName === 'AlterarOS' ? 1 : 0, duplicados: reconciliadoIdempotente ? 1 : 0, mensagem: msg, latenciaMs: latency, userId: user.id });
-      return reply(200, { ok: true, mensagem: msg, omie_n_cod_os: omieOsId, omie_c_num_os: numOs, reconciliado_idempotente: reconciliadoIdempotente }, origin);
     }
 
     if (acao === 'cadastrar_produtos_obra') {
@@ -912,10 +946,11 @@ Deno.serve(async req => {
       // Trava permanente: pedido em etapa inicial, sem faturar NF-e
       cab.etapa = '10';
       const permitirAtualizacao = body.permitir_atualizacao === true || body.call === 'AlterarPedido';
-      const lock = await adquirirLockDistribuido(empresaId, 'pedido_venda', codIntPv, obraId, user.id);
+      const lock = await adquirirLockDistribuido(empresaId, 'pedido_venda', codIntPv, obraId, user.id, permitirAtualizacao);
+      let errMsgLock: string | undefined;
       try {
         // Se já existe vínculo sincronizado e não houve pedido explícito de atualização, preserva sem sobrescrever!
-        if (lock.existenteOmieId && !permitirAtualizacao) {
+        if (lock.preservadoSemSobrescrita && lock.existenteOmieId) {
           const msg = `Pedido de Venda já sincronizado no OMIE (ID ${lock.existenteOmieId}) preservado sem sobrescrita (reenvio idempotente).`;
           await logSync({ operacaoId, empresaId, obraId, acao, direcao: 'ewgest_para_omie', modo, status: 'sucesso', processados: 1, duplicados: 1, mensagem: msg, userId: user.id });
           return reply(200, { ok: true, mensagem: msg, omie_codigo_pedido: lock.existenteOmieId, reconciliado_idempotente: true, preservado_sem_sobrescrita: true }, origin);
@@ -969,8 +1004,11 @@ Deno.serve(async req => {
           : `Pedido de Venda ${numPv || omiePvId} enviado ao OMIE em etapa inicial (10, sem NF-e).`;
         await logSync({ operacaoId, empresaId, obraId, acao, direcao: 'ewgest_para_omie', modo, status: 'sucesso', processados: 1, criados: callName === 'IncluirPedido' ? 1 : 0, atualizados: callName === 'AlterarPedido' ? 1 : 0, duplicados: reconciliadoIdempotente ? 1 : 0, mensagem: msg, latenciaMs: latency, userId: user.id });
         return reply(200, { ok: true, mensagem: msg, omie_codigo_pedido: omiePvId, numero_pedido: numPv, reconciliado_idempotente: reconciliadoIdempotente }, origin);
+      } catch (e) {
+        errMsgLock = e instanceof Error ? e.message : String(e);
+        throw e;
       } finally {
-        await lock.liberacao();
+        await lock.liberacao(errMsgLock);
       }
     }
 

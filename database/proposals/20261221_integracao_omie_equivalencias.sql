@@ -41,8 +41,8 @@ CREATE TABLE IF NOT EXISTS public.ew_omie_config_empresa (
  categoria_despesa_padrao text NOT NULL DEFAULT '',
  codigo_produto_fabricacao text NOT NULL DEFAULT '',
  codigo_produto_instalacao text NOT NULL DEFAULT '',
- ncm_esquadria_padrao text NOT NULL DEFAULT '76101000',
- origem_mercadoria_padrao text NOT NULL DEFAULT '0 - Nacional',
+ ncm_esquadria_padrao text NOT NULL DEFAULT '',
+ origem_mercadoria_padrao text NOT NULL DEFAULT '',
  cfop_venda_interna text NOT NULL DEFAULT '',
  cfop_venda_interestadual text NOT NULL DEFAULT '',
  cfop_remessa text NOT NULL DEFAULT '',
@@ -79,7 +79,7 @@ CREATE TABLE IF NOT EXISTS public.ew_omie_equivalencias (
  UNIQUE (empresa_id, tipo, chave_ewgest)
 );
 
--- 4. Trilha imutável de auditoria das exportações OMIE (inclui ordem_servico / Omie_Ordens_Servico_v1_3_2.xlsx)
+-- 4. Trilha imutável de auditoria das exportações OMIE (inclui ordem_servico, servicos e pedido_compra)
 CREATE TABLE IF NOT EXISTS public.ew_omie_exportacoes_log (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  operacao_id uuid NOT NULL,
@@ -87,11 +87,13 @@ CREATE TABLE IF NOT EXISTS public.ew_omie_exportacoes_log (
  obra_id uuid NOT NULL REFERENCES public.obras(id) ON DELETE CASCADE,
  tipo_planilha text NOT NULL CHECK (tipo_planilha IN (
   'pedido_venda',
+  'pedido_compra',
   'remessa_produto',
   'contas_receber',
   'contas_pagar',
   'clientes_fornecedores',
   'produtos',
+  'servicos',
   'ordem_servico'
  )),
  modo_geracao text NOT NULL CHECK (modo_geracao IN ('modelo_oficial', 'conferencia')),
@@ -239,8 +241,8 @@ BEGIN
   left(btrim(COALESCE(p_config->>'categoria_despesa_padrao', '')), 120),
   left(btrim(COALESCE(p_config->>'codigo_produto_fabricacao', '')), 60),
   left(btrim(COALESCE(p_config->>'codigo_produto_instalacao', '')), 60),
-  left(btrim(COALESCE(NULLIF(p_config->>'ncm_esquadria_padrao', ''), '76101000')), 16),
-  left(btrim(COALESCE(NULLIF(p_config->>'origem_mercadoria_padrao', ''), '0 - Nacional')), 60),
+  left(btrim(COALESCE(p_config->>'ncm_esquadria_padrao', '')), 16),
+  left(btrim(COALESCE(p_config->>'origem_mercadoria_padrao', '')), 60),
   left(btrim(COALESCE(p_config->>'cfop_venda_interna', '')), 12),
   left(btrim(COALESCE(p_config->>'cfop_venda_interestadual', '')), 12),
   left(btrim(COALESCE(p_config->>'cfop_remessa', '')), 12),

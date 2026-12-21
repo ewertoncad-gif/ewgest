@@ -9,6 +9,7 @@ on:
       - 'assets/omie-*.mjs'
       - 'assets/omie-*.js'
       - 'assets/omie-*.css'
+      - 'assets/omie-templates/**'
       - 'supabase/functions/ewgest-omie/**'
       - 'database/proposals/*omie*.sql'
       - 'scripts/test-omie-*'
@@ -20,6 +21,7 @@ on:
       - 'assets/omie-*.mjs'
       - 'assets/omie-*.js'
       - 'assets/omie-*.css'
+      - 'assets/omie-templates/**'
       - 'supabase/functions/ewgest-omie/**'
       - 'database/proposals/*omie*.sql'
       - 'scripts/test-omie-*'
@@ -46,6 +48,8 @@ jobs:
         run: node scripts/test-assets-integridade.mjs
       - name: Executar testes unitários OpenXML OMIE (Planilhas)
         run: node scripts/test-omie-xlsx.mjs
+      - name: Executar testes nos 5 modelos oficiais reais do OMIE (incl. multi-seção PV/PC)
+        run: node scripts/test-omie-modelos-reais.mjs
       - name: Executar testes unitários API Direta OMIE e Edge Function
         run: node scripts/test-omie-api-core.mjs
       - name: Executar teste E2E Chromium — Planilhas OMIE

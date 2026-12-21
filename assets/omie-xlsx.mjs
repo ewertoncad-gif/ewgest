@@ -7,16 +7,46 @@ const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships
 const PKG = 'http://schemas.openxmlformats.org/package/2006/relationships';
 const MAX_XLSX_BYTES = 20 * 1024 * 1024;
 
+// Modelos oficiais originais do OMIE embutidos no repositório (preservam abas ocultas, proteções e validações).
+// Omie_Produtos_v1_9_9.xlsx permanece pendente (excedeu limite de anexo; não inventar estrutura — usar carga manual).
+export const OMIE_MODELOS_EMBUTIDOS = {
+  clientes_fornecedores: {
+    arquivo: 'Omie_Clientes_Fornecedores_v1_5_19.xlsx',
+    url: '/assets/omie-templates/Omie_Clientes_Fornecedores_v1_5_19.xlsx',
+  },
+  servicos: {
+    arquivo: 'Omie_Servicos_v1_1_0.xlsx',
+    url: '/assets/omie-templates/Omie_Servicos_v1_1_0.xlsx',
+  },
+  pedido_venda: {
+    arquivo: 'Omie_Pedido_Venda_v1_3_9.xlsx',
+    url: '/assets/omie-templates/Omie_Pedido_Venda_v1_3_9.xlsx',
+  },
+  ordem_servico: {
+    arquivo: 'Omie_Ordens_Servico_v1_3_2.xlsx',
+    url: '/assets/omie-templates/Omie_Ordens_Servico_v1_3_2.xlsx',
+  },
+  pedido_compra: {
+    arquivo: 'Omie_Pedido_Compra_v1_1_3.xlsx',
+    url: '/assets/omie-templates/Omie_Pedido_Compra_v1_1_3.xlsx',
+  },
+  produtos: null,
+};
+
 export const OMIE_TIPOS = {
   pedido_venda: {
     id: 'pedido_venda',
-    titulo: 'Pedido de Venda (Vendas e NF-e)',
+    titulo: 'Pedido de Venda — Omie_Pedido_Venda_v1_3_9.xlsx (Fabricação / NF-e)',
+    modeloOficial: 'Omie_Pedido_Venda_v1_3_9.xlsx',
     abaPreferida: ['omie_pedido_venda', 'pedido_venda', 'pedidos', 'vendas'],
+    camposCabecalho: ['codigo_integracao', 'cliente', 'previsao_faturamento', 'categoria', 'numero_parcelas', 'vendedor', 'projeto', 'conta_corrente', 'numero_pedido', 'observacoes'],
+    camposItens: ['codigo_integracao_item', 'produto', 'local_estoque', 'quantidade', 'preco_unitario', 'valor_desconto', 'categoria_item', 'dados_adicionais_nf', 'observacoes_item'],
     campos: [
+      { key: 'codigo_integracao', label: 'Código de Integração', obrigatorio: false, tipo: 'texto', aliases: ['codigo de integracao', 'codigo integracao'] },
       { key: 'cliente', label: 'Cliente (Razão Social, Nome Fantasia, CNPJ ou CPF)', obrigatorio: true, tipo: 'texto', aliases: ['cliente', 'cliente razao social nome fantasia cnpj ou cpf', 'razao social nome fantasia cnpj ou cpf', 'cnpj cpf cliente'] },
       { key: 'previsao_faturamento', label: 'Previsão de Faturamento', obrigatorio: true, tipo: 'data', aliases: ['previsao de faturamento', 'data de previsao', 'previsao faturamento'] },
       { key: 'categoria', label: 'Categoria', obrigatorio: true, tipo: 'texto', aliases: ['categoria', 'categoria do pedido'] },
-      { key: 'numero_parcelas', label: 'Número de Parcelas', obrigatorio: true, tipo: 'inteiro', aliases: ['numero de parcelas', 'parcelas', 'qtd parcelas', 'quantidade de parcelas'] },
+      { key: 'numero_parcelas', label: 'Número de Parcelas', obrigatorio: true, tipo: 'texto', aliases: ['numero de parcelas', 'parcelas', 'qtd parcelas', 'quantidade de parcelas'] },
       { key: 'produto', label: 'Produto (Código ou Descrição)', obrigatorio: true, tipo: 'texto', aliases: ['produto', 'produto codigo ou descricao', 'codigo do produto', 'codigo produto'] },
       { key: 'local_estoque', label: 'Local de Estoque (Código ou Descrição)', obrigatorio: true, tipo: 'texto', aliases: ['local de estoque', 'local de estoque codigo ou descricao', 'estoque'] },
       { key: 'quantidade', label: 'Quantidade', obrigatorio: true, tipo: 'numero', aliases: ['quantidade', 'qtd'] },
@@ -24,13 +54,45 @@ export const OMIE_TIPOS = {
       { key: 'valor_desconto', label: 'Valor do Desconto', obrigatorio: true, tipo: 'moeda', aliases: ['valor do desconto', 'desconto'] },
       { key: 'categoria_item', label: 'Categoria do Item', obrigatorio: true, tipo: 'texto', aliases: ['categoria do item', 'categoria item'] },
       { key: 'conta_corrente', label: 'Conta Corrente', obrigatorio: false, tipo: 'texto', aliases: ['conta corrente', 'nome da conta'] },
-      { key: 'numero_pedido', label: 'Número do Pedido do Cliente', obrigatorio: false, tipo: 'texto', aliases: ['numero do pedido do cliente', 'numero do pedido', 'pedido do cliente', 'numero pedido'] },
+      { key: 'numero_pedido', label: 'Nº do Pedido do Cliente', obrigatorio: false, tipo: 'texto', aliases: ['n do pedido do cliente', 'numero do pedido do cliente', 'numero do pedido', 'pedido do cliente', 'numero pedido'] },
       { key: 'projeto', label: 'Projeto', obrigatorio: false, tipo: 'texto', aliases: ['projeto', 'nome do projeto'] },
       { key: 'departamento', label: 'Departamento', obrigatorio: false, tipo: 'texto', aliases: ['departamento', 'departamento 100'] },
       { key: 'vendedor', label: 'Vendedor', obrigatorio: false, tipo: 'texto', aliases: ['vendedor'] },
       { key: 'cfop', label: 'CFOP', obrigatorio: false, tipo: 'texto', aliases: ['cfop'] },
       { key: 'unidade', label: 'Unidade', obrigatorio: false, tipo: 'texto', aliases: ['unidade', 'unidade comercial'] },
-      { key: 'observacoes', label: 'Observações', obrigatorio: false, tipo: 'texto', aliases: ['observacoes', 'observacoes da venda', 'dados adicionais', 'informacoes adicionais'] },
+      { key: 'dados_adicionais_nf', label: 'Informações para a Nota Fiscal', obrigatorio: false, tipo: 'texto', aliases: ['informacoes para a nota fiscal', 'dados adicionais para a nota fiscal', 'dados adicionais nf'] },
+      { key: 'codigo_integracao_item', label: 'Código de Integração do Item', obrigatorio: false, tipo: 'texto', aliases: ['codigo de integracao do item', 'codigo de integracao'] },
+      { key: 'observacoes', label: 'Observações do Pedido', obrigatorio: false, tipo: 'texto', aliases: ['observacoes do pedido', 'observacoes', 'observacoes da venda', 'dados adicionais', 'informacoes adicionais'] },
+      { key: 'observacoes_item', label: 'Observações do Item', obrigatorio: false, tipo: 'texto', aliases: ['observacoes do item'] },
+    ],
+  },
+  pedido_compra: {
+    id: 'pedido_compra',
+    titulo: 'Pedido de Compra — Omie_Pedido_Compra_v1_1_3.xlsx (Somente Pedidos Aprovados)',
+    modeloOficial: 'Omie_Pedido_Compra_v1_1_3.xlsx',
+    abaPreferida: ['omie_pedido_compra', 'pedido_compra', 'compras'],
+    camposCabecalho: ['codigo_integracao', 'fornecedor', 'previsao_entrega', 'categoria', 'numero_parcelas', 'comprador', 'projeto', 'conta_corrente', 'numero_pedido', 'contato', 'observacoes', 'observacao_interna'],
+    camposItens: ['codigo_integracao_item', 'produto', 'local_estoque', 'quantidade', 'preco_unitario', 'valor_desconto', 'observacoes_item'],
+    campos: [
+      { key: 'codigo_integracao', label: 'Código de Integração', obrigatorio: false, tipo: 'texto', aliases: ['codigo de integracao', 'codigo integracao'] },
+      { key: 'fornecedor', label: 'Fornecedor (Razão Social, Nome Fantasia, CNPJ ou CPF)', obrigatorio: true, tipo: 'texto', aliases: ['fornecedor', 'fornecedor razao social nome fantasia cnpj ou cpf', 'razao social nome fantasia cnpj ou cpf'] },
+      { key: 'previsao_entrega', label: 'Previsão de Entrega', obrigatorio: true, tipo: 'data', aliases: ['previsao de entrega', 'data de previsao'] },
+      { key: 'categoria', label: 'Categoria de Compra', obrigatorio: true, tipo: 'texto', aliases: ['categoria de compra', 'categoria'] },
+      { key: 'numero_parcelas', label: 'Número de Parcelas', obrigatorio: true, tipo: 'texto', aliases: ['numero de parcelas', 'parcelas', 'condicao de pagamento'] },
+      { key: 'comprador', label: 'Comprador', obrigatorio: false, tipo: 'texto', aliases: ['comprador'] },
+      { key: 'projeto', label: 'Projeto', obrigatorio: false, tipo: 'texto', aliases: ['projeto', 'nome do projeto'] },
+      { key: 'conta_corrente', label: 'Conta Corrente', obrigatorio: true, tipo: 'texto', aliases: ['conta corrente', 'nome da conta'] },
+      { key: 'numero_pedido', label: 'Nº do Pedido do Fornecedor', obrigatorio: false, tipo: 'texto', aliases: ['n do pedido do fornecedor', 'numero do pedido do fornecedor', 'numero do pedido'] },
+      { key: 'contato', label: 'Contato', obrigatorio: false, tipo: 'texto', aliases: ['contato'] },
+      { key: 'observacoes', label: 'Observações do Pedido', obrigatorio: false, tipo: 'texto', aliases: ['observacoes do pedido', 'observacoes'] },
+      { key: 'observacao_interna', label: 'Observação Interna', obrigatorio: false, tipo: 'texto', aliases: ['observacao interna'] },
+      { key: 'codigo_integracao_item', label: 'Código de Integração do Item', obrigatorio: false, tipo: 'texto', aliases: ['codigo de integracao do item', 'codigo de integracao'] },
+      { key: 'produto', label: 'Produto (Código ou Descrição)', obrigatorio: true, tipo: 'texto', aliases: ['produto', 'produto codigo ou descricao', 'codigo do produto'] },
+      { key: 'local_estoque', label: 'Local de Estoque (Código ou Descrição)', obrigatorio: true, tipo: 'texto', aliases: ['local de estoque', 'local de estoque codigo ou descricao'] },
+      { key: 'quantidade', label: 'Quantidade', obrigatorio: true, tipo: 'numero', aliases: ['quantidade', 'qtd'] },
+      { key: 'preco_unitario', label: 'Preço Unitário', obrigatorio: true, tipo: 'moeda', aliases: ['preco unitario', 'valor unitario'] },
+      { key: 'valor_desconto', label: 'Valor do Desconto', obrigatorio: false, tipo: 'moeda', aliases: ['valor do desconto', 'desconto'] },
+      { key: 'observacoes_item', label: 'Observações do Item', obrigatorio: false, tipo: 'texto', aliases: ['observacoes do item'] },
     ],
   },
   remessa_produto: {
@@ -95,28 +157,34 @@ export const OMIE_TIPOS = {
   },
   clientes_fornecedores: {
     id: 'clientes_fornecedores',
-    titulo: 'Clientes e Fornecedores (Cadastro Prévio)',
+    titulo: 'Clientes e Fornecedores — Omie_Clientes_Fornecedores_v1_5_19.xlsx',
+    modeloOficial: 'Omie_Clientes_Fornecedores_v1_5_19.xlsx',
     abaPreferida: ['omie_clientes', 'clientes_fornecedores', 'clientes'],
     campos: [
-      { key: 'cnpj_cpf', label: 'CNPJ / CPF', obrigatorio: true, tipo: 'texto', aliases: ['cnpj cpf', 'cpf cnpj', 'cnpj ou cpf'] },
+      { key: 'codigo_integracao', label: 'Código de Integração', obrigatorio: false, tipo: 'texto', aliases: ['codigo de integracao', 'codigo integracao'] },
+      { key: 'cnpj_cpf', label: 'CNPJ/CPF', obrigatorio: true, tipo: 'texto', aliases: ['cnpj cpf', 'cpf cnpj', 'cnpj ou cpf'] },
       { key: 'razao_social', label: 'Razão Social / Nome Completo', obrigatorio: true, tipo: 'texto', aliases: ['razao social nome completo', 'razao social', 'nome'] },
       { key: 'nome_fantasia', label: 'Nome Fantasia / Nome Abreviado', obrigatorio: true, tipo: 'texto', aliases: ['nome fantasia nome abreviado', 'nome fantasia'] },
+      { key: 'e_cliente', label: 'É um Cliente?', obrigatorio: false, tipo: 'texto', aliases: ['e um cliente', 'cliente'] },
+      { key: 'e_fornecedor', label: 'É um Fornecedor?', obrigatorio: false, tipo: 'texto', aliases: ['e um fornecedor', 'fornecedor'] },
       { key: 'tags', label: 'Tags', obrigatorio: false, tipo: 'texto', aliases: ['tags', 'tag', 'tipo'] },
       { key: 'ie', label: 'Inscrição Estadual', obrigatorio: false, tipo: 'texto', aliases: ['inscricao estadual', 'ie'] },
       { key: 'endereco', label: 'Endereço', obrigatorio: false, tipo: 'texto', aliases: ['endereco', 'logradouro'] },
       { key: 'numero', label: 'Número', obrigatorio: false, tipo: 'texto', aliases: ['numero'] },
       { key: 'bairro', label: 'Bairro', obrigatorio: false, tipo: 'texto', aliases: ['bairro'] },
+      { key: 'complemento', label: 'Complemento', obrigatorio: false, tipo: 'texto', aliases: ['complemento'] },
       { key: 'cidade', label: 'Cidade', obrigatorio: false, tipo: 'texto', aliases: ['cidade', 'municipio'] },
       { key: 'uf', label: 'Estado', obrigatorio: false, tipo: 'texto', aliases: ['estado', 'uf'] },
       { key: 'cep', label: 'CEP', obrigatorio: false, tipo: 'texto', aliases: ['cep'] },
       { key: 'email', label: 'E-mail', obrigatorio: false, tipo: 'texto', aliases: ['e mail', 'email'] },
-      { key: 'telefone', label: 'Telefone', obrigatorio: false, tipo: 'texto', aliases: ['telefone', 'telefone 1', 'celular'] },
+      { key: 'telefone', label: 'Telefone', obrigatorio: false, tipo: 'texto', aliases: ['telefone', 'telefone 1', 'celular', 'telefone comercial'] },
       { key: 'observacoes', label: 'Observações', obrigatorio: false, tipo: 'texto', aliases: ['observacoes'] },
     ],
   },
   produtos: {
     id: 'produtos',
-    titulo: 'Produtos / Esquadrias (Cadastro Prévio)',
+    titulo: 'Produtos / Esquadrias — Omie_Produtos_v1_9_9.xlsx (Modelo pendente de carga manual)',
+    modeloOficial: 'Omie_Produtos_v1_9_9.xlsx',
     abaPreferida: ['omie_produtos', 'produtos'],
     campos: [
       { key: 'codigo', label: 'Código do Produto', obrigatorio: true, tipo: 'texto', aliases: ['codigo do produto', 'codigo', 'codigo produto'] },
@@ -128,6 +196,25 @@ export const OMIE_TIPOS = {
       { key: 'origem', label: 'Origem da Mercadoria', obrigatorio: false, tipo: 'texto', aliases: ['origem da mercadoria', 'origem'] },
       { key: 'preco_unitario', label: 'Preço Unitário de Venda', obrigatorio: false, tipo: 'moeda', aliases: ['preco unitario de venda', 'preco unitario', 'valor unitario'] },
       { key: 'observacoes', label: 'Observações', obrigatorio: false, tipo: 'texto', aliases: ['observacoes', 'caracteristicas'] },
+    ],
+  },
+  servicos: {
+    id: 'servicos',
+    titulo: 'Serviços — Omie_Servicos_v1_1_0.xlsx (Cadastro Prévio de Instalação)',
+    modeloOficial: 'Omie_Servicos_v1_1_0.xlsx',
+    abaPreferida: ['omie_servicos', 'servicos'],
+    campos: [
+      { key: 'codigo_integracao', label: 'Código de Integração', obrigatorio: false, tipo: 'texto', aliases: ['codigo de integracao', 'codigo integracao'] },
+      { key: 'codigo_servico', label: 'Código do Serviço', obrigatorio: true, tipo: 'texto', aliases: ['codigo do servico', 'codigo servico'] },
+      { key: 'descricao_resumida', label: 'Descrição Resumida', obrigatorio: true, tipo: 'texto', aliases: ['descricao resumida'] },
+      { key: 'tributacao_servico', label: 'Tributação do Serviço', obrigatorio: true, tipo: 'texto', aliases: ['tributacao do servico', 'tributacao'] },
+      { key: 'codigo_servico_municipal', label: 'Código do Serviço Municipal', obrigatorio: true, tipo: 'texto', aliases: ['codigo do servico municipal', 'codigo servico municipal'] },
+      { key: 'codigo_servico_lc116', label: 'Código do Serviço LC116', obrigatorio: true, tipo: 'texto', aliases: ['codigo do servico lc116', 'codigo servico lc116'] },
+      { key: 'codigo_nbs', label: 'Código NBS', obrigatorio: false, tipo: 'texto', aliases: ['codigo nbs', 'nbs'] },
+      { key: 'preco_unitario', label: 'Preço Unitário do Serviço', obrigatorio: false, tipo: 'moeda', aliases: ['preco unitario do servico', 'preco unitario'] },
+      { key: 'descricao_completa', label: 'Descrição Completa do Serviço', obrigatorio: false, tipo: 'texto', aliases: ['descricao completa do servico', 'descricao completa'] },
+      { key: 'aliquota_iss', label: '% Alíquota do ISS', obrigatorio: false, tipo: 'numero', aliases: ['aliquota do iss', 'aliquota iss'] },
+      { key: 'reter_iss', label: 'Reter ISS', obrigatorio: false, tipo: 'texto', aliases: ['reter iss'] },
     ],
   },
   ordem_servico: {
@@ -536,7 +623,118 @@ export async function inspecionarModeloOmie(input, tipoId) {
   const sheetBytes = files.get(alvo.path);
   if (!sheetBytes) throw Error('Aba selecionada ausente no XLSX: ' + alvo.path);
   const sheetXml = decodeUtf8(sheetBytes);
-  const preview = parseRowsPreview(sheetXml, shared, 25);
+  const preview = parseRowsPreview(sheetXml, shared, 30);
+
+  // Detecta layout oficial multi-seção do OMIE (ex.: Omie_Pedido_Venda_v1_3_9 e Omie_Pedido_Compra_v1_1_3),
+  // onde há uma seção de cabeçalho (ex. R6 -> dados R7) separada por linhas "limite" de uma seção de itens (ex. R21/R16 -> dados R22+/R17+).
+  if (Array.isArray(def.camposCabecalho) && Array.isArray(def.camposItens)) {
+    const cabDefs = def.campos.filter(c => def.camposCabecalho.includes(c.key));
+    const itemDefs = def.campos.filter(c => def.camposItens.includes(c.key));
+    const temLinhaLimite = preview.some(r => [...r.cells.values()].some(v => normalizarTexto(v) === 'limite'));
+
+    let melhorCab = null;
+    let melhorCabScore = -1;
+    let melhorItens = null;
+    let melhorItensScore = -1;
+
+    for (const row of preview) {
+      let scCab = 0;
+      const seenCab = new Set();
+      let scIt = 0;
+      const seenIt = new Set();
+      for (const [, text] of row.cells.entries()) {
+        const mc = matchHeaderToField(text, cabDefs);
+        if (mc && !seenCab.has(mc.key)) { seenCab.add(mc.key); scCab += mc.score; }
+        const mi = matchHeaderToField(text, itemDefs);
+        if (mi && !seenIt.has(mi.key)) { seenIt.add(mi.key); scIt += mi.score; }
+      }
+      if (scCab > melhorCabScore) { melhorCabScore = scCab; melhorCab = row; }
+      if (scIt > melhorItensScore) { melhorItensScore = scIt; melhorItens = row; }
+    }
+
+    if (
+      temLinhaLimite &&
+      melhorCab && melhorItens &&
+      melhorItens.rowNumber > melhorCab.rowNumber + 2 &&
+      melhorCabScore >= 200 && melhorItensScore >= 200
+    ) {
+      const mapaCabecalho = {};
+      const mapaItens = {};
+      const mapaCampos = {};
+      const colunas = [];
+
+      for (const [colIdx, text] of [...melhorCab.cells.entries()].sort((a, b) => a[0] - b[0])) {
+        const colLetter = colIndexToLetter(colIdx);
+        const m = matchHeaderToField(text, cabDefs);
+        let campoKey = null;
+        if (m && !mapaCabecalho[m.key]) {
+          campoKey = m.key;
+          mapaCabecalho[m.key] = { colIdx, colLetter, header: text, score: m.score };
+          mapaCampos[m.key] = { colIdx, colLetter, header: text, score: m.score, secao: 'cabecalho' };
+        }
+        colunas.push({ colIdx, colLetter, header: text, campoKey, secao: 'cabecalho' });
+      }
+
+      let colNumeroItem = null;
+      for (const [colIdx, text] of [...melhorItens.cells.entries()].sort((a, b) => a[0] - b[0])) {
+        const colLetter = colIndexToLetter(colIdx);
+        const normTxt = normalizarTexto(text);
+        if (normTxt === 'item' || text.trim() === '# Item') {
+          colNumeroItem = { colIdx, colLetter, header: text };
+          continue;
+        }
+        const m = matchHeaderToField(text, itemDefs);
+        let campoKey = null;
+        if (m && !mapaItens[m.key]) {
+          campoKey = m.key;
+          mapaItens[m.key] = { colIdx, colLetter, header: text, score: m.score };
+          if (!mapaCampos[m.key]) mapaCampos[m.key] = { colIdx, colLetter, header: text, score: m.score, secao: 'itens' };
+        }
+        colunas.push({ colIdx, colLetter, header: text, campoKey, secao: 'itens' });
+      }
+
+      const obrigatoriosFaltandoNoModelo = def.campos
+        .filter(c => c.obrigatorio && !mapaCampos[c.key])
+        .map(c => c.label);
+
+      const linhaEstiloCab = preview.find(r => r.rowNumber === melhorCab.rowNumber + 1);
+      const estilosCab = {};
+      if (linhaEstiloCab) {
+        for (const [colIdx, st] of linhaEstiloCab.styles.entries()) estilosCab[colIdx] = st;
+      }
+
+      const linhaEstiloItens = preview.find(r => r.rowNumber === melhorItens.rowNumber + 1);
+      const estilosPorColuna = {};
+      if (linhaEstiloItens) {
+        for (const [colIdx, st] of linhaEstiloItens.styles.entries()) estilosPorColuna[colIdx] = st;
+      }
+
+      return {
+        tipoId,
+        layout: 'multi_secao',
+        aba: alvo.name,
+        abaPath: alvo.path,
+        abasTotais: sheets.map(s => ({ name: s.name, state: s.state })),
+        temProtecao: /<sheetProtection\b/.test(sheetXml),
+        temAbasOcultas: sheets.some(s => s.state !== 'visible'),
+        linhaCabecalho: melhorItens.rowNumber,
+        linhaCabecalhoCab: melhorCab.rowNumber,
+        linhaDadosCab: melhorCab.rowNumber + 1,
+        linhaCabecalhoItens: melhorItens.rowNumber,
+        primeiraLinhaDados: melhorItens.rowNumber + 1,
+        colNumeroItem,
+        colunas,
+        mapaCabecalho,
+        mapaItens,
+        mapaCampos,
+        estilosCab,
+        estilosPorColuna,
+        obrigatoriosMapeados: def.campos.filter(c => c.obrigatorio && mapaCampos[c.key]).length,
+        obrigatoriosTotal: def.campos.filter(c => c.obrigatorio).length,
+        obrigatoriosFaltandoNoModelo,
+      };
+    }
+  }
 
   let melhorLinha = null;
   let melhorScore = -1;
@@ -586,6 +784,7 @@ export async function inspecionarModeloOmie(input, tipoId) {
 
   return {
     tipoId,
+    layout: 'linear',
     aba: alvo.name,
     abaPath: alvo.path,
     abasTotais: sheets.map(s => ({ name: s.name, state: s.state })),
@@ -618,6 +817,24 @@ function renderCellXml(colLetter, rowNum, value, fieldType, styleId) {
   return `<c r="${ref}"${sAttr} t="inlineStr"><is><t xml:space="preserve">${xmlEscape(String(value))}</t></is></c>`;
 }
 
+function mesclarCelulasNaLinhaXml(rowXmlOriginal, rowNum, novasCelulasPorColIdx) {
+  // Preserva atributos originais da tag <row ...> e qualquer célula existente não sobrescrita.
+  const m = rowXmlOriginal.match(/^<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)$/);
+  const rowAttrs = m ? m[1] : ` r="${rowNum}"`;
+  const rowInner = m ? (m[2] || '') : '';
+  const cellMap = new Map();
+  for (const cm of rowInner.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+    const ref = cm[1].match(/\br="([A-Z]+)\d+"/)?.[1];
+    if (!ref) continue;
+    cellMap.set(colLetterToIndex(ref), cm[0]);
+  }
+  for (const [colIdx, xml] of novasCelulasPorColIdx.entries()) {
+    if (xml) cellMap.set(colIdx, xml);
+  }
+  const ordered = [...cellMap.entries()].sort((a, b) => a[0] - b[0]).map(([, xml]) => xml).join('');
+  return `<row${rowAttrs}>${ordered}</row>`;
+}
+
 export async function injetarNoModeloOmie(templateInput, tipoId, rows, opcoes = {}) {
   const def = OMIE_TIPOS[tipoId];
   if (!def) throw Error('Tipo de planilha OMIE desconhecido.');
@@ -636,35 +853,106 @@ export async function injetarNoModeloOmie(templateInput, tipoId, rows, opcoes = 
   const sdMatch = sheetXml.match(/<sheetData\b[^>]*>([\s\S]*?)<\/sheetData>/);
   if (!sdMatch) throw Error('Tag <sheetData> não localizada na aba "' + info.aba + '".');
 
-  // Mantém intactas todas as linhas de 1 até linhaCabecalho (títulos, instruções e cabeçalhos originais do OMIE).
-  const preservedRows = [];
-  for (const rm of sdMatch[1].matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) {
-    const rNum = Number(rm[1].match(/\br="(\d+)"/)?.[1] || 0);
-    if (rNum > 0 && rNum <= info.linhaCabecalho) preservedRows.push(rm[0]);
-  }
-
   const fieldMeta = new Map(def.campos.map(c => [c.key, c]));
-  const orderedCols = Object.entries(info.mapaCampos)
-    .map(([key, m]) => ({ key, ...m, tipo: fieldMeta.get(key)?.tipo || 'texto' }))
-    .sort((a, b) => a.colIdx - b.colIdx);
-
   let maxColIdx = Math.max(...info.colunas.map(c => c.colIdx), 0);
-  const injectedRows = rows.map((rowObj, i) => {
-    const rowNum = info.primeiraLinhaDados + i;
-    const cellsXml = [];
-    for (const col of orderedCols) {
-      if (col.colIdx > maxColIdx) maxColIdx = col.colIdx;
-      const cell = renderCellXml(col.colLetter, rowNum, rowObj[col.key], col.tipo, info.estilosPorColuna[col.colIdx]);
-      if (cell) cellsXml.push(cell);
-    }
-    return `<row r="${rowNum}">${cellsXml.join('')}</row>`;
-  });
+  let lastRowNum = info.primeiraLinhaDados + rows.length - 1;
+  let updatedSheet = sheetXml;
+  let camposPreenchidos = [];
 
-  const lastRowNum = info.primeiraLinhaDados + rows.length - 1;
-  let updatedSheet = sheetXml.replace(
-    /<sheetData\b[^>]*>[\s\S]*?<\/sheetData>/,
-    `<sheetData>${preservedRows.join('')}${injectedRows.join('')}</sheetData>`
-  );
+  if (info.layout === 'multi_secao') {
+    // Layout oficial multi-seção OMIE (Pedido de Venda v1.3.9 / Pedido de Compra v1.1.3):
+    // 1. Mantém intactas todas as linhas de 1 até linhaCabecalhoItens (incluindo títulos, cenário fiscal/frete e linhas "limite").
+    // 2. Atualiza cirurgicamente a linha de dados do cabeçalho (R7) usando os dados da primeira linha.
+    // 3. Injeta todos os itens a partir de primeiraLinhaDados (R22+ / R17+) preservando numeração # Item na coluna B.
+    const orderedCab = Object.entries(info.mapaCabecalho)
+      .map(([key, m]) => ({ key, ...m, tipo: fieldMeta.get(key)?.tipo || 'texto' }))
+      .sort((a, b) => a.colIdx - b.colIdx);
+    const orderedItens = Object.entries(info.mapaItens)
+      .map(([key, m]) => ({ key, ...m, tipo: fieldMeta.get(key)?.tipo || 'texto' }))
+      .sort((a, b) => a.colIdx - b.colIdx);
+
+    const headerRowData = rows[0] || {};
+    const novasCab = new Map();
+    for (const col of orderedCab) {
+      if (col.colIdx > maxColIdx) maxColIdx = col.colIdx;
+      const val = headerRowData[col.key];
+      if (val !== undefined && val !== null && val !== '') {
+        novasCab.set(col.colIdx, renderCellXml(col.colLetter, info.linhaDadosCab, val, col.tipo, info.estilosCab?.[col.colIdx]));
+      }
+    }
+
+    const preservedRows = [];
+    let cabRowFound = false;
+    for (const rm of sdMatch[1].matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) {
+      const rNum = Number(rm[1].match(/\br="(\d+)"/)?.[1] || 0);
+      if (rNum <= 0 || rNum > info.linhaCabecalhoItens) continue;
+      if (rNum === info.linhaDadosCab) {
+        cabRowFound = true;
+        preservedRows.push(mesclarCelulasNaLinhaXml(rm[0], rNum, novasCab));
+      } else {
+        preservedRows.push(rm[0]);
+      }
+    }
+    if (!cabRowFound && novasCab.size) {
+      preservedRows.push(mesclarCelulasNaLinhaXml(`<row r="${info.linhaDadosCab}"/>`, info.linhaDadosCab, novasCab));
+      preservedRows.sort((a, b) => Number(a.match(/\br="(\d+)"/)?.[1] || 0) - Number(b.match(/\br="(\d+)"/)?.[1] || 0));
+    }
+
+    const injectedRows = rows.map((rowObj, i) => {
+      const rowNum = info.primeiraLinhaDados + i;
+      const cellsXml = [];
+      if (info.colNumeroItem) {
+        const stItem = info.estilosPorColuna[info.colNumeroItem.colIdx];
+        cellsXml.push(renderCellXml(info.colNumeroItem.colLetter, rowNum, i + 1, 'inteiro', stItem));
+      }
+      for (const col of orderedItens) {
+        if (col.colIdx > maxColIdx) maxColIdx = col.colIdx;
+        const val = col.key === 'observacoes_item'
+          ? (rowObj.observacoes_item ?? rowObj.observacoes ?? '')
+          : rowObj[col.key];
+        const cell = renderCellXml(col.colLetter, rowNum, val, col.tipo, info.estilosPorColuna[col.colIdx]);
+        if (cell) cellsXml.push(cell);
+      }
+      return `<row r="${rowNum}">${cellsXml.join('')}</row>`;
+    });
+
+    updatedSheet = sheetXml.replace(
+      /<sheetData\b[^>]*>[\s\S]*?<\/sheetData>/,
+      `<sheetData>${preservedRows.join('')}${injectedRows.join('')}</sheetData>`
+    );
+    camposPreenchidos = [
+      ...orderedCab.map(c => ({ key: c.key, colLetter: c.colLetter, header: c.header, secao: 'cabecalho' })),
+      ...orderedItens.map(c => ({ key: c.key, colLetter: c.colLetter, header: c.header, secao: 'itens' })),
+    ];
+  } else {
+    // Mantém intactas todas as linhas de 1 até linhaCabecalho (títulos, instruções e cabeçalhos originais do OMIE).
+    const preservedRows = [];
+    for (const rm of sdMatch[1].matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) {
+      const rNum = Number(rm[1].match(/\br="(\d+)"/)?.[1] || 0);
+      if (rNum > 0 && rNum <= info.linhaCabecalho) preservedRows.push(rm[0]);
+    }
+
+    const orderedCols = Object.entries(info.mapaCampos)
+      .map(([key, m]) => ({ key, ...m, tipo: fieldMeta.get(key)?.tipo || 'texto' }))
+      .sort((a, b) => a.colIdx - b.colIdx);
+
+    const injectedRows = rows.map((rowObj, i) => {
+      const rowNum = info.primeiraLinhaDados + i;
+      const cellsXml = [];
+      for (const col of orderedCols) {
+        if (col.colIdx > maxColIdx) maxColIdx = col.colIdx;
+        const cell = renderCellXml(col.colLetter, rowNum, rowObj[col.key], col.tipo, info.estilosPorColuna[col.colIdx]);
+        if (cell) cellsXml.push(cell);
+      }
+      return `<row r="${rowNum}">${cellsXml.join('')}</row>`;
+    });
+
+    updatedSheet = sheetXml.replace(
+      /<sheetData\b[^>]*>[\s\S]*?<\/sheetData>/,
+      `<sheetData>${preservedRows.join('')}${injectedRows.join('')}</sheetData>`
+    );
+    camposPreenchidos = orderedCols.map(c => ({ key: c.key, colLetter: c.colLetter, header: c.header }));
+  }
 
   const dimRef = `A1:${colIndexToLetter(maxColIdx)}${lastRowNum}`;
   if (/<dimension\b[^>]*\/>/.test(updatedSheet)) {
@@ -694,7 +982,7 @@ export async function injetarNoModeloOmie(templateInput, tipoId, rows, opcoes = 
       linhasInjetadas: rows.length,
       ultimaLinha: lastRowNum,
       dimensao: dimRef,
-      camposPreenchidos: orderedCols.map(c => ({ key: c.key, colLetter: c.colLetter, header: c.header })),
+      camposPreenchidos,
     },
   };
 }
@@ -971,6 +1259,8 @@ export function montarLinhasOmie(tipoId, ctx) {
     romaneios = [],
     romaneioItens = [],
     fornecedores = [],
+    comprasPedidos = [],
+    comprasPedidosItens = [],
   } = ctx || {};
 
   const cliente = identificarClienteObra(obra, obraDados);
@@ -979,6 +1269,7 @@ export function montarLinhasOmie(tipoId, ctx) {
   const contaCorrente = (obraDados.omie_conta_corrente || configEmpresa.conta_corrente_padrao || '').trim();
   const localEstoque = (configEmpresa.local_estoque_padrao || '').trim();
   const parcelas = Number(obraDados.omie_parcelas || configEmpresa.parcelas_padrao || 1);
+  const parcelasTextoPv = parcelas === 1 ? 'A Vista' : `${parcelas} Parcelas`;
   const prazoDias = Number(configEmpresa.prazo_vencimento_dias ?? 30);
   const unidadePadrao = (configEmpresa.unidade_padrao || 'UN').trim();
   const origemPadrao = (configEmpresa.origem_mercadoria_padrao || '').trim();
@@ -1003,6 +1294,7 @@ export function montarLinhasOmie(tipoId, ctx) {
   };
 
   if (tipoId === 'pedido_venda') {
+    const codIntPv = `EWPV-${slugArquivoOmie(obra.codigo || obra.id || 'OBRA')}`.slice(0, 20);
     const ativos = faturamentos.filter(f => String(f.status || 'emitido').toLowerCase() !== 'cancelado');
     const fabFats = ativos.filter(f => normalizarTexto(f.categoria) === 'fabricacao');
     const basePedidoFats = fabFats.length ? fabFats : ativos.filter(f => normalizarTexto(f.categoria) !== 'instalacao');
@@ -1019,10 +1311,12 @@ export function montarLinhasOmie(tipoId, ctx) {
           const total = arredondar2(it.valor_total || 0);
           const unit = qtd > 0 ? arredondar2(total / qtd) : total;
           rows.push({
+            codigo_integracao: codIntPv,
+            codigo_integracao_item: `IT-${slugArquivoOmie(esq.codigo || String(rows.length + 1))}`.slice(0, 20),
             cliente,
             previsao_faturamento: dataPrev,
             categoria: catOmie,
-            numero_parcelas: parcelas,
+            numero_parcelas: parcelasTextoPv,
             produto: resolverProduto(esq.codigo, fat.categoria),
             local_estoque: localEstoque,
             quantidade: qtd,
@@ -1030,21 +1324,25 @@ export function montarLinhasOmie(tipoId, ctx) {
             valor_desconto: 0,
             categoria_item: catOmie,
             conta_corrente: contaCorrente,
-            numero_pedido: String(fat.numero_documento || `${obra.codigo || 'OBRA'}-${fat.id?.slice(0, 6) || '1'}`),
+            numero_pedido: String(fat.numero_documento || `${obra.codigo || 'OBRA'}-${fat.id?.slice(0, 6) || '1'}`).slice(0, 20),
             projeto,
             departamento,
             vendedor: obraDados.omie_vendedor || '',
             cfop: configEmpresa.cfop_venda_interna || '',
             unidade: unidadePadrao,
-            observacoes: `Obra ${projeto} · ${esq.codigo || ''} ${esq.descricao || ''} · ${fat.observacoes || ''}`.replace(/\s+/g, ' ').trim(),
+            dados_adicionais_nf: `Obra ${projeto}`,
+            observacoes: `Obra ${projeto} · ${fat.observacoes || 'Fabricação de esquadrias'}`.replace(/\s+/g, ' ').trim(),
+            observacoes_item: `Obra ${projeto} · ${esq.codigo || ''} ${esq.descricao || ''} · ${fat.observacoes || ''}`.replace(/\s+/g, ' ').trim(),
           });
         }
       } else {
         rows.push({
+          codigo_integracao: codIntPv,
+          codigo_integracao_item: `IT-${rows.length + 1}`,
           cliente,
           previsao_faturamento: dataPrev,
           categoria: catOmie,
-          numero_parcelas: parcelas,
+          numero_parcelas: parcelasTextoPv,
           produto: resolverProduto(fat.categoria, fat.categoria),
           local_estoque: localEstoque,
           quantidade: 1,
@@ -1052,13 +1350,15 @@ export function montarLinhasOmie(tipoId, ctx) {
           valor_desconto: 0,
           categoria_item: catOmie,
           conta_corrente: contaCorrente,
-          numero_pedido: String(fat.numero_documento || `${obra.codigo || 'OBRA'}-FAT`),
+          numero_pedido: String(fat.numero_documento || `${obra.codigo || 'OBRA'}-FAT`).slice(0, 20),
           projeto,
           departamento,
           vendedor: obraDados.omie_vendedor || '',
           cfop: configEmpresa.cfop_venda_interna || '',
           unidade: unidadePadrao,
+          dados_adicionais_nf: `Obra ${projeto}`,
           observacoes: `Obra ${projeto} · Faturamento ${fat.categoria || ''} · ${fat.observacoes || ''}`.replace(/\s+/g, ' ').trim(),
+          observacoes_item: `Obra ${projeto} · Faturamento ${fat.categoria || ''}`.replace(/\s+/g, ' ').trim(),
         });
       }
     }
@@ -1076,10 +1376,12 @@ export function montarLinhasOmie(tipoId, ctx) {
         const unit = divisivelExato ? (fabCent / qtd) / 100 : fabCent / 100;
         const qtdNota = divisivelExato ? '' : ` · ${qtd} un (total exato sem arredondamento)`;
         rows.push({
+          codigo_integracao: codIntPv,
+          codigo_integracao_item: `IT-${slugArquivoOmie(esq.codigo || String(rows.length + 1))}`.slice(0, 20),
           cliente,
           previsao_faturamento: dataPrev,
           categoria: catOmie,
-          numero_parcelas: parcelas,
+          numero_parcelas: parcelasTextoPv,
           produto: resolverProduto(esq.codigo, 'fabricacao'),
           local_estoque: localEstoque,
           quantidade: qtdLinha,
@@ -1087,17 +1389,109 @@ export function montarLinhasOmie(tipoId, ctx) {
           valor_desconto: 0,
           categoria_item: catOmie,
           conta_corrente: contaCorrente,
-          numero_pedido: String(obra.codigo || obra.nome || 'OBRA'),
+          numero_pedido: String(obra.codigo || obra.nome || 'OBRA').slice(0, 20),
           projeto,
           departamento,
           vendedor: obraDados.omie_vendedor || '',
           cfop: configEmpresa.cfop_venda_interna || '',
           unidade: unidadePadrao,
-          observacoes: `Obra ${projeto} · ${esq.codigo} ${esq.descricao || ''} (${esq.largura_mm || 0}x${esq.altura_mm || 0}mm)${qtdNota}`.trim(),
+          dados_adicionais_nf: `Obra ${projeto}`,
+          observacoes: `Obra ${projeto} · Fabricação de esquadrias`,
+          observacoes_item: `Obra ${projeto} · ${esq.codigo} ${esq.descricao || ''} (${esq.largura_mm || 0}x${esq.altura_mm || 0}mm)${qtdNota}`.trim(),
         });
       }
     }
     return rows;
+  }
+
+  if (tipoId === 'pedido_compra') {
+    // Exporta EXCLUSIVAMENTE pedidos de compra efetivamente aprovados no EWGEST (nunca rascunhos/cancelados nem necessidades de materiais).
+    const statusPermitidos = new Set(['aprovado', 'emitido', 'confirmado', 'enviado', 'autorizado', 'parcial', 'recebido']);
+    const aprovados = (comprasPedidos || []).filter(p => statusPermitidos.has(normalizarTexto(p.status)));
+    const catCompra = (obraDados.omie_categoria_compra || configEmpresa.categoria_compra_padrao || configEmpresa.categoria_despesa_padrao || '').trim();
+    const rows = [];
+    for (const ped of aprovados) {
+      const fRec = fornByName.get(normalizarTexto(ped.fornecedor_nome || ped.fornecedor)) || {};
+      const fornIdOmie = normalizarDocumento(fRec.cnpj_cpf) || (fRec.razao_social || ped.fornecedor_nome || ped.fornecedor || '').trim();
+      const codIntPc = `EWPC-${slugArquivoOmie(ped.numero || ped.id || '1')}`.slice(0, 20);
+      const dataPrev = formatarDataBR(ped.data_previsao || ped.previsao_entrega || ped.criado_em || new Date().toISOString().slice(0, 10), ped.data_previsao ? 0 : 15);
+      const itensPed = (comprasPedidosItens || []).filter(it => it.pedido_id === ped.id && Number(it.quantidade || 0) > 0);
+      if (itensPed.length) {
+        for (const it of itensPed) {
+          const codProd = String(it.codigo_omie || it.codigo || it.descricao || 'MATERIAL').trim();
+          rows.push({
+            codigo_integracao: codIntPc,
+            fornecedor: fornIdOmie,
+            previsao_entrega: dataPrev,
+            categoria: catCompra,
+            numero_parcelas: String(ped.condicao_pagamento || parcelasTextoPv),
+            comprador: String(ped.comprador || ''),
+            projeto,
+            conta_corrente: contaCorrente,
+            numero_pedido: String(ped.numero || ped.id || '').slice(0, 20),
+            contato: String(ped.contato || ''),
+            observacoes: `Obra ${projeto} · Pedido aprovado ${ped.numero || ''} · ${ped.observacoes || ''}`.replace(/\s+/g, ' ').trim(),
+            observacao_interna: `Origem EWGEST (pedido aprovado; não gera Conta a Pagar automaticamente)`,
+            codigo_integracao_item: `PCIT-${rows.length + 1}`,
+            produto: codProd,
+            local_estoque: localEstoque,
+            quantidade: Number(it.quantidade || 0),
+            preco_unitario: arredondar2(it.valor_unitario ?? it.preco_unitario ?? 0),
+            valor_desconto: arredondar2(it.valor_desconto || 0),
+            observacoes_item: `${it.descricao || codProd}${it.unidade ? ` (${it.unidade})` : ''}${it.observacoes ? ` · ${it.observacoes}` : ''}`.trim(),
+          });
+        }
+      } else if (Number(ped.valor_total || 0) > 0) {
+        rows.push({
+          codigo_integracao: codIntPc,
+          fornecedor: fornIdOmie,
+          previsao_entrega: dataPrev,
+          categoria: catCompra,
+          numero_parcelas: String(ped.condicao_pagamento || parcelasTextoPv),
+          comprador: String(ped.comprador || ''),
+          projeto,
+          conta_corrente: contaCorrente,
+          numero_pedido: String(ped.numero || ped.id || '').slice(0, 20),
+          contato: String(ped.contato || ''),
+          observacoes: `Obra ${projeto} · Pedido aprovado ${ped.numero || ''} · ${ped.observacoes || ''}`.replace(/\s+/g, ' ').trim(),
+          observacao_interna: `Origem EWGEST (pedido aprovado; não gera Conta a Pagar automaticamente)`,
+          codigo_integracao_item: `PCIT-${rows.length + 1}`,
+          produto: `PEDIDO-${String(ped.numero || ped.id || '1').slice(0, 20)}`,
+          local_estoque: localEstoque,
+          quantidade: 1,
+          preco_unitario: arredondar2(ped.valor_total || 0),
+          valor_desconto: 0,
+          observacoes_item: `Pedido de compra aprovado ${ped.numero || ''} — Obra ${projeto}`.trim(),
+        });
+      }
+    }
+    return rows;
+  }
+
+  if (tipoId === 'servicos') {
+    const trib = (obraDados.os_tributacao_servico || configEmpresa.tributacao_servico_padrao || 'Exigível').trim();
+    const codMun = (obraDados.os_codigo_servico_municipal || configEmpresa.codigo_servico_municipal_padrao || '').trim();
+    const codLc116 = (obraDados.os_codigo_servico_lc116 || configEmpresa.codigo_servico_lc116_padrao || '').trim();
+    let totalInstCent = 0;
+    for (const esq of esquadrias) {
+      const prec = precByEsq.get(esq.id);
+      if (prec) totalInstCent += Math.round(Number(prec.instalacao_centavos || 0));
+    }
+    if (totalInstCent <= 0 && !obraDados.os_descricao_servico) return [];
+    const codServ = `INST-${slugArquivoOmie(obra.codigo || 'OBRA')}`.slice(0, 20);
+    return [{
+      codigo_integracao: `EWSV-${slugArquivoOmie(obra.codigo || obra.id || 'OBRA')}`.slice(0, 20),
+      codigo_servico: codServ,
+      descricao_resumida: `Instalação de esquadrias - ${obra.codigo || obra.nome || 'Obra'}`.slice(0, 120),
+      tributacao_servico: trib,
+      codigo_servico_municipal: codMun,
+      codigo_servico_lc116: codLc116,
+      codigo_nbs: obraDados.os_codigo_nbs || '',
+      preco_unitario: arredondar2(totalInstCent / 100),
+      descricao_completa: (obraDados.os_descricao_servico || `Serviços de instalação e montagem de esquadrias de alumínio — Obra ${projeto}`).trim(),
+      aliquota_iss: obraDados.os_aliquota_iss ?? '',
+      reter_iss: obraDados.os_reter_iss || 'Não',
+    }];
   }
 
   if (tipoId === 'remessa_produto') {
@@ -1192,14 +1586,18 @@ export function montarLinhasOmie(tipoId, ctx) {
     if (cliKey) {
       vistos.add(cliKey);
       rows.push({
+        codigo_integracao: `EWCLI-${slugArquivoOmie(obra.codigo || obra.id || 'OBRA')}`.slice(0, 60),
         cnpj_cpf: normalizarDocumento(obraDados.cliente_cnpj_cpf),
         razao_social: (obraDados.cliente_razao_social || obra.cliente || '').trim(),
         nome_fantasia: (obraDados.cliente_nome_fantasia || obraDados.cliente_razao_social || obra.cliente || '').trim(),
+        e_cliente: 'Sim',
+        e_fornecedor: 'Não',
         tags: 'Cliente',
         ie: obraDados.cliente_ie || '',
         endereco: obraDados.cliente_endereco || '',
         numero: obraDados.cliente_numero || '',
         bairro: obraDados.cliente_bairro || '',
+        complemento: obraDados.cliente_complemento || '',
         cidade: obraDados.cliente_cidade || '',
         uf: (obraDados.cliente_uf || '').toUpperCase(),
         cep: normalizarDocumento(obraDados.cliente_cep),
@@ -1208,21 +1606,28 @@ export function montarLinhasOmie(tipoId, ctx) {
         observacoes: `Cliente da obra ${projeto}`,
       });
     }
-    const fornUsados = [...new Set(despesas.map(d => String(d.fornecedor || '').trim()).filter(Boolean))];
+    const fornUsados = [...new Set([
+      ...despesas.map(d => String(d.fornecedor || '').trim()),
+      ...(comprasPedidos || []).map(p => String(p.fornecedor_nome || p.fornecedor || '').trim()),
+    ].filter(Boolean))];
     for (const nomeForn of fornUsados) {
       const fRec = fornByName.get(normalizarTexto(nomeForn)) || {};
       const key = normalizarDocumento(fRec.cnpj_cpf) || normalizarTexto(fRec.razao_social || nomeForn);
       if (!key || vistos.has(key)) continue;
       vistos.add(key);
       rows.push({
+        codigo_integracao: `EWFORN-${slugArquivoOmie(fRec.id || nomeForn)}`.slice(0, 60),
         cnpj_cpf: normalizarDocumento(fRec.cnpj_cpf),
         razao_social: (fRec.razao_social || nomeForn).trim(),
         nome_fantasia: (fRec.nome_fantasia || nomeForn).trim(),
+        e_cliente: 'Não',
+        e_fornecedor: 'Sim',
         tags: 'Fornecedor',
         ie: fRec.ie || '',
         endereco: fRec.endereco || '',
         numero: '',
         bairro: '',
+        complemento: '',
         cidade: fRec.cidade || '',
         uf: (fRec.uf || '').toUpperCase(),
         cep: normalizarDocumento(fRec.cep),
@@ -1849,7 +2254,7 @@ export function gerarPlanilhaApoioObraCompras(ctx = {}) {
     ['Solicitações / Pedidos de Compra já no EWGEST', comprasSolicitacoes.length + comprasPedidos.length],
     ['Itens sem NCM Fiscal Confirmado', diag.resumo.itensSemNcmConfirmado || 0],
     ['LIMITAÇÃO OFICIAL OMIE (Projetos)', 'O OMIE não possui planilha Excel oficial para cadastrar Projetos; crie o Projeto manualmente no OMIE ou via API (/geral/projetos/) usando o nome exato acima antes de importar pedidos/OS.'],
-    ['LIMITAÇÃO OFICIAL OMIE (Necessidades de Compras)', 'O OMIE não possui planilha oficial para importar Lista de Necessidades de Materiais ou Pedidos de Compra. Necessidades de compras NUNCA são convertidas em Contas a Pagar automaticamente; use as abas desta planilha para cotação/compra e recebimento.'],
+    ['PEDIDOS DE COMPRA × NECESSIDADES', 'Pedidos de compra efetivamente aprovados são exportados no modelo oficial Omie_Pedido_Compra_v1_1_3.xlsx. Já as listas de necessidades de materiais (cortes/barras CEM e acessórios a cotar) permanecem apenas nesta planilha de apoio e NUNCA são convertidas em Pedidos ou Contas a Pagar automaticamente.'],
   ];
 
   const comprasEwgRows = [
@@ -1984,7 +2389,7 @@ export function montarPacoteObraOmie(ctx = {}, templatesPorTipo = {}) {
       tipoId: 'clientes_fornecedores',
       prefixoArquivo: '01_Omie_Clientes_Fornecedores',
       naturezaFiscal: 'Cadastro base',
-      finalidade: 'Cadastrar o cliente da obra e os fornecedores com despesas aprovadas no OMIE.',
+      finalidade: 'Cadastrar o cliente da obra e os fornecedores vinculados (modelo oficial v1.5.19).',
       suportadoOficialOmie: true,
       motivoVazio: 'Nenhum cliente ou fornecedor identificado para a obra.',
     },
@@ -1999,44 +2404,62 @@ export function montarPacoteObraOmie(ctx = {}, templatesPorTipo = {}) {
     },
     {
       ordem: 3,
+      tipoId: 'servicos',
+      prefixoArquivo: '03_Omie_Servicos_Instalacao',
+      naturezaFiscal: 'Cadastro de serviços',
+      finalidade: 'Cadastrar previamente o serviço de instalação de esquadrias da obra (modelo oficial v1.1.0).',
+      suportadoOficialOmie: true,
+      motivoVazio: 'Nenhum serviço de instalação precificado ou informado para a obra.',
+    },
+    {
+      ordem: 4,
       tipoId: 'pedido_venda',
-      prefixoArquivo: '03_Omie_Pedido_Venda_Fabricacao',
+      prefixoArquivo: '04_Omie_Pedido_Venda_Fabricacao',
       naturezaFiscal: 'Fabricação · Produto (NF-e / ICMS)',
-      finalidade: 'Lançar quantidades e valores contratados de fabricação por esquadria vinculados à obra/projeto.',
+      finalidade: 'Lançar cabeçalho e itens contratados de fabricação por esquadria vinculados à obra/projeto (modelo oficial v1.3.9 multi-seção).',
       suportadoOficialOmie: true,
       motivoVazio: 'Nenhuma esquadria ou faturamento de fabricação encontrado na obra.',
     },
     {
-      ordem: 4,
+      ordem: 5,
       tipoId: 'ordem_servico',
-      prefixoArquivo: '04_Omie_Ordens_Servico_Instalacao',
+      prefixoArquivo: '05_Omie_Ordens_Servico_Instalacao',
       naturezaFiscal: 'Instalação · Serviço (NFS-e / ISS)',
-      finalidade: 'Lançar serviços de instalação/montagem detalhados por esquadria ou faturamento (modelo v1.3.2).',
+      finalidade: 'Lançar serviços de instalação/montagem detalhados por esquadria ou faturamento (modelo oficial v1.3.2).',
       suportadoOficialOmie: true,
       motivoVazio: 'Nenhuma instalação precificada ou faturamento de serviço encontrado na obra.',
     },
     {
-      ordem: 5,
+      ordem: 6,
+      tipoId: 'pedido_compra',
+      prefixoArquivo: '06_Omie_Pedido_Compra_Aprovados',
+      naturezaFiscal: 'Compras · Pedidos aprovados (NÃO gera CP automático)',
+      finalidade: 'Importar pedidos de compra efetivamente aprovados no EWGEST (modelo oficial v1.1.3 multi-seção). Necessidades de materiais não são convertidas automaticamente.',
+      suportadoOficialOmie: true,
+      motivoVazio: 'Nenhum pedido de compra aprovado registrado para esta obra (necessidades de materiais ficam na planilha de apoio).',
+    },
+    {
+      ordem: 7,
       tipoId: 'remessa_produto',
-      prefixoArquivo: '05_Omie_Remessa_Produto',
+      prefixoArquivo: '07_Omie_Remessa_Produto',
       naturezaFiscal: 'Expedição / Romaneios',
       finalidade: 'Emitir remessas de produtos expedidos nos romaneios ativos da obra.',
       suportadoOficialOmie: true,
       motivoVazio: 'Nenhum romaneio ativo emitido para esta obra.',
     },
     {
-      ordem: 6,
+      ordem: 8,
       tipoId: 'contas_receber',
-      prefixoArquivo: '06_Omie_Contas_Receber',
+      prefixoArquivo: '08_Omie_Contas_Receber',
       naturezaFiscal: 'Financeiro · Faturamentos emitidos',
       finalidade: 'Importar títulos a receber somente quando já houver faturamentos emitidos no EWGEST.',
       suportadoOficialOmie: true,
       motivoVazio: 'Nenhum faturamento emitido ainda (títulos não são gerados automaticamente).',
     },
     {
-      ordem: 7,
+      ordem: 9,
       tipoId: 'contas_pagar',
-      prefixoArquivo: '07_Omie_Contas_Pagar',
+      prefixoArquivo: '09_Omie_Contas_Pagar',
       naturezaFiscal: 'Financeiro · Despesas aprovadas',
       finalidade: 'Importar títulos a pagar somente de notas/despesas já aprovadas (nunca de necessidades de compras).',
       suportadoOficialOmie: true,
@@ -2051,6 +2474,7 @@ export function montarPacoteObraOmie(ctx = {}, templatesPorTipo = {}) {
     const tpl = templatesPorTipo?.[spec.tipoId] || null;
     const temModeloOficialCarregado = Boolean(tpl?.bytes);
     const sufixo = temModeloOficialCarregado ? 'Oficial_OMIE' : 'Conferencia';
+    const isProdutosPendente = spec.tipoId === 'produtos' && !temModeloOficialCarregado;
     return {
       ...spec,
       titulo: def.titulo,
@@ -2062,23 +2486,27 @@ export function montarPacoteObraOmie(ctx = {}, templatesPorTipo = {}) {
       temModeloOficialCarregado,
       aplicavel: linhas.length > 0,
       nomeArquivo: `${spec.prefixoArquivo}_${slugObra}_${sufixo}.xlsx`,
-      limitacao: null,
+      limitacao: isProdutosPendente
+        ? 'Modelo oficial Omie_Produtos_v1_9_9.xlsx não embutido (arquivo original excedeu o limite de envio). Nenhuma estrutura foi inventada.'
+        : null,
       fluxoAlternativo: temModeloOficialCarregado
         ? 'Modelo oficial OMIE carregado: pronto para importação direta no OMIE.'
-        : `Carregue o arquivo original ${def.modeloOficial || 'oficial do OMIE'} para gerar no layout protegido do OMIE, ou baixe agora em modo conferência.`,
+        : (isProdutosPendente
+          ? 'Carregue manualmente o arquivo original Omie_Produtos_v1_9_9.xlsx baixado do OMIE na seção "Modelos Oficiais" ou use a integração direta via API (/geral/produtos/).'
+          : `Carregue o arquivo original ${def.modeloOficial || 'oficial do OMIE'} para gerar no layout protegido do OMIE, ou baixe agora em modo conferência.`),
     };
   });
 
-  // Arquivo 08: Apoio técnico-operacional (Projeto + Materiais Necessários + Compras/Recebimentos)
+  // Arquivo 10: Apoio técnico-operacional (Projeto + Materiais Necessários + Compras/Recebimentos)
   const totalLinhasApoio = materiais.length + (ctx?.comprasSolicitacoes?.length || 0) + (ctx?.comprasPedidos?.length || 0);
   itens.push({
-    ordem: 8,
+    ordem: 10,
     tipoId: 'apoio_materiais_compras',
-    prefixoArquivo: '08_EWGEST_Necessidades_Materiais_e_Compras',
-    titulo: 'Obra/Projeto, Esquadrias, Perfis, Acessórios e Compras',
-    modeloOficial: 'Apoio EWGEST (sem modelo oficial OMIE)',
-    naturezaFiscal: 'Apoio técnico-operacional · Compras e Recebimentos',
-    finalidade: 'Consolida identificação da obra/projeto, esquadrias contratadas, perfis, acessórios, necessidades de compras e solicitações/pedidos do EWGEST.',
+    prefixoArquivo: '10_EWGEST_Necessidades_Materiais_e_Compras',
+    titulo: 'Obra/Projeto, Esquadrias, Perfis, Acessórios e Necessidades de Compras',
+    modeloOficial: 'Apoio EWGEST (não importar no OMIE)',
+    naturezaFiscal: 'Apoio técnico-operacional · Suprimentos e Cortes × Barras CEM',
+    finalidade: 'Consolida identificação da obra/projeto, esquadrias contratadas, perfis (cortes vs barras planejadas CEM), acessórios, saldos pendentes e solicitações/pedidos do EWGEST.',
     suportadoOficialOmie: false,
     linhas: totalLinhasApoio || 1,
     dados: materiais,
@@ -2086,10 +2514,10 @@ export function montarPacoteObraOmie(ctx = {}, templatesPorTipo = {}) {
     bloqueios: 0,
     temModeloOficialCarregado: false,
     aplicavel: true,
-    nomeArquivo: `08_EWGEST_Necessidades_Materiais_e_Compras_${slugObra}.xlsx`,
+    nomeArquivo: `10_EWGEST_Necessidades_Materiais_e_Compras_${slugObra}.xlsx`,
     motivoVazio: '',
-    limitacao: 'O OMIE não possui planilha oficial para importar Projetos nem Lista de Necessidades de Compras/Materiais.',
-    fluxoAlternativo: 'Cadastre o Projeto no OMIE manualmente ou via API (/geral/projetos/) e utilize esta planilha para cotações, compras e conferência de recebimentos (sem gerar Contas a Pagar).',
+    limitacao: 'O OMIE não possui planilha oficial para cadastrar Projetos nem Lista de Necessidades de Materiais (cortes/barras CEM a cotar).',
+    fluxoAlternativo: 'Cadastre o Projeto no OMIE manualmente ou via API (/geral/projetos/). Pedidos de compra efetivamente aprovados saem no item 06 (Omie_Pedido_Compra_v1_1_3.xlsx).',
   });
 
   return {
@@ -2193,10 +2621,12 @@ export async function gerarPacoteZipObraOmie(ctx = {}, templatesPorTipo = {}) {
 
   guiaLinhas.push('');
   guiaLinhas.push('REGRAS IMPORTANTES:');
-  guiaLinhas.push('- Fabricacao de esquadrias (produto / NF-e) segue em 03_Omie_Pedido_Venda_Fabricacao.');
-  guiaLinhas.push('- Instalacao de esquadrias (servico / NFS-e) segue em 04_Omie_Ordens_Servico_Instalacao.');
-  guiaLinhas.push('- ANTI-DUPLICIDADE FINANCEIRA: nao importe 06_Omie_Contas_Receber para documentos ja gerados por 03 (Pedido de Venda) ou 04 (Ordem de Serviço) no OMIE, nem 07_Omie_Contas_Pagar para notas ja lancadas por Pedido de Compra.');
-  guiaLinhas.push('- Necessidades de perfis, acessorios e materiais de compra seguem em 08_EWGEST_Necessidades_Materiais_e_Compras e NUNCA sao convertidas em Contas a Pagar automaticamente.');
+  guiaLinhas.push('- Fabricacao de esquadrias (produto / NF-e) segue em 04_Omie_Pedido_Venda_Fabricacao (modelo oficial v1.3.9 multi-secao).');
+  guiaLinhas.push('- Instalacao de esquadrias (servico / NFS-e) segue em 05_Omie_Ordens_Servico_Instalacao (modelo oficial v1.3.2).');
+  guiaLinhas.push('- Pedidos de compra efetivamente aprovados seguem em 06_Omie_Pedido_Compra_Aprovados (modelo oficial v1.1.3 multi-secao).');
+  guiaLinhas.push('- ANTI-DUPLICIDADE FINANCEIRA: nao importe 08_Omie_Contas_Receber para documentos ja gerados por 04 (Pedido de Venda) ou 05 (Ordem de Servico) no OMIE, nem 09_Omie_Contas_Pagar para notas ja lancadas por 06 (Pedido de Compra).');
+  guiaLinhas.push('- Necessidades de perfis, acessorios e materiais de compra seguem em 10_EWGEST_Necessidades_Materiais_e_Compras e NUNCA sao convertidas em Pedidos de Compra ou Contas a Pagar automaticamente.');
+  guiaLinhas.push('- Omie_Produtos_v1_9_9.xlsx: modelo nao embutido por limite de tamanho; carregue-o manualmente na tela Integracao OMIE ou utilize a API direta (/geral/produtos/).');
   guiaLinhas.push('- Itens sem NCM fiscal confirmado estao sinalizados como "Sem NCM confirmado" e devem ser conferidos antes da emissao fiscal.');
 
   entries.set('00_LEIA_ME_ORDEM_IMPORTACAO.txt', guiaLinhas.join('\n'));
