@@ -69,10 +69,8 @@ BEGIN
   INSERT INTO public.ew_omie_ordens_servico_envios(empresa_id, obra_id, c_cod_int_os, omie_n_cod_os, omie_c_num_os, valor_total_centavos, enviado_por)
   VALUES (v_emp_a, v_obra_a, 'EWGEST-OS-A-01', 9903001, 'OS-3001', 350000, '10000000-0000-0000-0000-000000000001');
 
-  -- 4. Consulta via RPC autorizada na Empresa A: confirma dados e ausência total de credenciais_cifradas
-  PERFORM set_config('app.test_uid', '10000000-0000-0000-0000-000000000001', true);
-  PERFORM set_config('app.test_empresa', v_emp_a::text, true);
-  PERFORM set_config('app.test_flag_omie_consultar', 'true', true);
+  -- 4. Consulta via RPC autorizada na Empresa A (ADM nível 01): confirma dados e ausência total de credenciais_cifradas
+  PERFORM set_config('ew.test_uid', '00000000-0000-0000-0000-000000000001', true);
 
   v_res := public.ew_omie_api_status_consultar(v_emp_a, v_obra_a);
   IF v_res::text LIKE '%SEGREDOCIFRADO_NAO_EXPOR%' OR (v_res->'conexao') ? 'credenciais_cifradas' THEN
@@ -85,14 +83,14 @@ BEGIN
     RAISE EXCEPTION 'Pedidos de compra ou OS da obra não retornados pela RPC';
   END IF;
 
-  -- 5. Isolamento entre empresas e permissão negada
+  -- 5. Isolamento entre empresas e permissão negada (nível 08)
   BEGIN
     PERFORM public.ew_omie_api_status_consultar(v_emp_a, v_obra_b);
     RAISE EXCEPTION 'Obra de outra empresa deveria falhar com 42501';
   EXCEPTION WHEN SQLSTATE '42501' THEN NULL;
   END;
 
-  PERFORM set_config('app.test_flag_omie_consultar', 'false', true);
+  PERFORM set_config('ew.test_uid', '00000000-0000-0000-0000-000000000008', true);
   BEGIN
     PERFORM public.ew_omie_api_status_consultar(v_emp_a, v_obra_a);
     RAISE EXCEPTION 'Usuário sem omie.consultar deveria falhar com 42501';
