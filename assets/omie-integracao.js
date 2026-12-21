@@ -614,7 +614,7 @@
       </div>
       <div>
         <label>Etapa da OS (Coluna BF)</label>
-        <input name="os_etapa" value="${esc(od.os_etapa || '10')}" placeholder="10 (inicial — sem faturar)">
+        <input name="os_etapa" value="${esc(od.os_etapa || '')}" placeholder="Nome exato da etapa no OMIE (opcional)">
       </div>
       <div>
         <label>Descrição do Serviço (manual opcional)</label>
