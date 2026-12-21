@@ -1,40 +1,31 @@
-# Diagnóstico Técnico — Alerta Crítico de Integridade (Obra Excluída e Reimportada com Registros de Faturamento)
+# Diagnóstico e Proposta Corretiva — Faturamento em Obras Arquivadas e Reimportadas
 
-> **Status:** diagnóstico concluído no código e propostas SQL versionadas; **nenhuma alteração aplicada em produção**.
-> **Escopo:** distinto da issue #189 (que trata da paridade de homologação de romaneios e faturamento fracionado).
+> **Status:** implementado em PR dedicado (`gemini/fix-integridade-obra-reimportada`, PR #240) — **pronto para homologação**; **nenhuma migração aplicada em produção**.
+> **Escopo:** distinto da issue #189 (paridade de homologação de romaneios/faturamento fracionado).
 
-## 1. Mecanismo da ocorrência
+## 1. Causa raiz identificada
 
-1. **Exclusão lógica de obra (`ew_arquivar_obra_reconciliada`):**
-   - Ao excluir uma obra, `public.obras` recebe `arquivada_em = now()`. O UUID antigo (`obras.id`) e os registros históricos em `ew_obra_faturamentos`, `ew_obra_faturamentos_itens` e `ew_financeiro_interna.titulos` **permanecem no banco**.
-2. **Reimportação da mesma obra via CEM (`ew_cem_importar_obra`):**
-   - Cria uma **nova linha** em `public.obras` com um **novo UUID** (`obras.id`), porém preservando o **mesmo `codigo` e o mesmo `nome`** da obra arquivada.
+1. `ew_arquivar_obra_reconciliada` realiza arquivamento lógico (`obras.arquivada_em = now()`), preservando o UUID histórico da obra excluída e seus registros.
+2. A reimportação via CEM cria uma nova obra em `public.obras` com **novo UUID**, mantendo o **mesmo `codigo` e `nome`**.
+3. Pontos que geram falsa associação ou permitem faturamento residual em obra arquivada:
+   - `ew_obra_faturamentos` não possuía FK composta `(empresa_id, obra_id) REFERENCES public.obras(empresa_id, id)` nem trigger bloqueando inserção em obra já arquivada;
+   - `ew_inspecionar_reversao_obra` verificava apenas `status <> 'cancelado'`, sem exigir `cancelado_em IS NOT NULL` e sem verificar títulos (`FATURAMENTO_OBRA`), apropriações e reconhecimentos de material ativos;
+   - `ew_financeiro_interna.documentos_origem` marcava faturamentos de obras arquivadas como `valido = true` e sem marcador `[Arquivada]`;
+   - Indicadores da Central de Auditoria (`faturamento_esquadria`) somavam itens históricos de obras arquivadas/canceladas sem separação dos registros ativos.
 
-## 2. Causas técnicas identificadas no código/SQL
+## 2. Correção proposta (preservando 100% dos históricos legítimos)
 
-### A. Indicadores da Central de Auditoria (`20261128_auditoria_custos_v462992.sql` / `20261128_auditoria_valores_v462990.sql`)
-- **`faturamento_esquadria`:** conta **todos** os registros em `public.ew_obra_faturamentos_itens` da empresa (`WHERE x.empresa_id = p_empresa_id`) **sem distinguir obras arquivadas (`o.arquivada_em IS NOT NULL`) nem faturamentos cancelados (`f.status = 'cancelado'`)**. Assim, mesmo quando a obra ativa reimportada está zerada, a Central de Auditoria continua contabilizando os registros antigos da obra arquivada.
-- **`faturamento_valor`:** consulta `ew_obra_faturamentos` com `status = 'emitido' AND cancelado_em IS NULL` **sem verificar se a obra está ativa (`o.arquivada_em IS NULL`)**.
-- **Lacuna:** não existe indicador dedicado na Central de Auditoria alertando **faturamento ativo em obra arquivada** nem **título financeiro (`FATURAMENTO_OBRA`) ativo para obra arquivada / faturamento cancelado**.
+Em `database/proposals/20261221_integridade_faturamento_obras_arquivadas.sql`:
 
-### B. Relatórios gerenciais e origens financeiras (`20261128_resultados_gerenciais_v462940.sql`, `20261128_peso_historico_v462950.sql`, `20261128_financeiro_empresarial_v462939.sql`)
-- `ew_resultados_gerenciais_consultar` e `ew_financeiro_origens_pendentes` fazem `JOIN public.obras o ON o.empresa_id = ... AND o.id = f.obra_id` **sem filtrar `o.arquivada_em IS NULL`**, exibindo `o.nome · o.codigo` (idênticos aos da obra reimportada zerada). Se houver qualquer faturamento emitido ligado ao UUID antigo, ele aparece visualmente com o mesmo nome/código da obra nova.
+1. **FK composta `(empresa_id, obra_id)`** (`NOT VALID` para não quebrar eventual legado antes de saneamento, já protegendo toda nova escrita) + **trigger `ew_faturamento_bloquear_obra_arquivada`** impedindo novos faturamentos em obra arquivada ou de outra empresa.
+2. **Reforço de `ew_inspecionar_reversao_obra`** validando `(status <> 'cancelado' OR cancelado_em IS NULL)` e vínculos financeiros ativos (títulos, apropriações e reconhecimentos).
+3. **Atualização condicional de `ew_financeiro_interna.documentos_origem`**: mantém o histórico legítimo visível com marcador `[Arquivada]` e `valido = false` para não gerar novos títulos nem confundir com a obra reimportada.
+4. **RPC `ew_auditoria_faturamento_obras_arquivadas(p_empresa_id)`**: isola por empresa e UUID único da obra, separa contagens de obras ativas vs histórico arquivado/cancelado, lista obras reimportadas com mesmo código e sinaliza divergências críticas (`ok_para_sincronizacao_externa`).
 
-### C. Guarda de arquivamento (`ew_inspecionar_reversao_obra` em `20261128_permissoes_rpcs_v462979.sql`)
-- Verifica `ew_obra_faturamentos` por `status <> 'cancelado'`, mas:
-  - não verifica `cancelado_em IS NULL` como condição adicional;
-  - não bloqueia o arquivamento se houver títulos financeiros ativos (`ew_financeiro_interna.titulos` com `origem_tipo = 'FATURAMENTO_OBRA'`), `apropriacoes_obra` ou `reconhecimento_material` não estornados;
-  - obras arquivadas **antes** da introdução dessa guarda (v46.29.79) podem ter mantido registros `emitido` no UUID antigo.
-
-### D. Integridade referencial composta `(empresa_id, obra_id)`
-- Enquanto tabelas mais recentes (`ew_obra_orcamento_niveis`, `ew_compras_solicitacoes`, `ew_compras_pedidos`, `apropriacoes_obra`) possuem `FOREIGN KEY (empresa_id, obra_id) REFERENCES public.obras(empresa_id, id)`, `ew_obra_faturamentos` não possui FK composta `(empresa_id, obra_id)` nem trigger bloqueando inserção em obra com `arquivada_em IS NOT NULL`.
-
-## 3. Consultas SQL somente leitura para conferência no banco real
-
-> Executar somente leitura (SELECT) com usuário autorizado antes de qualquer correção de dados:
+## 3. Consultas somente leitura para conferência em produção (antes de aplicar qualquer migração)
 
 ```sql
--- 1. Comparar obras ativas x arquivadas com o mesmo código/nome na empresa
+-- 1. Obras ativas x arquivadas com mesmo código
 SELECT empresa_id, id AS obra_id, codigo, nome, arquivada_em, criado_em
 FROM public.obras
 WHERE upper(btrim(codigo)) IN (
@@ -42,30 +33,34 @@ WHERE upper(btrim(codigo)) IN (
 )
 ORDER BY empresa_id, upper(btrim(codigo)), criado_em;
 
--- 2. Faturamentos ligados a obras arquivadas ou com divergência de empresa_id
+-- 2. Faturamentos em obra arquivada ou com divergência de (empresa_id, obra_id)
 SELECT f.empresa_id, f.obra_id, o.codigo, o.nome, o.arquivada_em,
        f.id AS faturamento_id, f.status, f.cancelado_em, f.valor_total, f.data_faturamento
 FROM public.ew_obra_faturamentos f
 LEFT JOIN public.obras o ON o.id = f.obra_id
-WHERE o.id IS NULL
-   OR o.empresa_id <> f.empresa_id
-   OR o.arquivada_em IS NOT NULL
+WHERE o.id IS NULL OR o.empresa_id <> f.empresa_id OR o.arquivada_em IS NOT NULL
 ORDER BY f.criado_em DESC;
 
 -- 3. Itens faturados órfãos ou de obras arquivadas (causa de contagem na Central de Auditoria)
 SELECT fi.empresa_id, f.obra_id, o.codigo, o.arquivada_em, f.status, count(*) AS qtd_itens, sum(fi.valor_total) AS soma_valor
 FROM public.ew_obra_faturamentos_itens fi
 LEFT JOIN public.ew_obra_faturamentos f ON f.id = fi.faturamento_id AND f.empresa_id = fi.empresa_id
-LEFT JOIN public.obras o ON o.id = f.obra_id AND o.empresa_id = f.empresa_id
+LEFT JOIN public.obras o ON o.id = f.obra_id AND o.empresa_id = fi.empresa_id
 WHERE o.id IS NULL OR o.arquivada_em IS NOT NULL OR f.status <> 'emitido' OR f.cancelado_em IS NOT NULL
 GROUP BY 1,2,3,4,5;
 ```
 
-## 4. Próximas ações recomendadas (após conferência dos SELECTs acima)
+## 4. Auditoria de telas, consultas e relatórios
 
-1. Abrir PR dedicado de correção de integridade (separado da integração OMIE) para:
-   - Adicionar FK composta `(empresa_id, obra_id)` e trigger impedindo novo faturamento em obra arquivada;
-   - Reforçar `ew_inspecionar_reversao_obra` cobrindo `cancelado_em IS NULL`, `titulos`, `apropriacoes_obra` e `reconhecimento_material`;
-   - Atualizar a Central de Auditoria para separar histórico de obras arquivadas e adicionar alerta explícito de **faturamento ativo em obra arquivada**;
-   - Filtrar `o.arquivada_em IS NULL` (ou sinalizar explicitamente `[Arquivada]`) em `ew_resultados_gerenciais_consultar` e `ew_financeiro_origens_pendentes`.
-2. Manter `OMIE_LIBERAR_PRODUCAO` desativado até a confirmação de integridade dos dados.
+| Componente | Arquivo | Achado da auditoria | Situação no PR #240 |
+|---|---|---|---|
+| Financeiro da obra | `app.html` (`loadFinance`) | Filtra `obras` com `arquivada_em=is.null` e consulta `ew_obra_faturamentos` por `(empresa_id, obra_id)` (UUID único). | Validado — sem alteração necessária em `app.html`. |
+| Relatórios de Obras | `assets/relatorios-obras.js` (`faturamento`) | Filtra `obras` ativas (`arquivada_em=is.null`) e filtra faturamentos por `ctx.ativas.has(f.obra_id)` (UUID). | Validado; integridade dos itens reforçada no servidor pelo trigger `ew_faturamento_item_validar_obra`. |
+| Painel Gerencial | `assets/painel-gerencial.js` (`abrir`/`calc`) | Não selecionava `cancelado_em` nem `arquivada_em`, podendo exibir obra arquivada com o mesmo `nome · codigo` da obra reimportada. | **Corrigido no PR #240**: seleciona `cancelado_em` e `arquivada_em`, ignora `cancelado_em` preenchido e rotula obras arquivadas com `[Arquivada]`. |
+| Origens Financeiras | `ew_financeiro_interna.documentos_origem` | Marcava faturamentos de obras arquivadas como `valido = true` e sem marcador `[Arquivada]`. | **Corrigido na proposta SQL do PR #240.** |
+| Rentabilidade / Resultados Gerenciais | `ew_rentabilidade_obra_consultar`, `ew_resultados_gerenciais` | Associam por `obra_id` (UUID), mas não acrescentam `[Arquivada]` no rótulo de obras arquivadas; preservados sem alterar contrato para não quebrar conciliações/fechamentos existentes. | Registrado como melhoria controlada para etapa de homologação. |
+
+## 5. Riscos e plano de rollback
+
+- **Risco residual:** em produção, a FK composta `ew_fk_faturamento_obra_empresa` é criada com `NOT VALID` para não falhar caso exista registro legado órfão. Após rodar os `SELECT`s de diagnóstico e eventual saneamento autorizado, executar `ALTER TABLE public.ew_obra_faturamentos VALIDATE CONSTRAINT ew_fk_faturamento_obra_empresa;` em janela controlada.
+- **Rollback versionado:** [`database/rollback/20261221_rollback_integridade_faturamento_obras_arquivadas.sql`](../database/rollback/20261221_rollback_integridade_faturamento_obras_arquivadas.sql) — testado automaticamente no CI (PostgreSQL 17), remove apenas os triggers, funções e constraint novos sem apagar dados ou históricos.

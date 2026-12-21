@@ -1,0 +1,38 @@
+name: Integridade — Faturamentos em Obras Arquivadas e Reimportadas
+
+on:
+  pull_request:
+    paths:
+      - 'database/proposals/20261221_integridade_faturamento_obras_arquivadas.sql'
+      - 'scripts/test-integridade-obra-reimportada-postgres.sql'
+      - '.github/workflows/integridade-obra-reimportada.yml'
+  push:
+    branches: ['main', 'gemini/**']
+    paths:
+      - 'database/proposals/20261221_integridade_faturamento_obras_arquivadas.sql'
+      - 'scripts/test-integridade-obra-reimportada-postgres.sql'
+      - '.github/workflows/integridade-obra-reimportada.yml'
+
+jobs:
+  integridade-obra-reimportada-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: ewgest_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validar proposta SQL de integridade no PostgreSQL 17
+        env:
+          PGPASSWORD: test
+        run: |
+          psql -h 127.0.0.1 -U postgres -d ewgest_test -f scripts/test-integridade-obra-reimportada-postgres.sql
