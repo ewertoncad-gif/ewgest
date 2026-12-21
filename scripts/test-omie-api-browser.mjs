@@ -59,6 +59,7 @@ try {
   const page = await context.newPage();
   const pageErrors = [];
   let chamadasEdge = 0;
+  let chamadasConsulta = 0;
   page.on('pageerror', e => pageErrors.push(String(e)));
 
   await page.route('https://ewgest.local/**', async route => {
@@ -67,6 +68,11 @@ try {
     if (url.pathname === '/assets/omie-integracao.css') return route.fulfill({ status: 200, contentType: 'text/css; charset=utf-8', body: omieCss });
     if (url.pathname === '/assets/omie-xlsx.mjs') return route.fulfill({ status: 200, contentType: 'application/javascript; charset=utf-8', body: omieXlsxMjs });
     if (url.pathname === '/assets/omie-api-core.mjs') return route.fulfill({ status: 200, contentType: 'application/javascript; charset=utf-8', body: omieApiCoreMjs });
+    if (url.pathname === '/functions/v1/ewgest-omie-consulta') {
+      chamadasConsulta++;
+      assert.deepEqual(route.request().postDataJSON(), {empresa_id:'emp-1'});
+      return route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({ok:true, consulta_real:true, modo:'somente_leitura', total_registros:9, registros_retornados:9, latencia_ms:100})});
+    }
     if (url.pathname === '/functions/v1/ewgest-omie') {
       chamadasEdge++;
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ conexao: { modo_operacao: 'producao', permitir_escrita_omie: true } }) });
@@ -127,7 +133,12 @@ try {
   assert.equal(await page.locator('#omieConexaoForm input[name="app_secret"]').isDisabled(), true);
   assert.equal(await page.locator('#omieConexaoForm select[name="modo_operacao"]').isDisabled(), true);
   assert.equal(await page.locator('#omieConexaoForm button[type="submit"]').isDisabled(), true);
-  assert.equal(chamadasEdge, 0, 'Demonstração não deve chamar nem consultar a Edge Function OMIE');
+  assert.equal(chamadasEdge, 0, 'Operações simuladas não devem chamar a Edge Function OMIE completa');
+  assert.equal(chamadasConsulta, 0, 'A consulta real não pode ser automática');
+  await page.click('#omieBtnConsultaReal');
+  await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('Consulta REAL ao OMIE de demonstração: 9'));
+  assert.equal(chamadasConsulta, 1);
+  assert.equal(chamadasEdge, 0);
   const storageCheck = await page.evaluate(async () => ({
     lsLen: localStorage.length,
     ssLen: sessionStorage.length,
@@ -157,6 +168,8 @@ try {
   });
   await page.waitForFunction(() => document.getElementById('omieBtnTestarConexao')?.disabled === true);
   assert.equal(await page.locator('#omieConexaoForm button[type="submit"]').isDisabled(), true, 'Usuário sem omie.configurar_credenciais não pode salvar conexão');
+  assert.equal(await page.locator('#omieBtnConsultaReal').count(), 0, 'Usuário sem nível 01 não pode acionar consulta real');
+  assert.equal(chamadasConsulta, 1);
 
   assert.equal(pageErrors.length, 0, 'Zero pageerrors esperados: ' + pageErrors.join('; '));
   console.log('OK: test-omie-api-browser validou toda a aba API Direta OMIE, anti-duplicidade, proteção de segredos, permissões, preservação das planilhas e mobile 375px.');
