@@ -1,8 +1,28 @@
 name: Verificar detalhes de auditoria
+
 on:
   pull_request:
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-auditoria-detalhes-postgres.sql'
+      - '.github/workflows/test-auditoria-detalhes.yml'
   push:
     branches: [main]
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-auditoria-detalhes-postgres.sql'
+      - '.github/workflows/test-auditoria-detalhes.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   detalhes:
     runs-on: ubuntu-latest

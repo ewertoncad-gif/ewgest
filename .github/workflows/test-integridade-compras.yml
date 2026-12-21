@@ -1,8 +1,28 @@
 name: Verificar integridade de compras por empresa
+
 on:
   pull_request:
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-integridade-compras-postgres.sql'
+      - '.github/workflows/test-integridade-compras.yml'
   push:
     branches: [main]
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-integridade-compras-postgres.sql'
+      - '.github/workflows/test-integridade-compras.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   integridade:
     runs-on: ubuntu-latest

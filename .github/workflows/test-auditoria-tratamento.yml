@@ -1,8 +1,28 @@
 name: Verificar tratamento de divergências
+
 on:
   pull_request:
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-auditoria-tratamento-postgres.sql'
+      - '.github/workflows/test-auditoria-tratamento.yml'
   push:
     branches: [main]
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-auditoria-tratamento-postgres.sql'
+      - '.github/workflows/test-auditoria-tratamento.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   tratamentos:
     runs-on: ubuntu-latest

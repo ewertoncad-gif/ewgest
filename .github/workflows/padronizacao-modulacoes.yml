@@ -1,7 +1,30 @@
 name: Verificar padronização de modulações no PostgreSQL
+
 on:
   pull_request:
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-padronizacao-fixture.sql'
+      - 'scripts/test-padronizacao-modulacoes.sql'
+      - '.github/workflows/padronizacao-modulacoes.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-padronizacao-fixture.sql'
+      - 'scripts/test-padronizacao-modulacoes.sql'
+      - '.github/workflows/padronizacao-modulacoes.yml'
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   padronizacao-postgres:
     runs-on: ubuntu-latest

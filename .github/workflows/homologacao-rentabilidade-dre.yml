@@ -1,8 +1,26 @@
 name: Verificar conciliação de rentabilidade e DRE
+
 on:
   pull_request:
+    paths:
+      - 'assets/financeiro-empresarial.js'
+      - 'scripts/test-conciliacao-rentabilidade-dre.mjs'
+      - '.github/workflows/homologacao-rentabilidade-dre.yml'
   push:
     branches: [main]
+    paths:
+      - 'assets/financeiro-empresarial.js'
+      - 'scripts/test-conciliacao-rentabilidade-dre.mjs'
+      - '.github/workflows/homologacao-rentabilidade-dre.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   calcular:
     runs-on: ubuntu-latest

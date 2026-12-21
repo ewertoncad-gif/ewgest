@@ -1,8 +1,28 @@
 name: Verificar conservação de custos
+
 on:
   pull_request:
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-auditoria-custos-postgres.sql'
+      - '.github/workflows/test-auditoria-custos.yml'
   push:
     branches: [main]
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-auditoria-custos-postgres.sql'
+      - '.github/workflows/test-auditoria-custos.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   custos:
     runs-on: ubuntu-latest

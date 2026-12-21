@@ -1,8 +1,28 @@
 name: Verificar conciliação numérica
+
 on:
   pull_request:
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-auditoria-valores-postgres.sql'
+      - '.github/workflows/test-auditoria-valores.yml'
   push:
     branches: [main]
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-auditoria-valores-postgres.sql'
+      - '.github/workflows/test-auditoria-valores.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   valores:
     runs-on: ubuntu-latest

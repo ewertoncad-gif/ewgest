@@ -1,10 +1,28 @@
 name: Verificar estoque valorizado no PostgreSQL
+
 on:
   pull_request:
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-estoque-valorizado-postgres.sql'
+      - '.github/workflows/estoque-valorizado-postgres.yml'
   push:
     branches: [main]
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-estoque-valorizado-postgres.sql'
+      - '.github/workflows/estoque-valorizado-postgres.yml'
+  workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   estoque-valorizado-postgres:
     runs-on: ubuntu-latest
