@@ -130,6 +130,40 @@ export const OMIE_TIPOS = {
       { key: 'observacoes', label: 'Observações', obrigatorio: false, tipo: 'texto', aliases: ['observacoes', 'caracteristicas'] },
     ],
   },
+  ordem_servico: {
+    id: 'ordem_servico',
+    titulo: 'Ordens de Serviço — Omie_Ordens_Servico_v1_3_2.xlsx (Serviços e NFS-e)',
+    modeloOficial: 'Omie_Ordens_Servico_v1_3_2.xlsx',
+    abaPreferida: ['omie_ordens_servico', 'ordens_servico', 'ordem_servico', 'omie_os', 'os', 'servicos'],
+    campos: [
+      { key: 'codigo_integracao', label: 'Código de Integração', obrigatorio: false, tipo: 'texto', aliases: ['codigo de integracao', 'codigo integracao', 'cod integracao'] },
+      { key: 'cliente', label: 'Cliente (Razão Social, Nome Fantasia, CNPJ ou CPF)', obrigatorio: true, tipo: 'texto', aliases: ['cliente', 'cliente razao social nome fantasia cnpj ou cpf', 'razao social nome fantasia cnpj ou cpf', 'cnpj cpf cliente'] },
+      { key: 'previsao_faturamento', label: 'Previsão de Faturamento', obrigatorio: true, tipo: 'data', aliases: ['previsao de faturamento', 'data de previsao', 'previsao faturamento'] },
+      { key: 'numero_parcelas', label: 'Número de Parcelas', obrigatorio: true, tipo: 'texto', aliases: ['numero de parcelas', 'parcelas', 'condicao de pagamento'] },
+      { key: 'categoria', label: 'Categoria', obrigatorio: true, tipo: 'texto', aliases: ['categoria', 'categoria da os'] },
+      { key: 'conta_corrente', label: 'Conta Corrente', obrigatorio: true, tipo: 'texto', aliases: ['conta corrente', 'nome da conta'] },
+      { key: 'tributacao_servico', label: 'Tributação do Serviço', obrigatorio: true, tipo: 'texto', aliases: ['tributacao do servico', 'tributacao servico', 'tributacao'] },
+      { key: 'codigo_servico_municipal', label: 'Código do Serviço Municipal', obrigatorio: true, tipo: 'texto', aliases: ['codigo do servico municipal', 'codigo servico municipal', 'servico municipal'] },
+      { key: 'codigo_servico_lc116', label: 'Código do Serviço LC116', obrigatorio: true, tipo: 'texto', aliases: ['codigo do servico lc116', 'codigo servico lc116', 'codigo lc116', 'lc116'] },
+      { key: 'quantidade', label: 'Quantidade', obrigatorio: true, tipo: 'numero', aliases: ['quantidade', 'qtd'] },
+      { key: 'valor_unitario', label: 'Valor Unitário', obrigatorio: true, tipo: 'moeda', aliases: ['valor unitario', 'preco unitario', 'valor unitario do servico'] },
+      { key: 'descricao_servico', label: 'Descrição do Serviço', obrigatorio: false, tipo: 'texto', aliases: ['descricao do servico', 'descricao servico', 'discriminacao do servico'] },
+      { key: 'categoria_item', label: 'Categoria do Item', obrigatorio: false, tipo: 'texto', aliases: ['categoria do item', 'categoria item'] },
+      { key: 'projeto', label: 'Projeto', obrigatorio: false, tipo: 'texto', aliases: ['projeto', 'nome do projeto'] },
+      { key: 'vendedor', label: 'Vendedor', obrigatorio: false, tipo: 'texto', aliases: ['vendedor'] },
+      { key: 'numero_pedido', label: 'Nº do Pedido do Cliente', obrigatorio: false, tipo: 'texto', aliases: ['n do pedido do cliente', 'numero do pedido do cliente', 'pedido do cliente', 'numero pedido'] },
+      { key: 'codigo_obra', label: 'Código da Obra', obrigatorio: false, tipo: 'texto', aliases: ['codigo da obra', 'codigo obra'] },
+      { key: 'cidade_prestacao', label: 'Cidade de Prestação do Serviço', obrigatorio: false, tipo: 'texto', aliases: ['cidade de prestacao do servico', 'cidade prestacao', 'municipio de prestacao'] },
+      { key: 'dados_adicionais_nf', label: 'Dados Adicionais para a Nota Fiscal', obrigatorio: false, tipo: 'texto', aliases: ['dados adicionais para a nota fiscal', 'dados adicionais nf', 'dados adicionais'] },
+      { key: 'observacoes', label: 'Observações', obrigatorio: false, tipo: 'texto', aliases: ['observacoes', 'observacoes da os'] },
+      { key: 'codigo_integracao_item', label: 'Código de Integração do Item', obrigatorio: false, tipo: 'texto', aliases: ['codigo de integracao do item', 'codigo integracao item'] },
+      { key: 'codigo_nbs', label: 'Código NBS', obrigatorio: false, tipo: 'texto', aliases: ['codigo nbs', 'nbs'] },
+      { key: 'nao_gerar_conta_receber', label: 'Não gerar conta a receber para este item?', obrigatorio: false, tipo: 'texto', aliases: ['nao gerar conta a receber para este item', 'nao gerar conta a receber'] },
+      { key: 'aliquota_iss', label: '% Alíquota do ISS', obrigatorio: false, tipo: 'numero', aliases: ['aliquota do iss', 'aliquota iss'] },
+      { key: 'reter_iss', label: 'Reter ISS', obrigatorio: false, tipo: 'texto', aliases: ['reter iss'] },
+      { key: 'etapa', label: 'Etapa', obrigatorio: false, tipo: 'texto', aliases: ['etapa', 'etapa da os'] },
+    ],
+  },
 };
 
 export function normalizarTexto(v) {
@@ -756,21 +790,33 @@ export function analisarProntidaoObra(ctx) {
       'CRITICA',
       'Cliente da Obra',
       'CNPJ / CPF do cliente',
-      'Informe o CNPJ/CPF do cliente da obra (o EWGEST guarda apenas nome em texto livre; no OMIE o CNPJ/CPF evita erros de acentuação).',
-      ['pedido_venda', 'remessa_produto', 'contas_receber', 'clientes_fornecedores']
+      'Informe o CNPJ/CPF do cliente na memória da sessão ou via Planilha Complementar Simplificada (nunca salvo em banco/navegador).',
+      ['pedido_venda', 'remessa_produto', 'contas_receber', 'clientes_fornecedores', 'ordem_servico']
     );
   }
   if (!String(obraDados.cliente_razao_social || obra.cliente || '').trim()) {
-    addPend('CRITICA', 'Cliente da Obra', 'Razão Social do cliente', 'Preencha a Razão Social exatamente como no cadastro do OMIE.', ['clientes_fornecedores']);
+    addPend('CRITICA', 'Cliente da Obra', 'Razão Social do cliente', 'Preencha a Razão Social em memória exatamente como no cadastro do OMIE.', ['clientes_fornecedores']);
   }
-  if (!String(configEmpresa.conta_corrente_padrao || obraDados.omie_conta_corrente || '').trim()) {
-    addPend('CRITICA', 'Parâmetros OMIE', 'Conta Corrente OMIE', 'Informe o nome exato da Conta Corrente cadastrada no OMIE.', ['contas_receber', 'contas_pagar']);
+  if (!String(obraDados.omie_conta_corrente || configEmpresa.conta_corrente_padrao || '').trim()) {
+    addPend('CRITICA', 'Dados da Sessão', 'Conta Corrente OMIE', 'Informe em memória (ou via planilha complementar) o nome exato da Conta Corrente cadastrada no OMIE.', ['contas_receber', 'contas_pagar', 'ordem_servico']);
   }
   if (!String(configEmpresa.local_estoque_padrao || '').trim()) {
     addPend('CRITICA', 'Parâmetros OMIE', 'Local de Estoque OMIE', 'Informe o código ou descrição exata do Local de Estoque no OMIE.', ['pedido_venda', 'remessa_produto', 'produtos']);
   }
   if (!String(obraDados.omie_categoria_venda || configEmpresa.categoria_venda_padrao || '').trim()) {
     addPend('CRITICA', 'Parâmetros OMIE', 'Categoria de Venda / Receita OMIE', 'Informe a descrição exata da Categoria de Receita/Venda no OMIE.', ['pedido_venda', 'contas_receber']);
+  }
+  if (!String(obraDados.omie_categoria_servico || configEmpresa.categoria_servico_padrao || obraDados.omie_categoria_venda || configEmpresa.categoria_venda_padrao || '').trim()) {
+    addPend('CRITICA', 'Ordens de Serviço (v1.3.2)', 'Categoria de Serviço OMIE', 'Informe a Categoria de Serviço no OMIE (ex.: Clientes - Serviços Prestados).', ['ordem_servico']);
+  }
+  if (!String(obraDados.os_tributacao_servico || configEmpresa.tributacao_servico_padrao || '').trim()) {
+    addPend('CRITICA', 'Ordens de Serviço (v1.3.2)', 'Tributação do Serviço', 'Informe a Tributação do Serviço (ex.: Exigível ou Operação tributável) conforme o contador.', ['ordem_servico']);
+  }
+  if (!String(obraDados.os_codigo_servico_municipal || configEmpresa.codigo_servico_municipal_padrao || '').trim()) {
+    addPend('CRITICA', 'Ordens de Serviço (v1.3.2)', 'Código do Serviço Municipal', 'Informe o Código do Serviço Municipal validado pelo contador.', ['ordem_servico']);
+  }
+  if (!String(obraDados.os_codigo_servico_lc116 || configEmpresa.codigo_servico_lc116_padrao || '').trim()) {
+    addPend('CRITICA', 'Ordens de Serviço (v1.3.2)', 'Código do Serviço LC116', 'Informe o Código do Serviço LC116 (ex.: 07.02) validado pelo contador.', ['ordem_servico']);
   }
   if (romaneiosAtivos.length && !String(configEmpresa.categoria_remessa_padrao || '').trim()) {
     addPend('CRITICA', 'Parâmetros OMIE', 'Categoria de Remessa OMIE', 'Informe a Categoria usada para Remessa de Produto no OMIE.', ['remessa_produto']);
@@ -1122,7 +1168,275 @@ export function montarLinhasOmie(tipoId, ctx) {
     return [...porCodigo.values()];
   }
 
+  if (tipoId === 'ordem_servico') {
+    const catServ = (
+      obraDados.omie_categoria_servico
+      || configEmpresa.categoria_servico_padrao
+      || obraDados.omie_categoria_venda
+      || configEmpresa.categoria_venda_padrao
+      || ''
+    ).trim();
+    const trib = (obraDados.os_tributacao_servico || configEmpresa.tributacao_servico_padrao || 'Exigível').trim();
+    const codMun = (obraDados.os_codigo_servico_municipal || configEmpresa.codigo_servico_municipal_padrao || '').trim();
+    const codLc116 = (obraDados.os_codigo_servico_lc116 || configEmpresa.codigo_servico_lc116_padrao || '').trim();
+    const condPagto = (obraDados.omie_parcelas_descricao || (parcelas === 1 ? 'À Vista' : `${parcelas} Parcelas`)).trim();
+    const etapaOs = (obraDados.os_etapa || '10').trim();
+    const cidadePrest = (obraDados.os_cidade_prestacao || obraDados.cliente_cidade || '').trim();
+    const codObra = String(obra.codigo || '').trim();
+    const itensManuais = Array.isArray(ctx?.itensOsManuais) ? ctx.itensOsManuais.filter(x => Number(x.quantidade || 0) > 0 || Number(x.valor_unitario || 0) > 0) : [];
+
+    const makeOsRow = (ref, desc, qtd, unit, dataPrev, obsExtra = '', lc116Item = '', munItem = '') => ({
+      codigo_integracao: `EWGEST-OS-${String(obra.id || codObra || 'OBRA').slice(0, 8).toUpperCase()}-${String(ref).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20)}`,
+      cliente,
+      previsao_faturamento: formatarDataBR(dataPrev || obra.prazo_previsto || new Date().toISOString().slice(0, 10)),
+      numero_parcelas: condPagto,
+      categoria: catServ,
+      conta_corrente: contaCorrente,
+      tributacao_servico: trib,
+      codigo_servico_municipal: munItem || codMun,
+      codigo_servico_lc116: lc116Item || codLc116,
+      quantidade: Number(qtd || 1),
+      valor_unitario: arredondar2(unit || 0),
+      descricao_servico: String(desc || obraDados.os_descricao_servico || `Serviços de instalação/montagem — Obra ${projeto}`).trim(),
+      categoria_item: catServ,
+      projeto,
+      vendedor: obraDados.omie_vendedor || '',
+      numero_pedido: codObra || obra.nome || '',
+      codigo_obra: codObra,
+      cidade_prestacao: cidadePrest,
+      dados_adicionais_nf: `Obra ${projeto}${codObra ? ` (${codObra})` : ''}`.trim(),
+      observacoes: [obraDados.os_observacoes, obsExtra, `Obra ${projeto}`].filter(Boolean).join(' · ').trim(),
+      codigo_integracao_item: `ITEM-${String(ref).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20)}`,
+      codigo_nbs: obraDados.os_codigo_nbs || '',
+      nao_gerar_conta_receber: 'Não',
+      aliquota_iss: obraDados.os_aliquota_iss ?? '',
+      reter_iss: obraDados.os_reter_iss || 'Não',
+      etapa: etapaOs,
+    });
+
+    if (itensManuais.length) {
+      return itensManuais.map((it, idx) =>
+        makeOsRow(
+          it.referencia || `MAN-${idx + 1}`,
+          it.descricao_servico,
+          it.quantidade || 1,
+          it.valor_unitario || 0,
+          it.previsao_faturamento,
+          it.observacoes || '',
+          it.codigo_servico_lc116 || '',
+          it.codigo_servico_municipal || ''
+        )
+      );
+    }
+
+    const ativos = faturamentos.filter(f => String(f.status || 'emitido').toLowerCase() !== 'cancelado');
+    const osFats = ativos.filter(f => normalizarTexto(f.categoria) === 'instalacao');
+    const baseFats = osFats.length ? osFats : ativos;
+    if (baseFats.length) {
+      return baseFats.map((fat, idx) =>
+        makeOsRow(
+          fat.numero_documento || `FAT-${idx + 1}`,
+          obraDados.os_descricao_servico || `Serviço de ${fat.categoria || 'instalação'} de esquadrias — Obra ${projeto}`,
+          1,
+          arredondar2(fat.valor_total || 0),
+          fat.data_faturamento || fat.criado_em,
+          fat.observacoes || ''
+        )
+      );
+    }
+
+    // Fallback: soma de instalação precificada ou linha única preenchida manualmente em memória
+    const totalInstReais = arredondar2(
+      precificacaoItens.reduce((acc, p) => acc + Number(p.instalacao_centavos || 0), 0) / 100
+    );
+    const valManual = arredondar2(obraDados.os_valor_unitario || totalInstReais);
+    const qtdManual = Number(obraDados.os_quantidade || 1);
+    if (valManual > 0 || obraDados.os_descricao_servico) {
+      return [
+        makeOsRow(
+          obraDados.os_referencia || '001',
+          obraDados.os_descricao_servico || `Serviços de instalação de esquadrias — Obra ${projeto}`,
+          qtdManual > 0 ? qtdManual : 1,
+          valManual,
+          obraDados.os_previsao_faturamento || obra.prazo_previsto
+        ),
+      ];
+    }
+    return [];
+  }
+
   throw Error('Tipo de planilha OMIE não suportado: ' + tipoId);
+}
+
+const COMPLEMENTAR_CAMPOS = [
+  ['cliente_cnpj_cpf', 'CNPJ ou CPF do cliente da obra (somente números ou formatado)'],
+  ['cliente_razao_social', 'Razão Social / Nome Completo do cliente no OMIE'],
+  ['cliente_nome_fantasia', 'Nome Fantasia / Nome Abreviado do cliente no OMIE'],
+  ['cliente_ie', 'Inscrição Estadual (opcional)'],
+  ['cliente_email', 'E-mail do cliente (opcional)'],
+  ['cliente_telefone', 'Telefone do cliente (opcional)'],
+  ['cliente_cep', 'CEP do cliente (opcional)'],
+  ['cliente_endereco', 'Logradouro / Endereço (opcional)'],
+  ['cliente_numero', 'Número do endereço (opcional)'],
+  ['cliente_bairro', 'Bairro (opcional)'],
+  ['cliente_cidade', 'Cidade (opcional)'],
+  ['cliente_uf', 'UF / Estado (2 letras, opcional)'],
+  ['omie_conta_corrente', 'Nome exato da Conta Corrente no OMIE (obrigatório para CR/CP/OS)'],
+  ['omie_categoria_venda', 'Categoria de Venda / Receita no OMIE'],
+  ['omie_categoria_servico', 'Categoria de Serviço no OMIE (ex.: Clientes - Serviços Prestados)'],
+  ['omie_parcelas_descricao', 'Condição de pagamento na OS (ex.: À Vista, 2 Parcelas)'],
+  ['omie_projeto_nome', 'Nome do Projeto no OMIE (padrão: código + nome da obra)'],
+  ['omie_departamento', 'Departamento no OMIE (opcional)'],
+  ['omie_vendedor', 'Vendedor no OMIE (opcional)'],
+  ['os_tributacao_servico', 'Tributação do Serviço na OS v1.3.2 (ex.: Exigível, Operação tributável)'],
+  ['os_codigo_servico_municipal', 'Código do Serviço Municipal na OS v1.3.2 (validar com contador)'],
+  ['os_codigo_servico_lc116', 'Código do Serviço LC116 na OS v1.3.2 (ex.: 07.02)'],
+  ['os_descricao_servico', 'Descrição padrão do serviço na OS'],
+  ['os_cidade_prestacao', 'Cidade de prestação do serviço'],
+  ['os_etapa', 'Etapa inicial da OS (padrão seguro: 10 — não faturar automaticamente)'],
+  ['os_observacoes', 'Observações internas da OS'],
+];
+
+export function gerarPlanilhaComplementarSimplificada({ empresa = '', obra = {}, fornecedores = [] } = {}) {
+  const projetoPadrao = `${obra.codigo ? `${obra.codigo} - ` : ''}${obra.nome || ''}`.trim().slice(0, 80);
+  const linhasCliente = COMPLEMENTAR_CAMPOS.map(([campo, orientacao]) => {
+    let valor = '';
+    if (campo === 'cliente_razao_social') valor = obra.cliente || '';
+    else if (campo === 'omie_projeto_nome') valor = projetoPadrao;
+    else if (campo === 'omie_parcelas_descricao') valor = 'À Vista';
+    else if (campo === 'os_tributacao_servico') valor = 'Exigível';
+    else if (campo === 'os_etapa') valor = '10';
+    return [campo, valor, orientacao];
+  });
+
+  const nomesFornecedores = [...new Set((fornecedores || []).map(f => String(typeof f === 'string' ? f : f?.nome || '').trim()).filter(Boolean))];
+  const linhasFornecedores = (nomesFornecedores.length ? nomesFornecedores : ['Exemplo Fornecedor Ltda']).map(nome => [
+    nome, '', '', '', '', '', '', '', '', '', '', '',
+  ]);
+
+  const tabs = [
+    {
+      name: 'Cliente_e_Parametros',
+      xml: buildSimpleSheetXml(
+        ['Campo', 'Valor', 'Orientacao'],
+        [
+          ['empresa_ewgest', empresa, 'Informativo (não sobrescreve empresa)'],
+          ['obra_ewgest', projetoPadrao, 'Informativo (obra selecionada)'],
+          ...linhasCliente,
+        ],
+        ['texto', 'texto', 'texto']
+      ),
+    },
+    {
+      name: 'Fornecedores',
+      xml: buildSimpleSheetXml(
+        ['Fornecedor_EWGEST', 'CNPJ_CPF', 'Razao_Social', 'Nome_Fantasia', 'IE', 'Email', 'Telefone', 'CEP', 'Endereco', 'Cidade', 'UF', 'Categoria_OMIE'],
+        linhasFornecedores,
+        Array(12).fill('texto')
+      ),
+    },
+    {
+      name: 'Itens_OS_Manuais',
+      xml: buildSimpleSheetXml(
+        ['Referencia', 'Descricao_Servico', 'Quantidade', 'Valor_Unitario', 'Previsao_Faturamento', 'Codigo_LC116', 'Codigo_Municipal', 'Observacoes'],
+        [['', '', '', '', '', '', '', '']],
+        ['texto', 'texto', 'numero', 'moeda', 'texto', 'texto', 'texto', 'texto']
+      ),
+    },
+  ];
+
+  const files = new Map();
+  const rels = tabs.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${REL}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('');
+  const overrides = tabs.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('');
+  const sheetsXml = tabs.map((t, i) => `<sheet name="${xmlEscape(t.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('');
+
+  files.set('_rels/.rels', `<Relationships xmlns="${PKG}"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
+  files.set('[Content_Types].xml', `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${overrides}</Types>`);
+  files.set('xl/workbook.xml', `<workbook xmlns="${NS}" xmlns:r="${REL}"><sheets>${sheetsXml}</sheets><calcPr fullCalcOnLoad="1"/></workbook>`);
+  files.set('xl/_rels/workbook.xml.rels', `<Relationships xmlns="${PKG}">${rels}</Relationships>`);
+  tabs.forEach((t, i) => files.set(`xl/worksheets/sheet${i + 1}.xml`, t.xml));
+  return zipEntries(files);
+}
+
+export async function lerPlanilhaComplementarSimplificada(input) {
+  const files = await unzipAll(input);
+  const wbBytes = files.get('xl/workbook.xml');
+  const relsBytes = files.get('xl/_rels/workbook.xml.rels');
+  if (!wbBytes || !relsBytes) throw Error('Planilha complementar inválida (xl/workbook.xml ausente).');
+
+  const sheets = parseWorkbookSheets(decodeUtf8(wbBytes), decodeUtf8(relsBytes));
+  const shared = files.has('xl/sharedStrings.xml') ? parseSharedStrings(decodeUtf8(files.get('xl/sharedStrings.xml'))) : [];
+
+  const findSheet = alvo => sheets.find(s => normalizarTexto(s.name) === normalizarTexto(alvo));
+  const readSheetRows = sheet => {
+    if (!sheet || !files.has(sheet.path)) return [];
+    return parseRowsPreview(decodeUtf8(files.get(sheet.path)), shared, 500);
+  };
+
+  const camposPermitidos = new Set(COMPLEMENTAR_CAMPOS.map(([k]) => k));
+  const obraDados = {};
+  const cliSheet = findSheet('Cliente_e_Parametros') || sheets[0];
+  for (const row of readSheetRows(cliSheet).slice(1)) {
+    const campo = String(row.cells.get(0) ?? '').trim();
+    const valor = String(row.cells.get(1) ?? '').trim();
+    if (camposPermitidos.has(campo) && valor !== '') {
+      obraDados[campo] = valor;
+    }
+  }
+
+  const fornecedoresDados = [];
+  const fornSheet = findSheet('Fornecedores');
+  for (const row of readSheetRows(fornSheet).slice(1)) {
+    const nome = String(row.cells.get(0) ?? '').trim();
+    if (!nome || nome === 'Exemplo Fornecedor Ltda') continue;
+    const rec = {
+      fornecedor_nome: nome,
+      cnpj_cpf: String(row.cells.get(1) ?? '').trim(),
+      razao_social: String(row.cells.get(2) ?? '').trim(),
+      nome_fantasia: String(row.cells.get(3) ?? '').trim(),
+      ie: String(row.cells.get(4) ?? '').trim(),
+      email: String(row.cells.get(5) ?? '').trim(),
+      telefone: String(row.cells.get(6) ?? '').trim(),
+      cep: String(row.cells.get(7) ?? '').trim(),
+      endereco: String(row.cells.get(8) ?? '').trim(),
+      cidade: String(row.cells.get(9) ?? '').trim(),
+      uf: String(row.cells.get(10) ?? '').trim().toUpperCase(),
+      omie_categoria_padrao: String(row.cells.get(11) ?? '').trim(),
+    };
+    if (rec.cnpj_cpf || rec.razao_social || rec.omie_categoria_padrao) {
+      fornecedoresDados.push(rec);
+    }
+  }
+
+  const itensOsManuais = [];
+  const osSheet = findSheet('Itens_OS_Manuais');
+  for (const row of readSheetRows(osSheet).slice(1)) {
+    const desc = String(row.cells.get(1) ?? '').trim();
+    const qtd = Number(String(row.cells.get(2) ?? '').replace(',', '.')) || 0;
+    const unit = Number(String(row.cells.get(3) ?? '').replace(',', '.')) || 0;
+    if (!desc && qtd <= 0 && unit <= 0) continue;
+    itensOsManuais.push({
+      referencia: String(row.cells.get(0) ?? '').trim(),
+      descricao_servico: desc,
+      quantidade: qtd > 0 ? qtd : 1,
+      valor_unitario: unit,
+      previsao_faturamento: String(row.cells.get(4) ?? '').trim(),
+      codigo_servico_lc116: String(row.cells.get(5) ?? '').trim(),
+      codigo_servico_municipal: String(row.cells.get(6) ?? '').trim(),
+      observacoes: String(row.cells.get(7) ?? '').trim(),
+    });
+  }
+
+  return {
+    obraDados,
+    fornecedoresDados,
+    itensOsManuais,
+    resumo: {
+      camposClientePreenchidos: Object.keys(obraDados).length,
+      fornecedoresPreenchidos: fornecedoresDados.length,
+      itensOsManuais: itensOsManuais.length,
+    },
+  };
 }
 
 export async function calcularHashLote(tipoId, obraId, rows) {

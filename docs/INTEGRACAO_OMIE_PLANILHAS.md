@@ -151,3 +151,15 @@ Proposta SQL versionada em `database/proposals/20261221_integracao_omie_equivale
 2. **Testes reais com planilha oficial do OMIE:** baixar os arquivos `.xlsx` originais da conta OMIE da empresa, carregar na tela **Integração OMIE**, gerar por obra e testar a importação no Painel de Importação de Planilha do OMIE.
 3. **Rollback de código:** reverter o PR na `main` (nenhuma tabela existente do EWGEST foi modificada).
 4. **Rollback de banco (caso a proposta SQL venha a ser aplicada):** remover apenas as 5 tabelas novas (`ew_omie_*`), suas 4 RPCs (`ew_omie_*`) e as 3 chaves `omie.*` de `ew_permissoes_catalogo` / `ew_niveis_permissoes`, sem impacto em nenhum registro operacional ou histórico do EWGEST.
+
+---
+
+## Atualização — Revisão técnica PR #238 (Privacidade e `Omie_Ordens_Servico_v1_3_2.xlsx`)
+
+1. **Zero persistência de dados sensíveis:**
+   - CNPJ/CPF, razão social, endereço, e-mail, telefone, conta corrente e modelos `.xlsx` **não são gravados** no Supabase, `localStorage`, `sessionStorage` nem `IndexedDB`.
+   - O SQL proposto (`database/proposals/20261221_integracao_omie_equivalencias.sql`) mantém exclusivamente permissões, parâmetros técnicos neutros (NCM, CFOP, local de estoque, categorias e códigos de serviço), equivalências técnicas e log técnico de exportações.
+2. **Preenchimento manual na exportação + Planilha Complementar Simplificada (.xlsx):**
+   - Os dados complementares podem ser preenchidos diretamente na tela de exportação (exclusivamente em memória volátil) ou via download/reimportação da **Planilha Complementar Simplificada (.xlsx)** (3 abas: `Cliente_e_Parametros`, `Fornecedores`, `Itens_OS_Manuais`), com botão imediato para limpar a memória.
+3. **Suporte oficial a `Omie_Ordens_Servico_v1_3_2.xlsx`:**
+   - Incluído o 7º layout oficial (`ordem_servico`) mapeando os campos obrigatórios e opcionais da versão `v1.3.2` (incluindo Tributação do Serviço, Código Serviço Municipal, Código LC116, Condição de Pagamento e Etapa na coluna BA com padrão seguro `10`), preservando integralmente proteção por senha, abas ocultas, estilos e estrutura original.
