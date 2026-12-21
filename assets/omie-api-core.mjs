@@ -1,0 +1,711 @@
+// EWGEST — Núcleo da integração direta e bidirecional com a API oficial do OMIE.
+// Referência oficial: https://developer.omie.com.br/service-list/ e https://api.omie.com.br/
+// Reaproveita normalização, validação fiscal e mapeamentos de assets/omie-xlsx.mjs.
+// Trava permanente de segurança: NENHUMA operação de faturamento, lançamento financeiro ou emissão NF-e/NFS-e.
+
+import {
+  arredondar2,
+  documentoValido,
+  formatarDataBR,
+  normalizarDocumento,
+  normalizarTexto,
+} from './omie-xlsx.mjs?v=20261221i';
+
+export const OMIE_API_BASE = 'https://app.omie.com.br/api/v1';
+
+export const OMIE_ENDPOINTS = {
+  empresas: '/geral/empresas/',
+  clientes: '/geral/clientes/',
+  produtos: '/geral/produtos/',
+  projetos: '/geral/projetos/',
+  categorias: '/geral/categorias/',
+  contas_correntes: '/geral/contacorrente/',
+  pedidos_compra: '/produtos/pedidocompra/',
+  ordens_servico: '/servicos/os/',
+  servicos: '/servicos/servico/',
+};
+
+// Lista explícita de métodos fiscais/financeiros BLOQUEADOS nesta etapa (segurança contra emissão/lançamento acidental).
+export const OMIE_METODOS_BLOQUEADOS = new Set([
+  'FaturarOS',
+  'FaturarOSLote',
+  'FaturarPedidoVenda',
+  'FaturarRemessa',
+  'IncluirContaReceber',
+  'AlterarContaReceber',
+  'LancarRecebimento',
+  'IncluirContaPagar',
+  'AlterarContaPagar',
+  'LancarPagamento',
+  'ExcluirCliente',
+  'ExcluirProduto',
+  'ExcluirProjeto',
+  'ExcluirOS',
+  'ExcluirPedCompra',
+]);
+
+export function exigirMetodoPermitido(call) {
+  const nome = String(call || '').trim();
+  if (!nome) throw Error('Método OMIE ausente.');
+  if (OMIE_METODOS_BLOQUEADOS.has(nome) || /^(Faturar|Excluir|Lancar|Cancelar)/i.test(nome)) {
+    throw Error(`Operação bloqueada por política de segurança do EWGEST: ${nome}. Nenhum lançamento financeiro ou emissão fiscal é executado automaticamente.`);
+  }
+  return nome;
+}
+
+export function mascararChave(valor) {
+  const s = String(valor || '').trim();
+  if (!s) return '';
+  if (s.length <= 6) return '••••••';
+  return `${s.slice(0, 4)}••••${s.slice(-3)}`;
+}
+
+export function codigoIntegracao(entidade, idOuChave) {
+  const prefixos = {
+    cliente: 'EWGEST-CLI',
+    fornecedor: 'EWGEST-FORN',
+    produto: 'EWGEST-PROD',
+    projeto: 'EWGEST-OBRA',
+    pedido_compra: 'EWGEST-PC',
+    ordem_servico: 'EWGEST-OS',
+  };
+  const pref = prefixos[entidade] || 'EWGEST';
+  const limpo = String(idOuChave || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return `${pref}-${limpo}`.slice(0, 60);
+}
+
+export function buildOmieEnvelope(call, param, auth = {}) {
+  const metodo = exigirMetodoPermitido(call);
+  const body = { call: metodo, param: [param || {}] };
+  const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
+  if (auth.auth_tipo === 'bearer_token' && auth.bearer_token) {
+    headers.Authorization = `Bearer ${auth.bearer_token}`;
+  } else if (auth.app_key && auth.app_secret) {
+    body.app_key = auth.app_key;
+    body.app_secret = auth.app_secret;
+  }
+  return { headers, body };
+}
+
+function separarTelefone(telefone) {
+  const d = normalizarDocumento(telefone);
+  if (d.length >= 10) return { ddd: d.slice(0, 2), numero: d.slice(2, 11) };
+  return { ddd: '', numero: d.slice(0, 15) };
+}
+
+function sanitizarNomeClienteOmie(nome) {
+  let limpo = String(nome || '').trim().replace(/\s+/g, ' ');
+  // Regra oficial da API OMIE: clientes cujo primeiro nome seja literalmente "Cliente" não podem ser faturados.
+  if (/^cliente\b/i.test(limpo)) limpo = limpo.replace(/^cliente\b[\s:-]*/i, '').trim() || 'Obra ' + limpo;
+  return limpo.slice(0, 60);
+}
+
+export function buildPayloadClienteOmie(obra, obraDados = {}, opcoes = {}) {
+  const doc = normalizarDocumento(obraDados.cliente_cnpj_cpf);
+  if (!documentoValido(doc)) {
+    throw Error('Informe um CNPJ ou CPF válido para o cliente da obra antes de cadastrar no OMIE.');
+  }
+  const razao = sanitizarNomeClienteOmie(obraDados.cliente_razao_social || obra?.cliente || '');
+  if (razao.length < 2) {
+    throw Error('Informe a Razão Social do cliente da obra antes de cadastrar no OMIE.');
+  }
+  const fantasia = sanitizarNomeClienteOmie(obraDados.cliente_nome_fantasia || razao);
+  const tel = separarTelefone(obraDados.cliente_telefone);
+  const codInt = opcoes.codigo_cliente_integracao || codigoIntegracao('cliente', obra?.id || doc);
+
+  const payload = {
+    codigo_cliente_integracao: codInt,
+    cnpj_cpf: doc,
+    razao_social: razao,
+    nome_fantasia: fantasia,
+    codigo_pais: '1058',
+    tags: [{ tag: 'Cliente' }],
+    observacao: `Sincronizado do EWGEST · Obra ${obra?.codigo ? obra.codigo + ' - ' : ''}${obra?.nome || ''}`.trim().slice(0, 200),
+  };
+
+  if (obraDados.cliente_ie) payload.inscricao_estadual = String(obraDados.cliente_ie).trim().slice(0, 20);
+  if (obraDados.cliente_email) payload.email = String(obraDados.cliente_email).trim().slice(0, 200);
+  if (tel.ddd) payload.telefone1_ddd = tel.ddd;
+  if (tel.numero) payload.telefone1_numero = tel.numero;
+  if (obraDados.cliente_endereco) payload.endereco = String(obraDados.cliente_endereco).trim().slice(0, 60);
+  if (obraDados.cliente_numero) payload.endereco_numero = String(obraDados.cliente_numero).trim().slice(0, 20);
+  if (obraDados.cliente_bairro) payload.bairro = String(obraDados.cliente_bairro).trim().slice(0, 60);
+  if (obraDados.cliente_cidade) {
+    const uf = String(obraDados.cliente_uf || '').trim().toUpperCase().slice(0, 2);
+    payload.cidade = uf ? `${String(obraDados.cliente_cidade).trim().slice(0, 34)} (${uf})` : String(obraDados.cliente_cidade).trim().slice(0, 40);
+  }
+  if (obraDados.cliente_uf) payload.estado = String(obraDados.cliente_uf).trim().toUpperCase().slice(0, 2);
+  const cep = normalizarDocumento(obraDados.cliente_cep);
+  if (cep.length >= 7) payload.cep = cep.slice(0, 8);
+
+  return { endpoint: OMIE_ENDPOINTS.clientes, call: 'UpsertClienteCpfCnpj', param: payload };
+}
+
+export function buildPayloadProjetoOmie(obra, obraDados = {}, vinculoExistente = null) {
+  if (!obra?.id || !String(obra?.nome || '').trim()) {
+    throw Error('Selecione uma obra válida para cadastrar como Projeto no OMIE.');
+  }
+  const codInt = vinculoExistente?.codigo_integracao || codigoIntegracao('projeto', obra.id);
+  const nomeBase = String(obraDados.omie_projeto_nome || `${obra.codigo ? obra.codigo + ' - ' : ''}${obra.nome}`).trim();
+  const nome = nomeBase.slice(0, 50);
+  const param = {
+    codInt,
+    nome,
+    inativo: 'N',
+  };
+  if (vinculoExistente?.omie_id) {
+    param.codigo = Number(vinculoExistente.omie_id);
+    return { endpoint: OMIE_ENDPOINTS.projetos, call: 'AlterarProjeto', param };
+  }
+  return { endpoint: OMIE_ENDPOINTS.projetos, call: 'IncluirProjeto', param };
+}
+
+export function buildPayloadPesquisarPedCompra(filtros = {}) {
+  const param = {
+    nPagina: Number(filtros.pagina || 1),
+    nRegsPorPagina: Math.min(100, Math.max(1, Number(filtros.registros_por_pagina || 50))),
+    lApenasImportadoApi: false,
+  };
+  if (filtros.data_inicial) param.dDataInicial = formatarDataBR(filtros.data_inicial);
+  if (filtros.data_final) param.dDataFinal = formatarDataBR(filtros.data_final);
+  if (filtros.cCodIntPed) param.cCodIntPed = String(filtros.cCodIntPed).trim();
+  return { endpoint: OMIE_ENDPOINTS.pedidos_compra, call: 'PesquisarPedCompra', param };
+}
+
+export function normalizarPedidoCompraOmie(raw, mapaProjetosPorOmieId = new Map(), mapaFornecedores = new Map()) {
+  const cab = raw?.cabecalho_consulta || raw?.cabecalho || raw || {};
+  const itensRaw = Array.isArray(raw?.produtos_consulta)
+    ? raw.produtos_consulta
+    : Array.isArray(raw?.produtos)
+      ? raw.produtos
+      : [];
+  const nCodPed = Number(cab.nCodPed || cab.codigo_pedido || 0);
+  const nCodProj = Number(cab.nCodProj || raw?.informacoes_adicionais?.nCodProj || 0) || null;
+  const nCodFor = Number(cab.nCodFor || cab.codigo_fornecedor || 0) || null;
+  const forn = nCodFor ? mapaFornecedores.get(nCodFor) : null;
+
+  const itens = itensRaw.map(it => {
+    const qtd = Number(it.nQtde || it.quantidade || 0);
+    const unit = arredondar2(it.nValUnit || it.valor_unitario || 0);
+    const total = arredondar2(it.nValTot || it.valor_total || (qtd * unit));
+    return {
+      codigo_produto: String(it.cProduto || it.codigo_produto || ''),
+      descricao: String(it.cDescricao || it.descricao || ''),
+      unidade: String(it.cUnidade || it.unidade || 'UN'),
+      quantidade: qtd,
+      valor_unitario: unit,
+      valor_total: total,
+    };
+  });
+
+  const valorTotal = arredondar2(
+    cab.nValorTotal || cab.valor_total || itens.reduce((s, it) => s + Number(it.valor_total || 0), 0)
+  );
+
+  return {
+    omie_n_cod_ped: nCodPed,
+    omie_c_cod_int_ped: String(cab.cCodIntPed || ''),
+    numero_pedido: String(cab.cNumero || cab.cNumPedido || nCodPed || ''),
+    omie_n_cod_for: nCodFor,
+    fornecedor_nome: String(cab.cNomeFornecedor || forn?.razao_social || forn?.nome_fantasia || `Fornecedor #${nCodFor || '-'}`),
+    fornecedor_cnpj: normalizarDocumento(cab.cCnpjFornecedor || forn?.cnpj_cpf || ''),
+    omie_n_cod_proj: nCodProj,
+    obra_id: nCodProj ? (mapaProjetosPorOmieId.get(nCodProj) || null) : null,
+    data_previsao: String(cab.dDtPrevisao || cab.dDtInc || ''),
+    etapa: String(cab.cEtapa || cab.cSituacao || 'Aberto'),
+    valor_total_centavos: Math.round(valorTotal * 100),
+    itens,
+  };
+}
+
+export function buildPayloadOrdemServicoOmie({ obra, obraDados = {}, configEmpresa = {}, clienteOmieId, projetoOmieId, osDados = {}, vinculoExistente = null }) {
+  if (!obra?.id) throw Error('Selecione uma obra válida para enviar a Ordem de Serviço ao OMIE.');
+  const nCodCli = Number(clienteOmieId || 0);
+  if (!nCodCli) {
+    throw Error('Cadastre ou sincronize primeiro o cliente da obra no OMIE para obter o código nCodCli antes de enviar a OS.');
+  }
+  const valor = arredondar2(osDados.valor_unitario ?? osDados.valor_total ?? 0);
+  const qtd = Number(osDados.quantidade || 1);
+  if (!(valor > 0) || !(qtd > 0)) {
+    throw Error('Informe quantidade e valor maiores que zero para a Ordem de Serviço.');
+  }
+  const descricao = String(osDados.descricao || `Serviço de instalação/esquadrias — Obra ${obra.codigo ? obra.codigo + ' - ' : ''}${obra.nome}`).trim();
+  const ref = String(osDados.referencia || obra.codigo || obra.id.slice(0, 8)).trim();
+  const cCodIntOS = vinculoExistente?.codigo_integracao || codigoIntegracao('ordem_servico', `${obra.id.slice(0, 8)}-${ref}`);
+  const previsao = formatarDataBR(osDados.data_previsao || obra.prazo_previsto || new Date().toISOString().slice(0, 10));
+
+  const cabecalho = {
+    cCodIntOS,
+    nCodCli,
+    cEtapa: '10', // Etapa inicial de inclusão/rascunho; JAMAIS fatura ou emite NFS-e automaticamente.
+    dDtPrevisao: previsao,
+    nQtdeParc: Number(obraDados.omie_parcelas || configEmpresa.parcelas_padrao || 1),
+  };
+
+  const infoAdicionais = {
+    cDadosAdicNF: `EWGEST · Obra ${obra.codigo ? obra.codigo + ' - ' : ''}${obra.nome} · Ref: ${ref}`.slice(0, 250),
+  };
+  if (osDados.codigo_categoria || configEmpresa.categoria_servico_padrao || configEmpresa.categoria_venda_padrao) {
+    infoAdicionais.cCodCateg = String(osDados.codigo_categoria || configEmpresa.categoria_servico_padrao || configEmpresa.categoria_venda_padrao).trim();
+  }
+  if (Number(osDados.codigo_conta_corrente || 0) > 0) {
+    infoAdicionais.nCodCC = Number(osDados.codigo_conta_corrente);
+  }
+  if (Number(projetoOmieId || 0) > 0) {
+    infoAdicionais.nCodProj = Number(projetoOmieId);
+  }
+
+  const servico = {
+    nQtde: qtd,
+    nValUnit: valor,
+    cDescServ: descricao.slice(0, 1000),
+    cTribServ: '01',
+  };
+  if (Number(osDados.codigo_servico_omie || 0) > 0) {
+    servico.nCodServico = Number(osDados.codigo_servico_omie);
+  }
+  if (osDados.codigo_lc116) {
+    servico.cCodServLC116 = String(osDados.codigo_lc116).trim();
+  }
+
+  const param = {
+    Cabecalho: cabecalho,
+    InformacoesAdicionais: infoAdicionais,
+    ServicosPrestados: [servico],
+    Observacoes: {
+      cObsOS: String(osDados.observacoes || `Enviado do EWGEST em modo seguro (sem faturamento automático).`).slice(0, 500),
+    },
+  };
+
+  if (vinculoExistente?.omie_id) {
+    param.Cabecalho.nCodOS = Number(vinculoExistente.omie_id);
+    return { endpoint: OMIE_ENDPOINTS.ordens_servico, call: 'AlterarOS', param };
+  }
+  return { endpoint: OMIE_ENDPOINTS.ordens_servico, call: 'IncluirOS', param };
+}
+
+export function reconciliarClientesFornecedores({ omieClientes = [], obra = {}, obraDados = {}, fornecedores = [], fornecedoresDados = [], vinculosAtuais = [] }) {
+  const byDoc = new Map();
+  const byNome = new Map();
+  const byCodInt = new Map();
+
+  for (const c of omieClientes) {
+    const doc = normalizarDocumento(c.cnpj_cpf);
+    if (doc) byDoc.set(doc, c);
+    if (c.codigo_cliente_integracao) byCodInt.set(String(c.codigo_cliente_integracao), c);
+    const n1 = normalizarTexto(c.razao_social);
+    const n2 = normalizarTexto(c.nome_fantasia);
+    if (n1) byNome.set(n1, c);
+    if (n2 && !byNome.has(n2)) byNome.set(n2, c);
+  }
+
+  const vinculados = [];
+  const pendentesCadastroOmie = [];
+  let duplicadosIgnorados = 0;
+
+  // 1. Cliente da obra
+  const docObra = normalizarDocumento(obraDados.cliente_cnpj_cpf);
+  const codIntObra = codigoIntegracao('cliente', obra.id || docObra);
+  const matchObra = (docObra && byDoc.get(docObra))
+    || byCodInt.get(codIntObra)
+    || byNome.get(normalizarTexto(obraDados.cliente_razao_social || obra.cliente));
+
+  if (matchObra) {
+    const jaExiste = vinculosAtuais.some(v => v.entidade === 'cliente' && Number(v.omie_id) === Number(matchObra.codigo_cliente_omie));
+    if (jaExiste) duplicadosIgnorados++;
+    vinculados.push({
+      entidade: 'cliente',
+      ewgest_id: String(obra.id || ''),
+      codigo_integracao: matchObra.codigo_cliente_integracao || codIntObra,
+      omie_id: Number(matchObra.codigo_cliente_omie),
+      documento_chave: normalizarDocumento(matchObra.cnpj_cpf),
+      nome_referencia: matchObra.razao_social || matchObra.nome_fantasia || obra.cliente || '',
+      ja_vinculado: jaExiste,
+    });
+  } else if (obra.id) {
+    pendentesCadastroOmie.push({
+      entidade: 'cliente',
+      ewgest_id: obra.id,
+      nome: obraDados.cliente_razao_social || obra.cliente || obra.nome,
+      documento: docObra,
+    });
+  }
+
+  // 2. Fornecedores do EWGEST
+  for (const f of fornecedores) {
+    const fd = fornecedoresDados.find(x => x.fornecedor_id === f.id) || {};
+    const docF = normalizarDocumento(fd.cnpj_cpf);
+    const codIntF = codigoIntegracao('fornecedor', f.id);
+    const matchF = (docF && byDoc.get(docF))
+      || byCodInt.get(codIntF)
+      || byNome.get(normalizarTexto(fd.razao_social || f.nome));
+
+    if (matchF) {
+      const jaExiste = vinculosAtuais.some(v => v.entidade === 'fornecedor' && Number(v.omie_id) === Number(matchF.codigo_cliente_omie));
+      if (jaExiste) duplicadosIgnorados++;
+      vinculados.push({
+        entidade: 'fornecedor',
+        ewgest_id: String(f.id),
+        codigo_integracao: matchF.codigo_cliente_integracao || codIntF,
+        omie_id: Number(matchF.codigo_cliente_omie),
+        documento_chave: normalizarDocumento(matchF.cnpj_cpf),
+        nome_referencia: matchF.razao_social || matchF.nome_fantasia || f.nome,
+        ja_vinculado: jaExiste,
+      });
+    } else {
+      pendentesCadastroOmie.push({
+        entidade: 'fornecedor',
+        ewgest_id: f.id,
+        nome: fd.razao_social || f.nome,
+        documento: docF,
+      });
+    }
+  }
+
+  return {
+    totalOmieLidos: omieClientes.length,
+    vinculados,
+    pendentesCadastroOmie,
+    duplicadosIgnorados,
+  };
+}
+
+export function traduzirErroOmie(errOrBody) {
+  const code = String(errOrBody?.faultcode || errOrBody?.code || '');
+  const msg = String(errOrBody?.faultstring || errOrBody?.message || errOrBody?.error || errOrBody || '').trim();
+  const full = `${code} ${msg}`;
+  if (/Client-101|APP_KEY|APP_SECRET|autentica/i.test(full)) {
+    return 'Credenciais OMIE inválidas ou revogadas. Revise App Key / App Secret ou Token no painel de configuração segura.';
+  }
+  if (/Client-8020|429|limite|consumo|simult/i.test(full)) {
+    return 'Limite de requisições da API OMIE atingido temporariamente (rate limit). Aguarde 60 segundos antes de tentar novamente.';
+  }
+  if (/n[aã]o existem registros/i.test(full)) {
+    return 'Nenhum registro encontrado no OMIE para os filtros consultados.';
+  }
+  if (/Client-5113|duplicad|j[aá]\s+cadastrad/i.test(full)) {
+    return 'Registro já existente no OMIE (controle de duplicidade acionado). Sincronize o vínculo antes de reenviar.';
+  }
+  if (/Client-4067|CNPJ|CPF|d[ií]gito/i.test(full)) {
+    return `Validação fiscal do OMIE rejeitou o documento (CNPJ/CPF): ${msg}`;
+  }
+  if (/timeout|AbortError|TimeoutError|ETIMEDOUT/i.test(full)) {
+    return 'Tempo limite excedido ao comunicar com a API do OMIE. Nenhuma alteração local foi aplicada — clique em Tentar novamente.';
+  }
+  if (/Failed to fetch|NetworkError|Load failed/i.test(full)) {
+    return 'Falha de conexão com o servidor. Verifique sua internet e clique em Tentar novamente.';
+  }
+  return msg || 'Erro desconhecido na comunicação com o OMIE.';
+}
+
+// Motor simulado determinístico para demonstração segura à diretoria da GVG e testes automatizados
+// (sem chamadas externas, sem gravação em produção, sem emissão fiscal).
+export function executarSimulacaoOmie(acao, ctx, estado = {}) {
+  const nowIso = new Date().toISOString();
+  const next = {
+    conexao: {
+      configurada: true,
+      modo_operacao: 'simulado',
+      auth_tipo: estado.conexao?.auth_tipo || 'app_key_secret',
+      app_key_mascarada: estado.conexao?.app_key_mascarada || 'SIMU••••GVG',
+      ativo: true,
+      permitir_escrita_omie: false,
+      bloquear_faturamento_fiscal: true,
+      omie_empresa_nome: estado.conexao?.omie_empresa_nome || 'GVG ESQUADRIAS LTDA (Ambiente Simulado OMIE)',
+      omie_empresa_cnpj: estado.conexao?.omie_empresa_cnpj || '11.222.333/0001-81',
+      ...(estado.conexao || {}),
+    },
+    vinculos: Array.isArray(estado.vinculos) ? [...estado.vinculos] : [],
+    pedidos_compra: Array.isArray(estado.pedidos_compra) ? [...estado.pedidos_compra] : [],
+    ordens_servico: Array.isArray(estado.ordens_servico) ? [...estado.ordens_servico] : [],
+    historico: Array.isArray(estado.historico) ? [...estado.historico] : [],
+  };
+
+  const upsertVinculo = v => {
+    const idx = next.vinculos.findIndex(x => x.entidade === v.entidade && x.codigo_integracao === v.codigo_integracao);
+    if (idx >= 0) {
+      next.vinculos[idx] = { ...next.vinculos[idx], ...v, ultima_sync_em: nowIso };
+      return false;
+    }
+    next.vinculos.unshift({ ...v, status: 'sincronizado', ultimo_erro: '', ultima_sync_em: nowIso });
+    return true;
+  };
+
+  const addHist = (h) => {
+    next.conexao.ultima_sincronizacao_em = nowIso;
+    next.historico.unshift({
+      id: `sim-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      obra_id: ctx?.obra?.id || null,
+      modo_operacao: 'simulado',
+      latencia_ms: 48,
+      executado_em: nowIso,
+      ...h,
+    });
+    next.historico = next.historico.slice(0, 30);
+  };
+
+  const obra = ctx?.obra || {};
+  const obraDados = ctx?.obraDados || {};
+  const fornecedores = ctx?.fornecedores || [];
+  const fornecedoresDados = ctx?.fornecedoresDados || [];
+
+  if (acao === 'testar_conexao') {
+    next.conexao.ultimo_teste_em = nowIso;
+    next.conexao.ultimo_teste_ok = true;
+    next.conexao.ultimo_teste_latencia_ms = 42;
+    next.conexao.ultimo_teste_mensagem = `Conexão simulada validada via ListarEmpresas — ${next.conexao.omie_empresa_nome}`;
+    addHist({ acao, direcao: 'diagnostico', status: 'sucesso', total_processados: 1, total_criados: 0, total_atualizados: 0, total_duplicados_ignorados: 0, total_erros: 0, mensagem: next.conexao.ultimo_teste_mensagem });
+    return { ok: true, mensagem: next.conexao.ultimo_teste_mensagem, estado: next };
+  }
+
+  if (acao === 'sincronizar_clientes_fornecedores') {
+    const omieMock = [
+      {
+        codigo_cliente_omie: 7001001,
+        codigo_cliente_integracao: codigoIntegracao('cliente', obra.id || 'obra'),
+        cnpj_cpf: normalizarDocumento(obraDados.cliente_cnpj_cpf) || '12345678000199',
+        razao_social: obraDados.cliente_razao_social || obra.cliente || 'Cliente Obra GVG',
+        nome_fantasia: obraDados.cliente_nome_fantasia || obra.cliente || 'Cliente Obra',
+      },
+      ...fornecedores.slice(0, 5).map((f, i) => {
+        const fd = fornecedoresDados.find(x => x.fornecedor_id === f.id) || {};
+        return {
+          codigo_cliente_omie: 7002001 + i,
+          codigo_cliente_integracao: codigoIntegracao('fornecedor', f.id),
+          cnpj_cpf: normalizarDocumento(fd.cnpj_cpf) || `987654320001${String(10 + i)}`,
+          razao_social: fd.razao_social || f.nome,
+          nome_fantasia: f.nome,
+        };
+      }),
+    ];
+    const rec = reconciliarClientesFornecedores({
+      omieClientes: omieMock,
+      obra,
+      obraDados,
+      fornecedores,
+      fornecedoresDados,
+      vinculosAtuais: next.vinculos,
+    });
+    let criados = 0, atualizados = 0;
+    for (const v of rec.vinculados) {
+      if (upsertVinculo(v)) criados++;
+      else atualizados++;
+    }
+    const msg = `Sincronização bidirecional (ListarClientes): ${rec.vinculados.length} vínculo(s) conciliado(s), ${criados} novo(s), ${rec.duplicadosIgnorados} já vinculados sem duplicidade.`;
+    addHist({ acao, direcao: 'bidirecional', status: 'sucesso', total_processados: rec.totalOmieLidos, total_criados: criados, total_atualizados: atualizados, total_duplicados_ignorados: rec.duplicadosIgnorados, total_erros: 0, mensagem: msg });
+    return { ok: true, mensagem: msg, resultado: rec, estado: next };
+  }
+
+  if (acao === 'cadastrar_cliente_obra') {
+    const req = buildPayloadClienteOmie(obra, obraDados);
+    const ja = next.vinculos.find(v => v.entidade === 'cliente' && v.codigo_integracao === req.param.codigo_cliente_integracao);
+    const omieId = ja?.omie_id || 7001001;
+    const novo = upsertVinculo({
+      entidade: 'cliente',
+      ewgest_id: String(obra.id),
+      codigo_integracao: req.param.codigo_cliente_integracao,
+      omie_id: omieId,
+      documento_chave: req.param.cnpj_cpf,
+      nome_referencia: req.param.razao_social,
+    });
+    const msg = novo
+      ? `Cliente "${req.param.razao_social}" cadastrado no OMIE via UpsertClienteCpfCnpj (ID OMIE ${omieId}).`
+      : `Cliente "${req.param.razao_social}" atualizado no OMIE sem duplicidade (ID OMIE ${omieId}).`;
+    addHist({ acao, direcao: 'ewgest_para_omie', status: 'sucesso', total_processados: 1, total_criados: novo ? 1 : 0, total_atualizados: novo ? 0 : 1, total_duplicados_ignorados: novo ? 0 : 1, total_erros: 0, mensagem: msg, detalhes: { endpoint: req.endpoint, call: req.call } });
+    return { ok: true, mensagem: msg, payload: req, omie_id: omieId, estado: next };
+  }
+
+  if (acao === 'cadastrar_obra_projeto') {
+    const ja = next.vinculos.find(v => v.entidade === 'projeto' && v.ewgest_id === String(obra.id));
+    const req = buildPayloadProjetoOmie(obra, obraDados, ja || null);
+    const omieId = ja?.omie_id || 8801001;
+    const novo = upsertVinculo({
+      entidade: 'projeto',
+      ewgest_id: String(obra.id),
+      codigo_integracao: req.param.codInt,
+      omie_id: omieId,
+      documento_chave: obra.codigo || '',
+      nome_referencia: req.param.nome,
+    });
+    const msg = novo
+      ? `Obra cadastrada como Projeto "${req.param.nome}" no OMIE via IncluirProjeto (ID OMIE ${omieId}).`
+      : `Projeto "${req.param.nome}" atualizado no OMIE via AlterarProjeto sem duplicidade (ID OMIE ${omieId}).`;
+    addHist({ acao, direcao: 'ewgest_para_omie', status: 'sucesso', total_processados: 1, total_criados: novo ? 1 : 0, total_atualizados: novo ? 0 : 1, total_duplicados_ignorados: novo ? 0 : 1, total_erros: 0, mensagem: msg, detalhes: { endpoint: req.endpoint, call: req.call } });
+    return { ok: true, mensagem: msg, payload: req, omie_id: omieId, estado: next };
+  }
+
+  if (acao === 'importar_pedidos_compra') {
+    const projVinc = next.vinculos.find(v => v.entidade === 'projeto' && v.ewgest_id === String(obra.id));
+    const projId = projVinc?.omie_id || 8801001;
+    const forn0 = fornecedores[0]?.nome || 'PerfilSul Alumínio';
+    const rawPeds = [
+      {
+        cabecalho_consulta: {
+          nCodPed: 9100501,
+          cCodIntPed: `OMIE-PC-${obra.codigo || 'OBRA'}-1`,
+          cNumero: 'PC-2026-0041',
+          nCodFor: 7002001,
+          cNomeFornecedor: forn0,
+          cCnpjFornecedor: '98765432000110',
+          nCodProj: projId,
+          dDtPrevisao: '28/12/2026',
+          cEtapa: 'Aguardando Entrega',
+        },
+        produtos_consulta: [
+          { cProduto: 'AL-SUP-01', cDescricao: 'Perfil Alumínio Linha Suprema 6000mm', cUnidade: 'BR', nQtde: 24, nValUnit: 145.5 },
+          { cProduto: 'VID-TMP-8', cDescricao: 'Vidro Temperado Incolor 8mm', cUnidade: 'M2', nQtde: 18.5, nValUnit: 210.0 },
+        ],
+      },
+    ];
+    const mapProj = new Map([[projId, obra.id]]);
+    let criados = 0, duplicados = 0;
+    for (const raw of rawPeds) {
+      const pc = normalizarPedidoCompraOmie(raw, mapProj);
+      const ja = next.pedidos_compra.some(x => Number(x.omie_n_cod_ped) === pc.omie_n_cod_ped);
+      if (ja) {
+        duplicados++;
+      } else {
+        criados++;
+        next.pedidos_compra.unshift({ ...pc, id: `pc-${pc.omie_n_cod_ped}`, situacao: 'vinculado_obra', importado_em: nowIso });
+        upsertVinculo({
+          entidade: 'pedido_compra',
+          ewgest_id: String(obra.id),
+          codigo_integracao: pc.omie_c_cod_int_ped || `OMIE-PC-${pc.omie_n_cod_ped}`,
+          omie_id: pc.omie_n_cod_ped,
+          documento_chave: pc.numero_pedido,
+          nome_referencia: `${pc.numero_pedido} · ${pc.fornecedor_nome}`,
+        });
+      }
+    }
+    const msg = `Consulta PesquisarPedCompra concluída para a obra: ${criados} pedido(s) importado(s) no espelho seguro, ${duplicados} duplicado(s) ignorado(s) (sem impacto em estoque físico ou despesas).`;
+    addHist({ acao, direcao: 'omie_para_ewgest', status: 'sucesso', total_processados: rawPeds.length, total_criados: criados, total_atualizados: 0, total_duplicados_ignorados: duplicados, total_erros: 0, mensagem: msg });
+    return { ok: true, mensagem: msg, estado: next };
+  }
+
+  if (acao === 'enviar_ordem_servico') {
+    const cliVinc = next.vinculos.find(v => v.entidade === 'cliente' && v.ewgest_id === String(obra.id));
+    const projVinc = next.vinculos.find(v => v.entidade === 'projeto' && v.ewgest_id === String(obra.id));
+    const ref = ctx?.osDados?.referencia || `OS-${obra.codigo || 'OBRA'}-01`;
+    const codIntOs = codigoIntegracao('ordem_servico', `${obra.id.slice(0, 8)}-${ref}`);
+    const ja = next.vinculos.find(v => v.entidade === 'ordem_servico' && v.codigo_integracao === codIntOs);
+    const req = buildPayloadOrdemServicoOmie({
+      obra,
+      obraDados,
+      configEmpresa: ctx?.configEmpresa || {},
+      clienteOmieId: cliVinc?.omie_id,
+      projetoOmieId: projVinc?.omie_id,
+      osDados: { ...(ctx?.osDados || {}), referencia: ref },
+      vinculoExistente: ja || null,
+    });
+    const omieOsId = ja?.omie_id || 9903001;
+    const numOs = `OS-${String(omieOsId).slice(-5)}`;
+    const novo = upsertVinculo({
+      entidade: 'ordem_servico',
+      ewgest_id: String(obra.id),
+      codigo_integracao: codIntOs,
+      omie_id: omieOsId,
+      documento_chave: numOs,
+      nome_referencia: `${numOs} · ${obra.nome}`,
+    });
+    const valCent = Math.round(Number(req.param.ServicosPrestados[0].nQtde) * Number(req.param.ServicosPrestados[0].nValUnit) * 100);
+    const osRecord = {
+      id: `os-${omieOsId}`,
+      obra_id: obra.id,
+      c_cod_int_os: codIntOs,
+      omie_n_cod_os: omieOsId,
+      omie_c_num_os: numOs,
+      etapa: '10',
+      valor_total_centavos: valCent,
+      descricao_servico: req.param.ServicosPrestados[0].cDescServ,
+      faturamento_bloqueado: true,
+      status: 'simulada',
+      mensagem_retorno: 'OS registrada em etapa inicial (10) — faturamento/NFS-e bloqueado.',
+      enviado_em: nowIso,
+    };
+    const idx = next.ordens_servico.findIndex(x => x.c_cod_int_os === codIntOs);
+    if (idx >= 0) next.ordens_servico[idx] = osRecord;
+    else next.ordens_servico.unshift(osRecord);
+
+    const msg = novo
+      ? `Ordem de Serviço ${numOs} preparada/enviada via IncluirOS em etapa inicial (10), sem faturar nem emitir NFS-e.`
+      : `Ordem de Serviço ${numOs} atualizada via AlterarOS sem duplicidade (faturamento/NFS-e bloqueado).`;
+    addHist({ acao, direcao: 'ewgest_para_omie', status: 'sucesso', total_processados: 1, total_criados: novo ? 1 : 0, total_atualizados: novo ? 0 : 1, total_duplicados_ignorados: novo ? 0 : 1, total_erros: 0, mensagem: msg, detalhes: { endpoint: req.endpoint, call: req.call, cCodIntOS: codIntOs } });
+    return { ok: true, mensagem: msg, payload: req, omie_id: omieOsId, estado: next };
+  }
+
+  throw Error('Ação OMIE não suportada: ' + acao);
+}
+
+export function buildPayloadProdutoOmie(item = {}, configEmpresa = {}, vinculoExistente = null) {
+  const codigo = String(item.codigo_omie || item.codigo || '').trim().slice(0, 60);
+  const descricao = String(item.descricao || '').trim().slice(0, 120);
+  if (!codigo || !descricao) {
+    throw Error('Informe código e descrição válidos para cadastrar o produto no OMIE.');
+  }
+  const limparNcm8 = v => {
+    const d = String(v || '').replace(/\D+/g, '');
+    return /^\d{8}$/.test(d) ? d : '';
+  };
+  const isEsquadria = String(item.grupo || '').toLowerCase() === 'esquadria';
+  const ncm = limparNcm8(item.ncm) || (isEsquadria ? limparNcm8(configEmpresa.ncm_esquadria_padrao) : '');
+  if (!ncm) {
+    throw Error(`NCM fiscal não confirmado para o produto ${codigo}. Cadastre um NCM válido de 8 dígitos antes de enviar ao OMIE.`);
+  }
+  const unidade = String(item.unidade || configEmpresa.unidade_padrao || 'UN').trim().toUpperCase().slice(0, 6);
+  const codInt = vinculoExistente?.codigo_integracao || codigoIntegracao('produto', codigo);
+  const param = {
+    codigo_produto_integracao: codInt,
+    codigo,
+    descricao,
+    unidade,
+    ncm,
+    valor_unitario: arredondar2(item.valor_unitario || 0),
+  };
+  if (vinculoExistente?.omie_id) {
+    param.codigo_produto = Number(vinculoExistente.omie_id);
+    return { endpoint: OMIE_ENDPOINTS.produtos, call: 'AlterarProduto', param, ncm_confirmado: true };
+  }
+  return { endpoint: OMIE_ENDPOINTS.produtos, call: 'IncluirProduto', param, ncm_confirmado: true };
+}
+
+/**
+ * Executa uma sequência de etapas OMIE com checkpoint e recuperação segura:
+ * - Se uma etapa já está marcada como concluída em `concluidas`, ela é pulada sem duplicar envio;
+ * - Em caso de erro intermediário, retorna `parcial: true` com o ponto exato da falha e a lista
+ *   de etapas concluídas para retomar apenas o que faltou.
+ */
+export async function executarFluxoComRecuperacao(etapas, executor, concluidasIniciais = []) {
+  const concluidas = new Set(Array.isArray(concluidasIniciais) ? concluidasIniciais : []);
+  const resultados = [];
+  for (const etapa of etapas) {
+    if (concluidas.has(etapa.id)) {
+      resultados.push({ id: etapa.id, label: etapa.label, status: 'pulada_ja_concluida' });
+      continue;
+    }
+    try {
+      const res = await executor(etapa);
+      concluidas.add(etapa.id);
+      resultados.push({ id: etapa.id, label: etapa.label, status: 'concluida', resultado: res });
+    } catch (err) {
+      return {
+        ok: false,
+        parcial: concluidas.size > 0,
+        etapaFalha: etapa,
+        erro: traduzirErroOmie(err),
+        concluidas: [...concluidas],
+        resultados,
+      };
+    }
+  }
+  return {
+    ok: true,
+    parcial: false,
+    etapaFalha: null,
+    erro: null,
+    concluidas: [...concluidas],
+    resultados,
+  };
+}

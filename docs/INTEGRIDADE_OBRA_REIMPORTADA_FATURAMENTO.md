@@ -1,6 +1,6 @@
 # Diagnóstico e Proposta Corretiva — Faturamento em Obras Arquivadas e Reimportadas
 
-> **Status:** implementado em PR dedicado (`gemini/fix-integridade-obra-reimportada`) — **aguardando validação**; **nenhuma migração aplicada em produção**.
+> **Status:** implementado em PR dedicado (`gemini/fix-integridade-obra-reimportada`, PR #240) — **pronto para homologação**; **nenhuma migração aplicada em produção**.
 > **Escopo:** distinto da issue #189 (paridade de homologação de romaneios/faturamento fracionado).
 
 ## 1. Causa raiz identificada
@@ -40,6 +40,14 @@ FROM public.ew_obra_faturamentos f
 LEFT JOIN public.obras o ON o.id = f.obra_id
 WHERE o.id IS NULL OR o.empresa_id <> f.empresa_id OR o.arquivada_em IS NOT NULL
 ORDER BY f.criado_em DESC;
+
+-- 3. Itens faturados órfãos ou de obras arquivadas (causa de contagem na Central de Auditoria)
+SELECT fi.empresa_id, f.obra_id, o.codigo, o.arquivada_em, f.status, count(*) AS qtd_itens, sum(fi.valor_total) AS soma_valor
+FROM public.ew_obra_faturamentos_itens fi
+LEFT JOIN public.ew_obra_faturamentos f ON f.id = fi.faturamento_id AND f.empresa_id = fi.empresa_id
+LEFT JOIN public.obras o ON o.id = f.obra_id AND o.empresa_id = fi.empresa_id
+WHERE o.id IS NULL OR o.arquivada_em IS NOT NULL OR f.status <> 'emitido' OR f.cancelado_em IS NOT NULL
+GROUP BY 1,2,3,4,5;
 ```
 
 ## 4. Auditoria de telas, consultas e relatórios
@@ -48,7 +56,7 @@ ORDER BY f.criado_em DESC;
 |---|---|---|---|
 | Financeiro da obra | `app.html` (`loadFinance`) | Filtra `obras` com `arquivada_em=is.null` e consulta `ew_obra_faturamentos` por `(empresa_id, obra_id)` (UUID único). | Validado — sem alteração necessária em `app.html`. |
 | Relatórios de Obras | `assets/relatorios-obras.js` (`faturamento`) | Filtra `obras` ativas (`arquivada_em=is.null`) e filtra faturamentos por `ctx.ativas.has(f.obra_id)` (UUID). | Validado; integridade dos itens reforçada no servidor pelo trigger `ew_faturamento_item_validar_obra`. |
-| Painel Gerencial | `assets/painel-gerencial.js` (`abrir`/`calc`) | Não selecionava `cancelado_em` nem `arquivada_em`, podendo exibir obra arquivada com o mesmo `nome · codigo` da obra reimportada. | **Corrigido no PR #240**: seleciona `cancelado_em` e `arquivada_em`, ignora `cancelado_em` preenchido e rotula obras arquivadas com `[Arquivada]`. **Pendente de alinhamento com ChatGPT:** atualizar o cache-bust `?v=` de `painel-gerencial.js` em `app.html`. |
+| Painel Gerencial | `assets/painel-gerencial.js` (`abrir`/`calc`) | Não selecionava `cancelado_em` nem `arquivada_em`, podendo exibir obra arquivada com o mesmo `nome · codigo` da obra reimportada. | **Corrigido no PR #240**: seleciona `cancelado_em` e `arquivada_em`, ignora `cancelado_em` preenchido e rotula obras arquivadas com `[Arquivada]`. |
 | Origens Financeiras | `ew_financeiro_interna.documentos_origem` | Marcava faturamentos de obras arquivadas como `valido = true` e sem marcador `[Arquivada]`. | **Corrigido na proposta SQL do PR #240.** |
 | Rentabilidade / Resultados Gerenciais | `ew_rentabilidade_obra_consultar`, `ew_resultados_gerenciais` | Associam por `obra_id` (UUID), mas não acrescentam `[Arquivada]` no rótulo de obras arquivadas; preservados sem alterar contrato para não quebrar conciliações/fechamentos existentes. | Registrado como melhoria controlada para etapa de homologação. |
 
