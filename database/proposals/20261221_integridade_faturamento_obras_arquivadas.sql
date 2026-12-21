@@ -41,7 +41,11 @@ BEGIN
   END IF;
 END $$;
 
--- 2. Trigger impedindo registrar novo faturamento em obra arquivada ou pertencente a outra empresa
+-- 2. Trigger impedindo:
+--    (a) registrar novo faturamento em obra arquivada ou de outra empresa;
+--    (b) alterar empresa_id ou obra_id de faturamento já gravado (vínculo por UUID imutável);
+--    (c) reativar faturamento (status <> 'cancelado' ou cancelado_em IS NULL) em obra já arquivada.
+--    Permite UPDATE de cancelamento/saneamento (status = 'cancelado' AND cancelado_em IS NOT NULL) em obra arquivada.
 CREATE OR REPLACE FUNCTION public.ew_faturamento_bloquear_obra_arquivada()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -51,6 +55,10 @@ AS $fn$
 DECLARE
   v_arquivada timestamptz;
 BEGIN
+  IF TG_OP = 'UPDATE' AND (NEW.obra_id IS DISTINCT FROM OLD.obra_id OR NEW.empresa_id IS DISTINCT FROM OLD.empresa_id) THEN
+    RAISE EXCEPTION 'FATURAMENTO_VINCULO_IMUTAVEL: não é permitido alterar obra_id ou empresa_id de um faturamento registrado.' USING ERRCODE = 'P0001';
+  END IF;
+
   SELECT o.arquivada_em INTO v_arquivada
   FROM public.obras o
   WHERE o.id = NEW.obra_id AND o.empresa_id = NEW.empresa_id;
@@ -60,7 +68,13 @@ BEGIN
   END IF;
 
   IF v_arquivada IS NOT NULL THEN
-    RAISE EXCEPTION 'OBRA_ARQUIVADA_FATURAMENTO_BLOQUEADO: não é permitido registrar faturamento em obra já arquivada.' USING ERRCODE = 'P0001';
+    IF TG_OP = 'INSERT' THEN
+      RAISE EXCEPTION 'OBRA_ARQUIVADA_FATURAMENTO_BLOQUEADO: não é permitido registrar faturamento em obra já arquivada.' USING ERRCODE = 'P0001';
+    END IF;
+    -- Em UPDATE sobre obra já arquivada, permite apenas cancelamento/saneamento explícito
+    IF NEW.status <> 'cancelado' OR NEW.cancelado_em IS NULL THEN
+      RAISE EXCEPTION 'OBRA_ARQUIVADA_FATURAMENTO_BLOQUEADO: não é permitido reativar ou manter ativo faturamento de obra já arquivada.' USING ERRCODE = 'P0001';
+    END IF;
   END IF;
 
   RETURN NEW;
@@ -74,9 +88,54 @@ BEGIN
   IF to_regclass('public.ew_obra_faturamentos') IS NOT NULL THEN
     DROP TRIGGER IF EXISTS ew_faturamento_bloquear_obra_arquivada ON public.ew_obra_faturamentos;
     CREATE TRIGGER ew_faturamento_bloquear_obra_arquivada
-      BEFORE INSERT ON public.ew_obra_faturamentos
+      BEFORE INSERT OR UPDATE OF empresa_id, obra_id, status, cancelado_em ON public.ew_obra_faturamentos
       FOR EACH ROW
       EXECUTE FUNCTION public.ew_faturamento_bloquear_obra_arquivada();
+  END IF;
+END $$;
+
+-- 2b. Trigger em ew_obra_faturamentos_itens garantindo que a esquadria pertence exatamente à mesma
+--     (empresa_id, obra_id) do cabeçalho do faturamento (impede cruzar item da obra arquivada com a obra reimportada).
+CREATE OR REPLACE FUNCTION public.ew_faturamento_item_validar_obra()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO ''
+AS $fn$
+DECLARE
+  v_fat_obra uuid;
+BEGIN
+  SELECT f.obra_id INTO v_fat_obra
+  FROM public.ew_obra_faturamentos f
+  WHERE f.id = NEW.faturamento_id AND f.empresa_id = NEW.empresa_id;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'INTEGRIDADE_FATURAMENTO_ITEM: cabeçalho de faturamento não encontrado na empresa informada.' USING ERRCODE = '23503';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.esquadrias e
+    WHERE e.id = NEW.esquadria_id
+      AND e.empresa_id = NEW.empresa_id
+      AND e.obra_id = v_fat_obra
+  ) THEN
+    RAISE EXCEPTION 'INTEGRIDADE_FATURAMENTO_ESQUADRIA: a esquadria não pertence à mesma obra (UUID) e empresa do faturamento.' USING ERRCODE = '23503';
+  END IF;
+
+  RETURN NEW;
+END;
+$fn$;
+
+REVOKE ALL ON FUNCTION public.ew_faturamento_item_validar_obra() FROM PUBLIC, anon, authenticated;
+
+DO $$
+BEGIN
+  IF to_regclass('public.ew_obra_faturamentos_itens') IS NOT NULL THEN
+    DROP TRIGGER IF EXISTS ew_faturamento_item_validar_obra ON public.ew_obra_faturamentos_itens;
+    CREATE TRIGGER ew_faturamento_item_validar_obra
+      BEFORE INSERT OR UPDATE OF empresa_id, faturamento_id, esquadria_id ON public.ew_obra_faturamentos_itens
+      FOR EACH ROW
+      EXECUTE FUNCTION public.ew_faturamento_item_validar_obra();
   END IF;
 END $$;
 
@@ -260,6 +319,7 @@ DECLARE
   v_uid uuid := auth.uid();
   v_ativos_arquivadas jsonb;
   v_sem_obra_empresa jsonb;
+  v_itens_divergentes jsonb;
   v_reimportadas jsonb;
   v_itens_hist_arq integer := 0;
   v_itens_ativos_ok integer := 0;
@@ -309,6 +369,22 @@ BEGIN
     AND NOT EXISTS (
       SELECT 1 FROM public.obras o
       WHERE o.id = f.obra_id AND o.empresa_id = f.empresa_id
+    );
+
+  -- B2. Itens faturados cuja esquadria não pertence à mesma (empresa_id, obra_id) do cabeçalho
+  SELECT COALESCE(jsonb_agg(jsonb_build_object(
+    'item_id', fi.id,
+    'faturamento_id', fi.faturamento_id,
+    'esquadria_id', fi.esquadria_id
+  ) ORDER BY fi.id), '[]'::jsonb)
+  INTO v_itens_divergentes
+  FROM public.ew_obra_faturamentos_itens fi
+  WHERE fi.empresa_id = p_empresa_id
+    AND NOT EXISTS (
+      SELECT 1
+      FROM public.ew_obra_faturamentos f
+      JOIN public.esquadrias e ON e.id = fi.esquadria_id AND e.empresa_id = f.empresa_id AND e.obra_id = f.obra_id
+      WHERE f.id = fi.faturamento_id AND f.empresa_id = fi.empresa_id
     );
 
   -- C. Obras ativas reimportadas (mesmo código de obras arquivadas anteriores), associadas estritamente por UUID único
@@ -362,13 +438,14 @@ BEGIN
   JOIN public.obras o ON o.id = f.obra_id AND o.empresa_id = f.empresa_id
   WHERE fi.empresa_id = p_empresa_id;
 
-  v_divergencias := jsonb_array_length(v_ativos_arquivadas) + jsonb_array_length(v_sem_obra_empresa);
+  v_divergencias := jsonb_array_length(v_ativos_arquivadas) + jsonb_array_length(v_sem_obra_empresa) + jsonb_array_length(v_itens_divergentes);
 
   RETURN jsonb_build_object(
     'empresa_id', p_empresa_id,
     'consultado_em', statement_timestamp(),
     'faturamentos_ativos_em_obra_arquivada', v_ativos_arquivadas,
     'faturamentos_sem_obra_empresa', v_sem_obra_empresa,
+    'itens_faturados_esquadria_divergente', v_itens_divergentes,
     'obras_reimportadas_mesmo_codigo', v_reimportadas,
     'resumo', jsonb_build_object(
       'divergencias_criticas', v_divergencias,

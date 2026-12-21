@@ -157,6 +157,34 @@ BEGIN
     NULL;
   END;
 
+  -- 2b. Trigger bloqueia UPDATE alterando obra_id (vínculo por UUID imutável)
+  BEGIN
+    UPDATE public.ew_obra_faturamentos SET obra_id = v_obra_nova WHERE id = v_fat_cancelado;
+    RAISE EXCEPTION 'Trigger deveria bloquear alteração de obra_id em faturamento existente';
+  EXCEPTION WHEN raise_exception THEN
+    NULL;
+  END;
+
+  -- 2c. Trigger bloqueia UPDATE reativando faturamento de obra já arquivada
+  BEGIN
+    UPDATE public.ew_obra_faturamentos SET status = 'emitido', cancelado_em = NULL WHERE id = v_fat_cancelado;
+    RAISE EXCEPTION 'Trigger deveria bloquear reativação de faturamento em obra arquivada';
+  EXCEPTION WHEN raise_exception THEN
+    NULL;
+  END;
+
+  -- 2d. Trigger em ew_obra_faturamentos_itens bloqueia usar esquadria da obra arquivada em faturamento da obra reimportada
+  INSERT INTO public.ew_obra_faturamentos(id, empresa_id, obra_id, status, cancelado_em, valor_total)
+  VALUES ('ffffffff-ffff-ffff-ffff-fffffffffff4', v_emp1, v_obra_nova, 'emitido', NULL, 2000);
+  BEGIN
+    INSERT INTO public.ew_obra_faturamentos_itens(id, empresa_id, faturamento_id, esquadria_id, quantidade, valor_total)
+    VALUES ('10000000-0000-0000-0000-000000000002', v_emp1, 'ffffffff-ffff-ffff-ffff-fffffffffff4', v_esq1, 1, 2000);
+    RAISE EXCEPTION 'Trigger deveria bloquear item apontando para esquadria da obra arquivada';
+  EXCEPTION WHEN foreign_key_violation THEN
+    NULL;
+  END;
+  UPDATE public.ew_obra_faturamentos SET status = 'cancelado', cancelado_em = now() WHERE id = 'ffffffff-ffff-ffff-ffff-fffffffffff4';
+
   -- 3. FK composta / trigger bloqueia faturamento cruzando empresa_id e obra_id
   BEGIN
     INSERT INTO public.ew_obra_faturamentos(id, empresa_id, obra_id, status, valor_total)
@@ -166,7 +194,8 @@ BEGIN
     NULL;
   END;
 
-  -- 4. Simula anomalia legada pré-existente (faturamento emitido em obra já arquivada) e prova detecção pela auditoria
+  -- 4. Simula anomalia legada pré-existente (faturamento emitido em obra já arquivada) e prova:
+  --    (a) detecção pela auditoria; (b) saneamento via UPDATE de cancelamento permitido pelo trigger
   ALTER TABLE public.ew_obra_faturamentos DISABLE TRIGGER ew_faturamento_bloquear_obra_arquivada;
   INSERT INTO public.ew_obra_faturamentos(id, empresa_id, obra_id, status, cancelado_em, valor_total)
   VALUES (v_fat_anomalia, v_emp1, v_obra_antiga, 'emitido', NULL, 12345);
@@ -175,6 +204,13 @@ BEGIN
   v_res := public.ew_auditoria_faturamento_obras_arquivadas(v_emp1);
   IF (v_res->'resumo'->>'divergencias_criticas')::int <> 1 OR (v_res->'resumo'->>'ok_para_sincronizacao_externa')::boolean THEN
     RAISE EXCEPTION 'Auditoria deveria detectar a anomalia legada e bloquear sincronização externa: %', v_res;
+  END IF;
+
+  -- Saneamento/cancelamento legítimo da anomalia em obra arquivada deve ser permitido
+  UPDATE public.ew_obra_faturamentos SET status = 'cancelado', cancelado_em = now() WHERE id = v_fat_anomalia;
+  v_res := public.ew_auditoria_faturamento_obras_arquivadas(v_emp1);
+  IF (v_res->'resumo'->>'divergencias_criticas')::int <> 0 OR NOT (v_res->'resumo'->>'ok_para_sincronizacao_externa')::boolean THEN
+    RAISE EXCEPTION 'Após saneamento/cancelamento, divergências críticas devem zerar: %', v_res;
   END IF;
 
   -- 5. Usuário sem permissão recebe 42501
@@ -186,5 +222,9 @@ BEGIN
     NULL;
   END;
 
-  RAISE NOTICE 'OK: test-integridade-obra-reimportada-postgres validou FK composta, trigger em obra arquivada, preservação de histórico, detecção de anomalia legada e permissões.';
+  RAISE NOTICE 'OK: test-integridade-obra-reimportada-postgres validou FK composta, imutabilidade de obra_id, bloqueio de insert/reativação em obra arquivada, saneamento permitido, guarda de esquadria por UUID, preservação de histórico e permissões.';
 END $$;
+
+-- 6. Valida execução limpa do script de rollback e reaplicação idempotente
+\i database/rollback/20261221_rollback_integridade_faturamento_obras_arquivadas.sql
+\i database/proposals/20261221_integridade_faturamento_obras_arquivadas.sql

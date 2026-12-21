@@ -41,3 +41,18 @@ LEFT JOIN public.obras o ON o.id = f.obra_id
 WHERE o.id IS NULL OR o.empresa_id <> f.empresa_id OR o.arquivada_em IS NOT NULL
 ORDER BY f.criado_em DESC;
 ```
+
+## 4. Auditoria de telas, consultas e relatórios
+
+| Componente | Arquivo | Achado da auditoria | Situação no PR #240 |
+|---|---|---|---|
+| Financeiro da obra | `app.html` (`loadFinance`) | Filtra `obras` com `arquivada_em=is.null` e consulta `ew_obra_faturamentos` por `(empresa_id, obra_id)` (UUID único). | Validado — sem alteração necessária em `app.html`. |
+| Relatórios de Obras | `assets/relatorios-obras.js` (`faturamento`) | Filtra `obras` ativas (`arquivada_em=is.null`) e filtra faturamentos por `ctx.ativas.has(f.obra_id)` (UUID). | Validado; integridade dos itens reforçada no servidor pelo trigger `ew_faturamento_item_validar_obra`. |
+| Painel Gerencial | `assets/painel-gerencial.js` (`abrir`/`calc`) | Não selecionava `cancelado_em` nem `arquivada_em`, podendo exibir obra arquivada com o mesmo `nome · codigo` da obra reimportada. | **Corrigido no PR #240**: seleciona `cancelado_em` e `arquivada_em`, ignora `cancelado_em` preenchido e rotula obras arquivadas com `[Arquivada]`. **Pendente de alinhamento com ChatGPT:** atualizar o cache-bust `?v=` de `painel-gerencial.js` em `app.html`. |
+| Origens Financeiras | `ew_financeiro_interna.documentos_origem` | Marcava faturamentos de obras arquivadas como `valido = true` e sem marcador `[Arquivada]`. | **Corrigido na proposta SQL do PR #240.** |
+| Rentabilidade / Resultados Gerenciais | `ew_rentabilidade_obra_consultar`, `ew_resultados_gerenciais` | Associam por `obra_id` (UUID), mas não acrescentam `[Arquivada]` no rótulo de obras arquivadas; preservados sem alterar contrato para não quebrar conciliações/fechamentos existentes. | Registrado como melhoria controlada para etapa de homologação. |
+
+## 5. Riscos e plano de rollback
+
+- **Risco residual:** em produção, a FK composta `ew_fk_faturamento_obra_empresa` é criada com `NOT VALID` para não falhar caso exista registro legado órfão. Após rodar os `SELECT`s de diagnóstico e eventual saneamento autorizado, executar `ALTER TABLE public.ew_obra_faturamentos VALIDATE CONSTRAINT ew_fk_faturamento_obra_empresa;` em janela controlada.
+- **Rollback versionado:** [`database/rollback/20261221_rollback_integridade_faturamento_obras_arquivadas.sql`](../database/rollback/20261221_rollback_integridade_faturamento_obras_arquivadas.sql) — testado automaticamente no CI (PostgreSQL 17), remove apenas os triggers, funções e constraint novos sem apagar dados ou históricos.
