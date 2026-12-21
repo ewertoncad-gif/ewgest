@@ -1181,13 +1181,25 @@ export function montarLinhasOmie(tipoId, ctx) {
     const codMun = (obraDados.os_codigo_servico_municipal || configEmpresa.codigo_servico_municipal_padrao || '').trim();
     const codLc116 = (obraDados.os_codigo_servico_lc116 || configEmpresa.codigo_servico_lc116_padrao || '').trim();
     const condPagto = (obraDados.omie_parcelas_descricao || (parcelas === 1 ? 'À Vista' : `${parcelas} Parcelas`)).trim();
-    const etapaOs = (obraDados.os_etapa || '10').trim();
+    // A coluna BF do modelo oficial pede o nome da etapa e é opcional. A API usa outro campo (cEtapa).
+    const etapaOs = String(obraDados.os_etapa || '').trim();
     const cidadePrest = (obraDados.os_cidade_prestacao || obraDados.cliente_cidade || '').trim();
     const codObra = String(obra.codigo || '').trim();
     const itensManuais = Array.isArray(ctx?.itensOsManuais) ? ctx.itensOsManuais.filter(x => Number(x.quantidade || 0) > 0 || Number(x.valor_unitario || 0) > 0) : [];
 
+    // O modelo 1.3.2 limita B e AC a 30 caracteres. Use a identidade integral da obra
+    // e da referência para um identificador estável sem truncar prefixos iguais.
+    const chaveOs = (prefixo, ref) => {
+      const identificador = JSON.stringify([String(obra.id || codObra || projeto || 'OBRA'), String(ref)]);
+      let hash = 0x6c62272e07bb014262b821756295c58dn;
+      const mask = (1n << 128n) - 1n;
+      for (const byte of new TextEncoder().encode(identificador)) {
+        hash = ((hash ^ BigInt(byte)) * 0x1000000000000000000013bn) & mask;
+      }
+      return prefixo + hash.toString(36).toUpperCase().padStart(25, '0');
+    };
     const makeOsRow = (ref, desc, qtd, unit, dataPrev, obsExtra = '', lc116Item = '', munItem = '') => ({
-      codigo_integracao: `EWGEST-OS-${String(obra.id || codObra || 'OBRA').slice(0, 8).toUpperCase()}-${String(ref).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20)}`,
+      codigo_integracao: chaveOs('EWOS-', ref),
       cliente,
       previsao_faturamento: formatarDataBR(dataPrev || obra.prazo_previsto || new Date().toISOString().slice(0, 10)),
       numero_parcelas: condPagto,
@@ -1207,7 +1219,7 @@ export function montarLinhasOmie(tipoId, ctx) {
       cidade_prestacao: cidadePrest,
       dados_adicionais_nf: `Obra ${projeto}${codObra ? ` (${codObra})` : ''}`.trim(),
       observacoes: [obraDados.os_observacoes, obsExtra, `Obra ${projeto}`].filter(Boolean).join(' · ').trim(),
-      codigo_integracao_item: `ITEM-${String(ref).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20)}`,
+      codigo_integracao_item: chaveOs('EWIT-', ref),
       codigo_nbs: obraDados.os_codigo_nbs || '',
       nao_gerar_conta_receber: 'Não',
       aliquota_iss: obraDados.os_aliquota_iss ?? '',
@@ -1294,7 +1306,7 @@ const COMPLEMENTAR_CAMPOS = [
   ['os_codigo_servico_lc116', 'Código do Serviço LC116 na OS v1.3.2 (ex.: 07.02)'],
   ['os_descricao_servico', 'Descrição padrão do serviço na OS'],
   ['os_cidade_prestacao', 'Cidade de prestação do serviço'],
-  ['os_etapa', 'Etapa inicial da OS (padrão seguro: 10 — não faturar automaticamente)'],
+  ['os_etapa', 'Etapa da OS (nome exato no OMIE, opcional)'],
   ['os_observacoes', 'Observações internas da OS'],
 ];
 
@@ -1306,7 +1318,7 @@ export function gerarPlanilhaComplementarSimplificada({ empresa = '', obra = {},
     else if (campo === 'omie_projeto_nome') valor = projetoPadrao;
     else if (campo === 'omie_parcelas_descricao') valor = 'À Vista';
     else if (campo === 'os_tributacao_servico') valor = 'Exigível';
-    else if (campo === 'os_etapa') valor = '10';
+    else if (campo === 'os_etapa') valor = '';
     return [campo, valor, orientacao];
   });
 
