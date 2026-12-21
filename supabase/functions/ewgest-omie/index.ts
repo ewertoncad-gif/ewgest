@@ -1,0 +1,689 @@
+// EWGEST — Supabase Edge Function para integração direta e bidirecional com a API oficial do OMIE.
+// Referência oficial: https://developer.omie.com.br/service-list/
+// Proteções:
+// - Credenciais OMIE jamais trafegam em respostas HTTP, logs ou frontend.
+// - Suporta Supabase Secrets puros (secret_ref) ou armazenamento cifrado AES-256-GCM (OMIE_CREDENTIAL_KEY).
+// - Trava rígida bloqueia qualquer faturamento, lançamento financeiro ou emissão de NF-e/NFS-e.
+// - Modo padrão 'simulado' permite demonstração segura à diretoria da GVG sem tocar no OMIE real.
+
+import { createClient } from 'npm:@supabase/supabase-js@2.119.0';
+
+const URL_BASE = Deno.env.get('SUPABASE_URL');
+const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY');
+if (!URL_BASE || !SERVICE_KEY || !ANON_KEY) {
+  throw new Error('Supabase environment variables not configured');
+}
+
+const admin = createClient(URL_BASE, SERVICE_KEY, {
+  auth: { persistSession: false, autoRefreshToken: false },
+});
+
+const OMIE_API_BASE = 'https://app.omie.com.br/api/v1';
+const ALLOWED_ORIGINS = new Set(['https://ewgest.com.br', 'https://www.ewgest.com.br']);
+const ALLOW_PREVIEW = Deno.env.get('OMIE_ALLOW_PREVIEW_ORIGINS') === 'true';
+
+const BLOCKED_OMIE_METHODS = new Set([
+  'FaturarOS',
+  'FaturarOSLote',
+  'FaturarPedidoVenda',
+  'FaturarRemessa',
+  'IncluirContaReceber',
+  'AlterarContaReceber',
+  'LancarRecebimento',
+  'IncluirContaPagar',
+  'AlterarContaPagar',
+  'LancarPagamento',
+  'ExcluirCliente',
+  'ExcluirProjeto',
+  'ExcluirOS',
+  'ExcluirPedCompra',
+]);
+
+function resolveOrigin(origin: string | null): string {
+  if (origin && ALLOWED_ORIGINS.has(origin)) return origin;
+  if (ALLOW_PREVIEW && origin && /^https:\/\/[a-z0-9-]+\.ewgest\.pages\.dev$/i.test(origin)) return origin;
+  return 'https://ewgest.com.br';
+}
+
+function cors(origin: string | null) {
+  return {
+    'Access-Control-Allow-Origin': resolveOrigin(origin),
+    'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-client-info',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    Vary: 'Origin',
+    'Cache-Control': 'no-store, private',
+    'Content-Type': 'application/json; charset=utf-8',
+    'X-Content-Type-Options': 'nosniff',
+  };
+}
+
+function reply(status: number, payload: unknown, origin: string | null) {
+  return new Response(JSON.stringify(payload), { status, headers: cors(origin) });
+}
+
+const onlyDigits = (v: unknown) => String(v ?? '').replace(/\D+/g, '');
+const normText = (v: unknown) =>
+  String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const maskKey = (v: string) => (v.length <= 6 ? '••••••' : `${v.slice(0, 4)}••••${v.slice(-3)}`);
+const isUuid = (v: unknown) => typeof v === 'string' && /^[a-f0-9-]{36}$/i.test(v);
+
+function codInt(entidade: string, id: string): string {
+  const pref: Record<string, string> = {
+    cliente: 'EWGEST-CLI',
+    fornecedor: 'EWGEST-FORN',
+    projeto: 'EWGEST-OBRA',
+    pedido_compra: 'EWGEST-PC',
+    ordem_servico: 'EWGEST-OS',
+  };
+  return `${pref[entidade] || 'EWGEST'}-${String(id).replace(/[^a-zA-Z0-9._-]+/g, '-')}`.slice(0, 60);
+}
+
+// --- Criptografia AES-256-GCM exclusivamente no backend ---
+async function deriveAesKey(): Promise<CryptoKey> {
+  const master = Deno.env.get('OMIE_CREDENTIAL_KEY') || '';
+  if (master.length < 24) {
+    throw new Error('Configure o segredo OMIE_CREDENTIAL_KEY (>= 24 caracteres) nos Supabase Secrets antes de gravar credenciais.');
+  }
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(master));
+  return crypto.subtle.importKey('raw', hash, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+}
+
+async function encryptCredentials(obj: Record<string, string>): Promise<string> {
+  const key = await deriveAesKey();
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const plain = new TextEncoder().encode(JSON.stringify(obj));
+  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain));
+  const combined = new Uint8Array(iv.length + cipher.length);
+  combined.set(iv, 0);
+  combined.set(cipher, iv.length);
+  return 'v1:' + btoa(String.fromCharCode(...combined));
+}
+
+async function decryptCredentials(encoded: string): Promise<Record<string, string>> {
+  if (!encoded || !encoded.startsWith('v1:')) throw new Error('Credenciais OMIE não configuradas.');
+  const key = await deriveAesKey();
+  const raw = Uint8Array.from(atob(encoded.slice(3)), c => c.charCodeAt(0));
+  const iv = raw.slice(0, 12);
+  const cipher = raw.slice(12);
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, cipher);
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+
+async function resolveOmieCredentials(conn: Record<string, unknown>): Promise<{ auth_tipo: string; app_key?: string; app_secret?: string; bearer_token?: string }> {
+  const authTipo = String(conn.auth_tipo || 'app_key_secret');
+  const secretRef = String(conn.secret_ref || '').trim().toUpperCase().replace(/[^A-Z0-9_]/g, '');
+
+  if (authTipo === 'supabase_secret' || secretRef) {
+    const suffix = secretRef ? `_${secretRef}` : '';
+    const bearer = Deno.env.get(`OMIE_BEARER_TOKEN${suffix}`) || '';
+    if (bearer) return { auth_tipo: 'bearer_token', bearer_token: bearer };
+    const appKey = Deno.env.get(`OMIE_APP_KEY${suffix}`) || '';
+    const appSecret = Deno.env.get(`OMIE_APP_SECRET${suffix}`) || '';
+    if (appKey && appSecret) return { auth_tipo: 'app_key_secret', app_key: appKey, app_secret: appSecret };
+    throw new Error(`Segredos OMIE (${secretRef || 'padrão'}) não encontrados nos Supabase Secrets.`);
+  }
+
+  const dec = await decryptCredentials(String(conn.credenciais_cifradas || ''));
+  return {
+    auth_tipo: authTipo,
+    app_key: dec.app_key,
+    app_secret: dec.app_secret,
+    bearer_token: dec.bearer_token,
+  };
+}
+
+// --- Autenticação, sessão única e autorização por empresa ---
+async function authenticateCaller(req: Request, requestedEmpresaId: string | null) {
+  const header = req.headers.get('authorization') || '';
+  if (!header.startsWith('Bearer ')) throw new Error('Acesse sua conta novamente.');
+  const token = header.slice(7);
+
+  const { data: { user }, error } = await admin.auth.getUser(token);
+  if (error || !user) throw new Error('Sessão inválida. Entre novamente.');
+
+  let sid = '';
+  try {
+    const jwtPayload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    sid = typeof jwtPayload.session_id === 'string' ? jwtPayload.session_id : '';
+  } catch {
+    throw new Error('Sessão inválida. Entre novamente.');
+  }
+  if (!isUuid(sid)) throw new Error('Sessão inválida. Entre novamente.');
+
+  const { data: activeSession, error: sessErr } = await admin
+    .from('ew_sessoes_unicas')
+    .select('sessao_auth_id')
+    .eq('usuario_id', user.id)
+    .maybeSingle();
+  if (sessErr || activeSession?.sessao_auth_id !== sid) {
+    throw new Error('Sessão substituída por outro dispositivo. Entre novamente.');
+  }
+
+  let q = admin
+    .from('usuarios_login')
+    .select('usuario_id,empresa_id,login,nome,perfil,nivel_acesso,ativo,excluido_em')
+    .eq('usuario_id', user.id)
+    .eq('ativo', true)
+    .is('excluido_em', null);
+  if (requestedEmpresaId) q = q.eq('empresa_id', requestedEmpresaId);
+  const { data: account, error: accErr } = await q.limit(1).maybeSingle();
+  if (accErr || !account) throw new Error('Usuário sem acesso ativo à empresa selecionada.');
+
+  const { data: member, error: memErr } = await admin
+    .from('usuarios_empresas')
+    .select('empresa_id,perfil,nivel_acesso')
+    .eq('usuario_id', user.id)
+    .eq('empresa_id', account.empresa_id)
+    .maybeSingle();
+  if (memErr || !member || member.nivel_acesso !== account.nivel_acesso || member.perfil !== account.perfil) {
+    throw new Error('Vínculo de empresa não autorizado.');
+  }
+
+  const scoped = createClient(URL_BASE!, ANON_KEY!, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { headers: { Authorization: header } },
+  });
+  const { data: grants, error: grantErr } = await scoped.rpc('ew_meu_nivel', { p_empresa_id: account.empresa_id });
+  if (grantErr || !grants?.flags || typeof grants.flags !== 'object') {
+    throw new Error('Não foi possível validar as permissões do nível de acesso.');
+  }
+  const flagsObj = grants.flags as Record<string, boolean>;
+  const hasFlag = (key: string, fallbackKey?: string) => {
+    if (Object.prototype.hasOwnProperty.call(flagsObj, key)) return flagsObj[key] === true;
+    return fallbackKey ? flagsObj[fallbackKey] === true : false;
+  };
+  return { user, account, member, scoped, empresaId: account.empresa_id as string, hasFlag };
+}
+
+function translateOmieError(bodyOrErr: Record<string, unknown> | Error): string {
+  const txt = bodyOrErr instanceof Error
+    ? bodyOrErr.message
+    : `${bodyOrErr.faultcode || ''} ${bodyOrErr.faultstring || bodyOrErr.message || ''}`;
+  if (/Client-101|APP_KEY|APP_SECRET|autentica/i.test(txt)) return 'Credenciais OMIE inválidas ou revogadas.';
+  if (/Client-8020|429|limite|consumo/i.test(txt)) return 'Limite de chamadas da API OMIE atingido temporariamente (aguarde 60s).';
+  if (/Client-5113|duplicad|j[aá]\s+cadastrad/i.test(txt)) return 'Registro já existente no OMIE (duplicidade bloqueada).';
+  return txt.trim() || 'Erro na chamada à API do OMIE.';
+}
+
+async function callOmieApi(
+  endpoint: string,
+  call: string,
+  param: Record<string, unknown>,
+  creds: { auth_tipo: string; app_key?: string; app_secret?: string; bearer_token?: string },
+) {
+  if (BLOCKED_OMIE_METHODS.has(call) || /^(Faturar|Excluir|Lancar|Cancelar)/i.test(call)) {
+    throw new Error(`Operação bloqueada por segurança no servidor: ${call}.`);
+  }
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
+  const payload: Record<string, unknown> = { call, param: [param] };
+  if (creds.auth_tipo === 'bearer_token' && creds.bearer_token) {
+    headers.Authorization = `Bearer ${creds.bearer_token}`;
+  } else if (creds.app_key && creds.app_secret) {
+    payload.app_key = creds.app_key;
+    payload.app_secret = creds.app_secret;
+  } else {
+    throw new Error('Credenciais OMIE incompletas.');
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 25000);
+  const t0 = Date.now();
+  try {
+    const resp = await fetch(`${OMIE_API_BASE}${endpoint}`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    const text = await resp.text();
+    let json: Record<string, unknown> = {};
+    try { json = text ? JSON.parse(text) : {}; } catch { json = { faultstring: text.slice(0, 300) }; }
+    const latency = Date.now() - t0;
+    if (!resp.ok || json.faultcode || json.faultstring) {
+      throw new Error(translateOmieError(json));
+    }
+    return { data: json, latency };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function logSync(params: {
+  operacaoId: string;
+  empresaId: string;
+  obraId: string | null;
+  acao: string;
+  direcao: 'diagnostico' | 'ewgest_para_omie' | 'omie_para_ewgest' | 'bidirecional';
+  modo: string;
+  status: 'sucesso' | 'parcial' | 'erro';
+  processados?: number;
+  criados?: number;
+  atualizados?: number;
+  duplicados?: number;
+  erros?: number;
+  mensagem: string;
+  detalhes?: Record<string, unknown>;
+  latenciaMs?: number;
+  userId: string;
+}) {
+  await admin.from('ew_omie_sync_historico').upsert(
+    {
+      operacao_id: params.operacaoId,
+      empresa_id: params.empresaId,
+      obra_id: params.obraId,
+      acao: params.acao,
+      direcao: params.direcao,
+      modo_operacao: params.modo,
+      status: params.status,
+      total_processados: params.processados ?? 0,
+      total_criados: params.criados ?? 0,
+      total_atualizados: params.atualizados ?? 0,
+      total_duplicados_ignorados: params.duplicados ?? 0,
+      total_erros: params.erros ?? 0,
+      mensagem: params.mensagem.slice(0, 500),
+      detalhes: params.detalhes ?? {},
+      latencia_ms: params.latenciaMs ?? null,
+      executado_por: params.userId,
+    },
+    { onConflict: 'empresa_id,operacao_id', ignoreDuplicates: true },
+  );
+  await admin
+    .from('ew_omie_conexoes')
+    .update({ ultima_sincronizacao_em: new Date().toISOString() })
+    .eq('empresa_id', params.empresaId);
+}
+
+Deno.serve(async req => {
+  const origin = req.headers.get('origin');
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(origin) });
+  if (req.method !== 'POST') return reply(405, { error: 'Método não permitido.' }, origin);
+
+  let body: Record<string, unknown>;
+  try {
+    body = await req.json();
+  } catch {
+    return reply(400, { error: 'Corpo JSON inválido.' }, origin);
+  }
+
+  const acao = String(body.acao || '').trim();
+  const empresaIdReq = isUuid(body.empresa_id) ? String(body.empresa_id) : null;
+  const obraId = isUuid(body.obra_id) ? String(body.obra_id) : null;
+  const operacaoId = isUuid(body.operacao_id) ? String(body.operacao_id) : crypto.randomUUID();
+
+  let caller;
+  try {
+    caller = await authenticateCaller(req, empresaIdReq);
+  } catch (e) {
+    return reply(401, { error: e instanceof Error ? e.message : 'Não autenticado.' }, origin);
+  }
+
+  const { empresaId, user, scoped, hasFlag } = caller;
+
+  try {
+    if (acao === 'status') {
+      if (!hasFlag('omie.consultar', 'financeiro.consultar')) {
+        return reply(403, { error: 'Sem permissão para consultar integração OMIE.' }, origin);
+      }
+      const { data, error } = await scoped.rpc('ew_omie_api_status_consultar', {
+        p_empresa_id: empresaId,
+        p_obra_id: obraId,
+      });
+      if (error) throw new Error(error.message);
+      return reply(200, data, origin);
+    }
+
+    if (acao === 'salvar_conexao') {
+      if (!hasFlag('omie.configurar_credenciais')) {
+        return reply(403, { error: 'Apenas usuários com permissão omie.configurar_credenciais (ADM) podem alterar a conexão OMIE.' }, origin);
+      }
+      const modo = ['simulado', 'homologacao', 'producao'].includes(String(body.modo_operacao))
+        ? String(body.modo_operacao)
+        : 'simulado';
+      const authTipo = ['app_key_secret', 'bearer_token', 'supabase_secret'].includes(String(body.auth_tipo))
+        ? String(body.auth_tipo)
+        : 'app_key_secret';
+      const permitirEscrita = body.permitir_escrita_omie === true;
+      const secretRef = String(body.secret_ref || '').trim().toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 40);
+
+      const { data: existente } = await admin
+        .from('ew_omie_conexoes')
+        .select('app_key_mascarada,credenciais_cifradas')
+        .eq('empresa_id', empresaId)
+        .maybeSingle();
+
+      let mascarada = String(existente?.app_key_mascarada || '');
+      let cifrada = String(existente?.credenciais_cifradas || '');
+
+      if (authTipo === 'supabase_secret') {
+        mascarada = secretRef ? `SECRET:${secretRef}` : 'SECRET:PADRAO';
+        cifrada = '';
+      } else if (authTipo === 'bearer_token' && String(body.bearer_token || '').trim()) {
+        const tok = String(body.bearer_token).trim();
+        mascarada = maskKey(tok);
+        cifrada = await encryptCredentials({ bearer_token: tok });
+      } else if (authTipo === 'app_key_secret' && (String(body.app_key || '').trim() || String(body.app_secret || '').trim())) {
+        const k = String(body.app_key || '').trim();
+        const s = String(body.app_secret || '').trim();
+        if (!k || !s) throw new Error('Informe tanto a App Key quanto a App Secret do OMIE.');
+        mascarada = maskKey(k);
+        cifrada = await encryptCredentials({ app_key: k, app_secret: s });
+      }
+
+      const { error } = await admin.from('ew_omie_conexoes').upsert({
+        empresa_id: empresaId,
+        modo_operacao: modo,
+        auth_tipo: authTipo,
+        app_key_mascarada: mascarada,
+        secret_ref: secretRef,
+        credenciais_cifradas: cifrada,
+        permitir_escrita_omie: permitirEscrita,
+        bloquear_faturamento_fiscal: true,
+        ativo: body.ativo !== false,
+        atualizado_por: user.id,
+        atualizado_em: new Date().toISOString(),
+      });
+      if (error) throw new Error(error.message);
+      return reply(200, { ok: true, mensagem: `Configuração OMIE salva em modo "${modo}" (credenciais protegidas no backend).` }, origin);
+    }
+
+    // Todas as ações operacionais abaixo exigem permissão de sincronização
+    if (!hasFlag('omie.sincronizar', 'omie.configurar')) {
+      return reply(403, { error: 'Seu nível de acesso não possui permissão para sincronizar com a API OMIE.' }, origin);
+    }
+
+    const { data: connRow } = await admin
+      .from('ew_omie_conexoes')
+      .select('*')
+      .eq('empresa_id', empresaId)
+      .maybeSingle();
+
+    const modo = String(connRow?.modo_operacao || 'simulado');
+    if (modo === 'simulado') {
+      return reply(200, {
+        ok: true,
+        simulado: true,
+        modo_operacao: 'simulado',
+        mensagem: 'Empresa em modo simulado — utilize a simulação guiada ou configure Homologação/Produção no servidor.',
+      }, origin);
+    }
+
+    // Trava de integridade (gate operacional): nenhuma operação real em modo 'producao'
+    // até o proprietário resolver o alerta crítico de integridade (obra excluída e reimportada
+    // com registros de faturamento residual) e definir no servidor OMIE_LIBERAR_PRODUCAO=true.
+    if (modo === 'producao' && String(Deno.env.get('OMIE_LIBERAR_PRODUCAO') || '').toLowerCase() !== 'true') {
+      return reply(423, {
+        ok: false,
+        bloqueado_integridade: true,
+        modo_operacao: 'producao',
+        error: 'Sincronização real com o OMIE bloqueada: aguardando resolução do alerta crítico de integridade (obra excluída/reimportada com faturamento residual) e liberação explícita do proprietário (OMIE_LIBERAR_PRODUCAO).',
+      }, origin);
+    }
+
+    const creds = await resolveOmieCredentials(connRow || {});
+
+    if (acao === 'testar_conexao') {
+      try {
+        const { data, latency } = await callOmieApi('/geral/empresas/', 'ListarEmpresas', { pagina: 1, registros_por_pagina: 10 }, creds);
+        const lista = Array.isArray(data.empresas_cadastro) ? data.empresas_cadastro : [];
+        const emp = (lista[0] || {}) as Record<string, unknown>;
+        const nomeEmp = String(emp.razao_social || emp.nome_fantasia || 'Empresa OMIE conectada');
+        const cnpjEmp = String(emp.cnpj || '');
+        const msg = `Conexão OMIE validada (${latency} ms) — ${nomeEmp}`;
+        await admin.from('ew_omie_conexoes').update({
+          ultimo_teste_em: new Date().toISOString(),
+          ultimo_teste_ok: true,
+          ultimo_teste_mensagem: msg,
+          ultimo_teste_latencia_ms: latency,
+          omie_empresa_nome: nomeEmp,
+          omie_empresa_cnpj: cnpjEmp,
+        }).eq('empresa_id', empresaId);
+        await logSync({ operacaoId, empresaId, obraId, acao, direcao: 'diagnostico', modo, status: 'sucesso', processados: 1, mensagem: msg, latenciaMs: latency, userId: user.id });
+        return reply(200, { ok: true, mensagem: msg, latencia_ms: latency, omie_empresa_nome: nomeEmp, omie_empresa_cnpj: cnpjEmp }, origin);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'Falha no teste de conexão OMIE.';
+        await admin.from('ew_omie_conexoes').update({
+          ultimo_teste_em: new Date().toISOString(),
+          ultimo_teste_ok: false,
+          ultimo_teste_mensagem: msg,
+        }).eq('empresa_id', empresaId);
+        await logSync({ operacaoId, empresaId, obraId, acao, direcao: 'diagnostico', modo, status: 'erro', erros: 1, mensagem: msg, userId: user.id });
+        return reply(422, { ok: false, error: msg }, origin);
+      }
+    }
+
+    if (acao === 'sincronizar_clientes_fornecedores') {
+      const { data, latency } = await callOmieApi('/geral/clientes/', 'ListarClientes', {
+        pagina: Number(body.pagina || 1),
+        registros_por_pagina: 50,
+        apenas_importado_api: 'N',
+      }, creds);
+      const lista = (Array.isArray(data.clientes_cadastro) ? data.clientes_cadastro : []) as Array<Record<string, unknown>>;
+      const byDoc = new Map<string, Record<string, unknown>>();
+      const byNome = new Map<string, Record<string, unknown>>();
+      for (const c of lista) {
+        const d = onlyDigits(c.cnpj_cpf);
+        if (d) byDoc.set(d, c);
+        if (c.razao_social) byNome.set(normText(c.razao_social), c);
+      }
+
+      const { data: fornecedores } = await admin.from('ew_fornecedores').select('id,nome').eq('empresa_id', empresaId);
+      const { data: fornDados } = await admin.from('ew_omie_fornecedores_dados').select('*').eq('empresa_id', empresaId);
+      const { data: obrasDados } = await admin.from('ew_omie_obras_dados').select('*').eq('empresa_id', empresaId);
+
+      let vinculados = 0;
+      for (const od of obrasDados || []) {
+        const match = (onlyDigits(od.cliente_cnpj_cpf) && byDoc.get(onlyDigits(od.cliente_cnpj_cpf))) || byNome.get(normText(od.cliente_razao_social));
+        if (!match) continue;
+        await admin.from('ew_omie_vinculos').upsert({
+          empresa_id: empresaId,
+          entidade: 'cliente',
+          ewgest_id: String(od.obra_id),
+          codigo_integracao: String(match.codigo_cliente_integracao || codInt('cliente', String(od.obra_id))),
+          omie_id: Number(match.codigo_cliente_omie),
+          documento_chave: onlyDigits(match.cnpj_cpf),
+          nome_referencia: String(match.razao_social || match.nome_fantasia || ''),
+          status: 'sincronizado',
+          ultimo_erro: '',
+          ultima_sync_em: new Date().toISOString(),
+          atualizado_por: user.id,
+        }, { onConflict: 'empresa_id,entidade,codigo_integracao' });
+        vinculados++;
+      }
+
+      for (const f of fornecedores || []) {
+        const fd = (fornDados || []).find(x => x.fornecedor_id === f.id);
+        const match = (fd && onlyDigits(fd.cnpj_cpf) && byDoc.get(onlyDigits(fd.cnpj_cpf))) || byNome.get(normText(fd?.razao_social || f.nome));
+        if (!match) continue;
+        await admin.from('ew_omie_vinculos').upsert({
+          empresa_id: empresaId,
+          entidade: 'fornecedor',
+          ewgest_id: String(f.id),
+          codigo_integracao: String(match.codigo_cliente_integracao || codInt('fornecedor', String(f.id))),
+          omie_id: Number(match.codigo_cliente_omie),
+          documento_chave: onlyDigits(match.cnpj_cpf),
+          nome_referencia: String(match.razao_social || match.nome_fantasia || f.nome),
+          status: 'sincronizado',
+          ultimo_erro: '',
+          ultima_sync_em: new Date().toISOString(),
+          atualizado_por: user.id,
+        }, { onConflict: 'empresa_id,entidade,codigo_integracao' });
+        vinculados++;
+      }
+
+      const msg = `Clientes e fornecedores consultados no OMIE (${lista.length} lido(s), ${vinculados} vínculo(s) conciliado(s)).`;
+      await logSync({ operacaoId, empresaId, obraId, acao, direcao: 'bidirecional', modo, status: 'sucesso', processados: lista.length, atualizados: vinculados, mensagem: msg, latenciaMs: latency, userId: user.id });
+      return reply(200, { ok: true, mensagem: msg, total_lidos: lista.length, vinculados }, origin);
+    }
+
+    if (acao === 'importar_pedidos_compra') {
+      const { data: projVinc } = obraId
+        ? await admin.from('ew_omie_vinculos').select('omie_id').eq('empresa_id', empresaId).eq('entidade', 'projeto').eq('ewgest_id', obraId).maybeSingle()
+        : { data: null };
+
+      const { data, latency } = await callOmieApi('/produtos/pedidocompra/', 'PesquisarPedCompra', {
+        nPagina: Number(body.pagina || 1),
+        nRegsPorPagina: 50,
+        lApenasImportadoApi: false,
+      }, creds);
+
+      const lista = (Array.isArray(data.pedidos_pesquisa) ? data.pedidos_pesquisa : []) as Array<Record<string, unknown>>;
+      const projFiltro = projVinc?.omie_id ? Number(projVinc.omie_id) : null;
+      let importados = 0, duplicados = 0;
+
+      for (const raw of lista) {
+        const cab = (raw.cabecalho_consulta || raw.cabecalho || {}) as Record<string, unknown>;
+        const nCodPed = Number(cab.nCodPed || 0);
+        if (!nCodPed) continue;
+        const nCodProj = Number(cab.nCodProj || 0) || null;
+        if (projFiltro && nCodProj && nCodProj !== projFiltro) continue;
+
+        const { data: existe } = await admin
+          .from('ew_omie_pedidos_compra_importados')
+          .select('id')
+          .eq('empresa_id', empresaId)
+          .eq('omie_n_cod_ped', nCodPed)
+          .maybeSingle();
+        if (existe) {
+          duplicados++;
+          continue;
+        }
+        const itens = Array.isArray(raw.produtos_consulta) ? raw.produtos_consulta : [];
+        const valorCent = Math.round(Number(cab.nValorTotal || 0) * 100);
+        await admin.from('ew_omie_pedidos_compra_importados').insert({
+          empresa_id: empresaId,
+          obra_id: obraId,
+          omie_n_cod_ped: nCodPed,
+          omie_c_cod_int_ped: String(cab.cCodIntPed || ''),
+          numero_pedido: String(cab.cNumero || nCodPed),
+          omie_n_cod_for: Number(cab.nCodFor || 0) || null,
+          fornecedor_nome: String(cab.cNomeFornecedor || ''),
+          fornecedor_cnpj: onlyDigits(cab.cCnpjFornecedor),
+          omie_n_cod_proj: nCodProj,
+          etapa: String(cab.cEtapa || ''),
+          valor_total_centavos: valorCent,
+          itens,
+          situacao: obraId ? 'vinculado_obra' : 'importado',
+          payload_resumo: cab,
+          importado_por: user.id,
+        });
+        importados++;
+      }
+
+      const msg = `Pedidos de compra consultados no OMIE: ${importados} importado(s) no espelho seguro, ${duplicados} duplicado(s) ignorado(s).`;
+      await logSync({ operacaoId, empresaId, obraId, acao, direcao: 'omie_para_ewgest', modo, status: 'sucesso', processados: lista.length, criados: importados, duplicados, mensagem: msg, latenciaMs: latency, userId: user.id });
+      return reply(200, { ok: true, mensagem: msg, importados, duplicados }, origin);
+    }
+
+    // Ações de escrita no OMIE exigem flag explícita permitir_escrita_omie = true
+    if (connRow?.permitir_escrita_omie !== true) {
+      return reply(403, {
+        error: 'Conexão OMIE está em modo somente leitura. Habilite "Permitir envio ao OMIE" na configuração segura (ADM) após validar a conexão.',
+      }, origin);
+    }
+
+    if (acao === 'cadastrar_cliente_obra') {
+      if (!obraId) throw new Error('Informe obra_id.');
+      const payload = body.payload as Record<string, unknown>;
+      if (!payload || typeof payload !== 'object') throw new Error('Payload do cliente ausente.');
+      const { data, latency } = await callOmieApi('/geral/clientes/', 'UpsertClienteCpfCnpj', payload, creds);
+      const omieId = Number(data.codigo_cliente_omie || 0);
+      await admin.from('ew_omie_vinculos').upsert({
+        empresa_id: empresaId,
+        entidade: 'cliente',
+        ewgest_id: obraId,
+        codigo_integracao: String(data.codigo_cliente_integracao || payload.codigo_cliente_integracao),
+        omie_id: omieId || null,
+        documento_chave: onlyDigits(payload.cnpj_cpf),
+        nome_referencia: String(payload.razao_social || ''),
+        status: 'sincronizado',
+        ultimo_erro: '',
+        ultima_sync_em: new Date().toISOString(),
+        atualizado_por: user.id,
+      }, { onConflict: 'empresa_id,entidade,codigo_integracao' });
+      const msg = `Cliente sincronizado no OMIE (ID ${omieId}).`;
+      await logSync({ operacaoId, empresaId, obraId, acao, direcao: 'ewgest_para_omie', modo, status: 'sucesso', processados: 1, atualizados: 1, mensagem: msg, latenciaMs: latency, userId: user.id });
+      return reply(200, { ok: true, mensagem: msg, omie_id: omieId }, origin);
+    }
+
+    if (acao === 'cadastrar_obra_projeto') {
+      if (!obraId) throw new Error('Informe obra_id.');
+      const callName = body.call === 'AlterarProjeto' ? 'AlterarProjeto' : 'IncluirProjeto';
+      const payload = body.payload as Record<string, unknown>;
+      if (!payload || typeof payload !== 'object') throw new Error('Payload do projeto ausente.');
+      const { data, latency } = await callOmieApi('/geral/projetos/', callName, payload, creds);
+      const omieId = Number(data.codigo || payload.codigo || 0);
+      await admin.from('ew_omie_vinculos').upsert({
+        empresa_id: empresaId,
+        entidade: 'projeto',
+        ewgest_id: obraId,
+        codigo_integracao: String(data.codInt || payload.codInt),
+        omie_id: omieId || null,
+        nome_referencia: String(payload.nome || ''),
+        status: 'sincronizado',
+        ultimo_erro: '',
+        ultima_sync_em: new Date().toISOString(),
+        atualizado_por: user.id,
+      }, { onConflict: 'empresa_id,entidade,codigo_integracao' });
+      const msg = `Obra sincronizada como Projeto no OMIE (ID ${omieId}).`;
+      await logSync({ operacaoId, empresaId, obraId, acao, direcao: 'ewgest_para_omie', modo, status: 'sucesso', processados: 1, atualizados: 1, mensagem: msg, latenciaMs: latency, userId: user.id });
+      return reply(200, { ok: true, mensagem: msg, omie_id: omieId }, origin);
+    }
+
+    if (acao === 'enviar_ordem_servico') {
+      if (!obraId) throw new Error('Informe obra_id.');
+      const callName = body.call === 'AlterarOS' ? 'AlterarOS' : 'IncluirOS';
+      const payload = body.payload as Record<string, unknown>;
+      const cab = (payload?.Cabecalho || {}) as Record<string, unknown>;
+      if (!cab.cCodIntOS) throw new Error('cCodIntOS obrigatório para controle anti-duplicidade.');
+      // Garante etapa inicial sem faturamento/NFS-e
+      cab.cEtapa = '10';
+      const { data, latency } = await callOmieApi('/servicos/os/', callName, payload, creds);
+      const omieOsId = Number(data.nCodOS || cab.nCodOS || 0);
+      const numOs = String(data.cNumOS || '');
+      const servs = Array.isArray(payload.ServicosPrestados) ? payload.ServicosPrestados : [];
+      const firstServ = (servs[0] || {}) as Record<string, unknown>;
+      const valorCent = Math.round(Number(firstServ.nQtde || 1) * Number(firstServ.nValUnit || 0) * 100);
+
+      await admin.from('ew_omie_ordens_servico_envios').upsert({
+        empresa_id: empresaId,
+        obra_id: obraId,
+        c_cod_int_os: String(cab.cCodIntOS),
+        omie_n_cod_os: omieOsId || null,
+        omie_c_num_os: numOs,
+        etapa: '10',
+        valor_total_centavos: valorCent,
+        descricao_servico: String(firstServ.cDescServ || ''),
+        faturamento_bloqueado: true,
+        status: callName === 'AlterarOS' ? 'atualizada' : 'enviada',
+        mensagem_retorno: String(data.cDescStatus || 'OS enviada em etapa inicial (sem faturamento).'),
+        payload_resumo: { cCodIntOS: cab.cCodIntOS, nCodOS: omieOsId, cNumOS: numOs },
+        enviado_por: user.id,
+        atualizado_em: new Date().toISOString(),
+      }, { onConflict: 'empresa_id,c_cod_int_os' });
+
+      await admin.from('ew_omie_vinculos').upsert({
+        empresa_id: empresaId,
+        entidade: 'ordem_servico',
+        ewgest_id: obraId,
+        codigo_integracao: String(cab.cCodIntOS),
+        omie_id: omieOsId || null,
+        documento_chave: numOs,
+        nome_referencia: `${numOs || cab.cCodIntOS}`,
+        status: 'sincronizado',
+        ultimo_erro: '',
+        ultima_sync_em: new Date().toISOString(),
+        atualizado_por: user.id,
+      }, { onConflict: 'empresa_id,entidade,codigo_integracao' });
+
+      const msg = `Ordem de Serviço ${numOs || omieOsId} enviada ao OMIE em etapa inicial (sem faturamento/NFS-e).`;
+      await logSync({ operacaoId, empresaId, obraId, acao, direcao: 'ewgest_para_omie', modo, status: 'sucesso', processados: 1, criados: callName === 'IncluirOS' ? 1 : 0, atualizados: callName === 'AlterarOS' ? 1 : 0, mensagem: msg, latenciaMs: latency, userId: user.id });
+      return reply(200, { ok: true, mensagem: msg, omie_n_cod_os: omieOsId, omie_c_num_os: numOs }, origin);
+    }
+
+    return reply(400, { error: 'Ação desconhecida: ' + acao }, origin);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Erro interno na integração OMIE.';
+    return reply(422, { ok: false, error: msg }, origin);
+  }
+});

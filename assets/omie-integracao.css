@@ -28,9 +28,16 @@
 .omieTable th{background:rgba(22,53,76,.08);white-space:nowrap}
 .omieActions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .omieStatusLine{min-height:1.2em;font-weight:600}
+.omieConnStrip{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:10px;background:rgba(22,53,76,.08);border:1px solid rgba(120,145,170,.24)}
+.omieApiActions{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+.omieActionCard{border:1px solid rgba(120,145,170,.26);border-radius:12px;padding:12px;display:grid;gap:8px;align-content:space-between;background:rgba(22,53,76,.04)}
+.omieActionCard h4{margin:0;font-size:.96rem}
+.omieActionCard p{margin:0;font-size:.84rem;opacity:.84;line-height:1.4}
+.omieSafetyNote{border-left:4px solid #217a82;background:rgba(33,122,130,.08);padding:9px 12px;border-radius:8px;font-size:.86rem}
 @media (max-width:640px){
   .omieBar label{min-width:100%}
   .omieGrid{grid-template-columns:1fr}
+  .omieApiActions{grid-template-columns:1fr}
   .omieActions .btn{width:100%}
 }
 

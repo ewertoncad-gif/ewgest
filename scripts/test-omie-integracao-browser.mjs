@@ -14,6 +14,7 @@ import { gerarPlanilhaComplementarSimplificada, unzipAll, zipEntries } from '../
 const cssCode = fs.readFileSync(new URL('../assets/omie-integracao.css', import.meta.url), 'utf8');
 const jsCode = fs.readFileSync(new URL('../assets/omie-integracao.js', import.meta.url), 'utf8');
 const xlsxCode = fs.readFileSync(new URL('../assets/omie-xlsx.mjs', import.meta.url), 'utf8');
+const apiCoreCode = fs.readFileSync(new URL('../assets/omie-api-core.mjs', import.meta.url), 'utf8');
 
 // Verificação estática: assets/omie-integracao.js não pode chamar localStorage, sessionStorage nem indexedDB
 assert.ok(!/\blocalStorage\s*\./.test(jsCode) && !/\blocalStorage\s*\[/.test(jsCode), 'omie-integracao.js não deve acessar localStorage');
@@ -116,6 +117,9 @@ try {
     }
     if (url.includes('/assets/omie-xlsx.mjs')) {
       return route.fulfill({ status: 200, contentType: 'application/javascript; charset=utf-8', body: xlsxCode });
+    }
+    if (url.includes('/assets/omie-api-core.mjs')) {
+      return route.fulfill({ status: 200, contentType: 'application/javascript; charset=utf-8', body: apiCoreCode });
     }
     return route.fulfill({ status: 404, body: '' });
   });
