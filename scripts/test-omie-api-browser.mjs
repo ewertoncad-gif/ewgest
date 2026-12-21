@@ -95,6 +95,11 @@ try {
 
   // 1. Preencher CNPJ do cliente na Aba 2 (somente memória da sessão — compartilhado entre Planilhas e API)
   assert.equal(await page.locator('.omieMainTabs button').count(), 2);
+  assert.equal(await page.locator('#omieExportManualForm, #omieBtnConsultaReal, #omieBtnEnviarOS').count(), 0);
+  assert.equal(await page.locator('.omieMainTabs [aria-pressed="true"]').count(), 0);
+  assert.equal(chamadasConsulta, 0);
+  assert.equal(chamadasEdge, 0);
+
   await page.click('#omieGeneralAdvanced > summary');
   await page.click('[data-omie-tab="cadastros"]');
   await page.fill('#omieObraDadosForm input[name="cliente_cnpj_cpf"]', '12.345.678/0001-99');
@@ -173,6 +178,9 @@ try {
     currentAccessFlags = { 'omie.consultar': true, 'omie.sincronizar': false, 'omie.configurar_credenciais': false };
     window.ewOmieIntegracao.abrir();
   });
+  await page.waitForSelector('#omieObraSelect');
+  assert.equal(await page.locator('#omieBtnEnviarOS').count(), 0);
+  await page.click('[data-omie-tab="api"]');
   await page.waitForFunction(() => document.getElementById('omieBtnTestarConexao')?.disabled === true);
   assert.equal(await page.locator('#omieConexaoForm button[type="submit"]').isDisabled(), true, 'Usuário sem omie.configurar_credenciais não pode salvar conexão');
   assert.equal(await page.locator('#omieBtnConsultaReal').count(), 0, 'Usuário sem nível 01 não pode acionar consulta real');

@@ -137,6 +137,20 @@ try {
   assert.equal(await page.locator('#omieTipoSelect').inputValue(), 'ordem_servico');
 
   assert.equal(await page.locator('.omieMainTabs button').count(), 2);
+  // Entrada neutra: nenhuma operação ou formulário aberto automaticamente.
+  assert.equal(await page.locator('#omieExportManualForm, #omieTemplateInput, #omieBtnConsultaReal').count(), 0);
+  assert.equal(await page.locator('.omieMainTabs [aria-pressed="true"]').count(), 0);
+  await page.click('[data-omie-tab="geracao"]');
+  await page.waitForSelector('#omieExportManualForm');
+  assert.equal(await page.locator('[data-omie-tab="geracao"]').getAttribute('aria-pressed'), 'true');
+  // Trocar o modelo retorna à entrada; os dados só aparecem após nova escolha.
+  await page.selectOption('#omieTipoSelect', 'pedido_venda');
+  assert.equal(await page.locator('#omieExportManualForm').count(), 0);
+  await page.selectOption('#omieTipoSelect', 'ordem_servico');
+  assert.equal(await page.locator('#omieExportManualForm').count(), 0);
+  await page.click('[data-omie-tab="geracao"]');
+  await page.waitForSelector('#omieExportManualForm');
+
   assert.equal(await page.locator('#omieBtnBaixarComplementar').isVisible(), false);
   await page.click('#omiePlanilhaComplementar > summary');
 
@@ -226,6 +240,9 @@ try {
     window.ewOmieIntegracao.encerrarSessao();
     window.ewOmieIntegracao.abrir();
   });
+  await page.waitForSelector('#omieObraSelect');
+  assert.equal(await page.locator('#omieExportManualForm').count(), 0);
+  await page.click('[data-omie-tab="geracao"]');
   await page.waitForSelector('#omieExportManualForm');
   const cnpjPosLogout = await page.locator('#omieExportManualForm input[name="cliente_cnpj_cpf"]').inputValue();
   assert.equal(cnpjPosLogout, '', 'Dados sensíveis devem ser descartados automaticamente ao encerrar a sessão');
@@ -234,6 +251,16 @@ try {
   await page.setViewportSize({ width: 375, height: 812 });
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   assert.ok(overflow <= 2, `Sem estouro horizontal no celular (overflow=${overflow}px)`);
+
+  // Trocar a obra ou fechar o fluxo escolhido retorna à entrada neutra.
+  await page.selectOption('#omieObraSelect', '');
+  assert.equal(await page.locator('#omieExportManualForm').count(), 0);
+  await page.selectOption('#omieObraSelect', 'obra-1');
+  assert.equal(await page.locator('#omieExportManualForm').count(), 0);
+  await page.click('[data-omie-tab="geracao"]');
+  await page.waitForSelector('#omieExportManualForm');
+  await page.click('[data-omie-tab="geracao"]');
+  assert.equal(await page.locator('#omieExportManualForm').count(), 0);
 
   // 9. Bloqueio de permissão negada (nível 08)
   await page.evaluate(() => {
