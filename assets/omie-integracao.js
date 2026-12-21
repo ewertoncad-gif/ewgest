@@ -18,13 +18,25 @@
   let corePromise = null;
   let apiCorePromise = null;
   const loadCore = () => {
-    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261221d');
+    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261221h');
     return corePromise;
   };
   const loadApiCore = () => {
-    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261221d');
+    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261221h');
     return apiCorePromise;
   };
+
+  function comTimeout(promise, ms, etapaLabel) {
+    let timer;
+    const timeoutPromise = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const err = new Error(`Tempo limite excedido (${Math.round(ms / 1000)}s) na etapa: ${etapaLabel}. Clique em "Tentar novamente".`);
+        err.name = 'TimeoutError';
+        reject(err);
+      }, ms);
+    });
+    return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timer));
+  }
 
   function temFlagOmie(chave, fallbackFn) {
     if (typeof currentAccessFlags === 'object' && currentAccessFlags && Object.prototype.hasOwnProperty.call(currentAccessFlags, chave)) {
@@ -137,6 +149,10 @@
     edgeDisponivel: false,
     carregando: false,
     syncBusy: false,
+    exportBusy: false,
+    processo: null, // { ativo, etapa, erro, retryFn }
+    confirmacao: null, // { titulo, detalhe, timestamp }
+    etapaValidada: false,
     core: null,
     apiCore: null,
     configEmpresa: {},
@@ -192,14 +208,17 @@
     const eqObra = `eq.${obraId}`;
     const safeGet = async (table, params) => {
       try {
-        const res = await apiGet(table, params);
+        const res = await comTimeout(apiGet(table, params), 15000, `Consulta ${table}`);
         return Array.isArray(res) ? res : [];
       } catch {
         return [];
       }
     };
 
-    const [esquadrias, faturamentos, despesas, romaneios, fornecedores, locais, revisoes] = await Promise.all([
+    const [
+      esquadrias, faturamentos, despesas, romaneios, fornecedores, locais, revisoes,
+      materiaisObra, perfis, acessorios, variacoes,
+    ] = await Promise.all([
       safeGet('esquadrias', { select: 'id,codigo,descricao,localizacao,largura_mm,altura_mm,quantidade,qtd_liberada,qtd_fabricada', empresa_id: eqEmp, obra_id: eqObra, limit: '2000' }),
       safeGet('ew_obra_faturamentos', { select: '*', empresa_id: eqEmp, obra_id: eqObra, order: 'criado_em.desc', limit: '1000' }),
       safeGet('ew_obra_despesas', { select: '*', empresa_id: eqEmp, obra_id: eqObra, order: 'criado_em.desc', limit: '1000' }),
@@ -207,6 +226,10 @@
       safeGet('ew_fornecedores', { select: 'id,nome,ativo', empresa_id: eqEmp, order: 'nome.asc', limit: '1000' }),
       safeGet('ew_locais_fisicos', { select: 'nome,ativo', empresa_id: eqEmp, order: 'nome.asc', limit: '300' }),
       safeGet('ew_precificacao_revisoes', { select: 'id,versao,aprovado_em', empresa_id: eqEmp, obra_id: eqObra, order: 'versao.desc', limit: '1' }),
+      safeGet('ew_cem_obras_materiais', { select: 'id,tipo,perfil_id,acessorio_id,variacao_id,quantidade_prevista,unidade_prevista', empresa_id: eqEmp, obra_id: eqObra, limit: '5000' }),
+      safeGet('ew_perfis', { select: 'id,codigo,descricao,fabricante,comprimento_comercial_mm', empresa_id: eqEmp, limit: '5000' }),
+      safeGet('ew_acessorios', { select: 'id,codigo,descricao,fabricante,unidade_item', empresa_id: eqEmp, limit: '5000' }),
+      safeGet('ew_materiais_variacoes', { select: 'id,perfil_id,acessorio_id,tipo,cor,acabamento', empresa_id: eqEmp, limit: '5000' }),
     ]);
 
     const fatIds = faturamentos.map(f => f.id).filter(Boolean);
@@ -229,6 +252,10 @@
       fornecedores,
       locais,
       precificacaoItens,
+      materiaisObra,
+      perfis,
+      acessorios,
+      variacoes,
     };
   }
 
@@ -259,6 +286,10 @@
       romaneios: d.romaneios || [],
       romaneioItens: d.romaneioItens || [],
       fornecedores: d.fornecedores || [],
+      materiaisObra: d.materiaisObra || [],
+      perfis: d.perfis || [],
+      acessorios: d.acessorios || [],
+      variacoes: d.variacoes || [],
     };
   }
 
@@ -519,8 +550,48 @@
       tabBody = renderTabDiagnostico(diag);
     }
 
+    const etapaNum = state.confirmacao
+      ? 5
+      : !state.tab
+        ? 1
+        : state.etapaValidada
+          ? 4
+          : (prontoTipo.bloqueios === 0 ? 3 : 2);
+    const stepperHtml = obraAtual ? `
+      <ol class="omieStepper" aria-label="Etapas da integração OMIE">
+        ${[
+          [1, '1. Obra e método'],
+          [2, '2. Conferência'],
+          [3, '3. Validação'],
+          [4, state.tab === 'api' ? '4. Envio API' : '4. Planilha Excel'],
+          [5, '5. Confirmação'],
+        ].map(([n, lbl]) => `<li class="${etapaNum === n ? 'active' : etapaNum > n ? 'done' : ''}">${esc(lbl)}</li>`).join('')}
+      </ol>
+    ` : '';
+
+    const procHtml = state.processo ? `
+      <div id="omieProcessBar" class="omieProcessBar ${state.processo.erro ? 'err' : 'busy'}" role="status" aria-live="polite">
+        <div class="omieProcessText">
+          ${state.processo.ativo ? '<span class="omieSpinner" aria-hidden="true"></span>' : ''}
+          <div>
+            <strong>${esc(state.processo.etapa || 'Processando…')}</strong>
+            ${state.processo.erro ? `<p class="hint" style="margin:4px 0 0;color:#8e1f1c">${esc(state.processo.erro)}</p>` : '<p class="hint" style="margin:2px 0 0">Aguarde a confirmação efetiva (proteção ativa contra travamento e envio duplicado).</p>'}
+          </div>
+        </div>
+        ${state.processo.erro && typeof state.processo.retryFn === 'function' ? '<button type="button" id="omieBtnRetry" class="btn secondary">Tentar novamente</button>' : ''}
+      </div>
+    ` : '';
+
+    const confirmHtml = state.confirmacao ? `
+      <div id="omieConfirmBox" class="omieConfirmBox" role="status" aria-live="polite">
+        <strong>${esc(state.confirmacao.titulo)}</strong>
+        <p style="margin:4px 0 0">${esc(state.confirmacao.detalhe)}</p>
+      </div>
+    ` : '';
+
     root.innerHTML = `
       <div class="panel">
+        ${stepperHtml}
         <div class="omieHeaderBar">
           <div>
             <label for="omieObraSelect">Obra</label>
@@ -548,19 +619,29 @@
             <button type="button" class="omieTab ${state.tab === 'diagnostico' ? 'active' : ''}" data-omie-tab="diagnostico">Diagnóstico e histórico</button>
           </div>
         </details>
+        ${procHtml}
+        ${confirmHtml}
         <p id="omieFeedback" class="feedback" role="status" aria-live="polite"></p>
       </div>
       ${tabBody}
     `;
 
+    el('omieBtnRetry')?.addEventListener('click', () => {
+      const fn = state.processo?.retryFn;
+      if (typeof fn === 'function') void fn();
+    });
     el('omieObraSelect')?.addEventListener('change', e => {
       state.obraId = e.target.value;
       state.tab = null;
+      state.etapaValidada = false;
+      state.confirmacao = null;
       void carregarObraSelecionada();
     });
     el('omieTipoSelect')?.addEventListener('change', e => {
       state.tipoId = e.target.value;
       state.tab = null;
+      state.etapaValidada = false;
+      state.confirmacao = null;
       state.templateAtual = state.companyId ? loadTemplateMem(state.companyId, state.tipoId) : null;
       recalcularAnalise();
       render();
@@ -569,11 +650,14 @@
       btn.addEventListener('click', () => {
         const tab = btn.getAttribute('data-omie-tab');
         state.tab = state.tab === tab ? null : tab;
+        state.etapaValidada = false;
+        state.confirmacao = null;
         render();
       });
     });
 
     bindTabEvents();
+    bindFormatadoresBR();
     organizarCamposPendentes();
   }
 
@@ -656,7 +740,7 @@
           <div class="omieGrid2">
             <div>
               <label>CNPJ / CPF do Cliente (somente memória) *</label>
-              <input name="cliente_cnpj_cpf" value="${esc(od.cliente_cnpj_cpf || '')}" placeholder="00.000.000/0001-00">
+              <input name="cliente_cnpj_cpf" data-fmt="cpfcnpj" inputmode="numeric" value="${esc(state.core?.formatarCpfCnpj ? state.core.formatarCpfCnpj(od.cliente_cnpj_cpf || '') : (od.cliente_cnpj_cpf || ''))}" placeholder="00.000.000/0001-00">
             </div>
             <div>
               <label>Razão Social / Nome do Cliente</label>
@@ -681,14 +765,32 @@
             ${camposOsExtras}
           </div>
           <div class="omieActions">
-            <button type="submit" class="btn secondary">Conferir e aplicar dados</button>
+            <button type="submit" class="btn secondary">Conferir e seguir para próxima etapa</button>
           </div>
         </form>
       </div>
 
-      <div class="panel">
+      <div class="panel" id="omieGerarPlanilhaPanel">
         <h3>Gerar planilha</h3>
-        <p class="hint">Use o modelo oficial do OMIE para manter o formato de importação.</p>
+        <p class="hint">Use o modelo oficial do OMIE para manter o formato de importação. O OMIE exige arquivos separados por tipo de cadastro/operação (Clientes, Produtos com esquadrias/perfis/acessórios, Ordens de Serviço, Pedidos, Remessas, Contas a Receber e Contas a Pagar).</p>
+        ${state.core?.resumirPacotePlanilhasOmie ? `
+          <details class="omieDisclosure" style="margin-bottom:10px">
+            <summary>Ver arquivos separados exigidos pelo OMIE para esta obra (${state.core.montarMateriaisNecessariosObra(contextoAtual()).length} item(ns) técnicos entre esquadrias, perfis e acessórios)</summary>
+            <div class="omiePreviewWrap" style="margin-top:8px">
+              <table class="omieTable">
+                <thead><tr><th>Modelo oficial OMIE</th><th>Linhas</th><th>Prontidão</th><th>Ação</th></tr></thead>
+                <tbody>
+                  ${state.core.resumirPacotePlanilhasOmie(contextoAtual()).map(p => `<tr>
+                    <td><strong>${esc(p.titulo)}</strong></td>
+                    <td>${p.linhas}</td>
+                    <td><span class="omieBadge ${p.pronto ? 'ok' : 'warn'}">${p.pronto ? 'Pronto' : `${p.bloqueios} pendência(s)`}</span></td>
+                    <td><button type="button" class="btn secondary" data-omie-switch-tipo="${esc(p.tipoId)}" ${p.tipoId === state.tipoId ? 'disabled' : ''}>${p.tipoId === state.tipoId ? 'Selecionado' : 'Selecionar'}</button></td>
+                  </tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        ` : ''}
         <div class="omieUploadBox">
           ${tpl ? `
             <div>
@@ -1060,28 +1162,65 @@
     }
   }
 
+  function bindFormatadoresBR() {
+    const core = state.core;
+    if (!core) return;
+    const root = el('omieContent');
+    if (!root) return;
+    root.querySelectorAll('input[name="cliente_cnpj_cpf"], input[data-field="cnpj_cpf"], input[data-fmt="cpfcnpj"]').forEach(inp => {
+      inp.addEventListener('blur', () => { if (inp.value.trim()) inp.value = core.formatarCpfCnpj(inp.value); });
+    });
+    root.querySelectorAll('input[name="cliente_cep"], input[data-fmt="cep"]').forEach(inp => {
+      inp.addEventListener('blur', () => { if (inp.value.trim()) inp.value = core.formatarCep(inp.value); });
+    });
+    root.querySelectorAll('input[name="cliente_telefone"], input[data-fmt="tel"]').forEach(inp => {
+      inp.addEventListener('blur', () => { if (inp.value.trim()) inp.value = core.formatarTelefoneBR(inp.value); });
+    });
+    root.querySelectorAll('[data-omie-switch-tipo]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const nextTipo = btn.getAttribute('data-omie-switch-tipo');
+        if (!nextTipo) return;
+        state.tipoId = nextTipo;
+        state.etapaValidada = false;
+        state.confirmacao = null;
+        state.templateAtual = state.companyId ? loadTemplateMem(state.companyId, state.tipoId) : null;
+        recalcularAnalise();
+        render();
+      });
+    });
+  }
+
   async function consultarDemoReal() {
     if (!podeConsultarDemoReal() || state.syncBusy || !state.companyId) return;
     const empresa = state.companyId;
     state.syncBusy = true;
+    state.confirmacao = null;
+    state.processo = { ativo: true, etapa: 'Consultando aplicativo OMIE de demonstração (somente leitura)…', erro: null, retryFn: consultarDemoReal };
     render();
     let msg, erro = false;
     try {
-      await ensureSession();
+      await comTimeout(ensureSession(), 10000, 'Validação de sessão EWGEST');
       if (!podeConsultarDemoReal() || state.companyId !== empresa || !session?.access_token) throw Error('Acesse novamente a empresa.');
-      const resp = await fetch(API_BASE + '/functions/v1/ewgest-omie-consulta', {
+      const resp = await comTimeout(fetch(API_BASE + '/functions/v1/ewgest-omie-consulta', {
         method: 'POST', cache: 'no-store',
         headers: {'Content-Type': 'application/json', Accept: 'application/json', apikey: PUBLIC_KEY, Authorization: 'Bearer ' + session.access_token},
         body: JSON.stringify({empresa_id: empresa}),
-        signal: AbortSignal.timeout(28000),
-      });
-      const result = await resp.json();
+        signal: AbortSignal.timeout(25000),
+      }), 26000, 'Consulta ao aplicativo OMIE de demonstração');
+      let result = {};
+      try { result = await resp.json(); } catch { result = {}; }
       if (!resp.ok || result.ok !== true || result.consulta_real !== true || !Number.isSafeInteger(result.total_registros) ||
-          result.total_registros < 0 || !Number.isSafeInteger(result.latencia_ms)) throw Error('Consulta real indisponível ou não autorizada. Verifique a configuração do OMIE de demonstração.');
+          result.total_registros < 0 || !Number.isSafeInteger(result.latencia_ms)) {
+        const serverMsg = typeof result?.error === 'string' && result.error.length <= 220 ? result.error : '';
+        throw Error(serverMsg || 'Consulta real indisponível ou não autorizada. Verifique a configuração do OMIE de demonstração.');
+      }
       msg = 'Consulta REAL ao OMIE de demonstração: ' + result.total_registros + ' cadastro(s), ' + result.latencia_ms + ' ms. Somente leitura; nenhum registro alterado.';
-    } catch {
+      state.processo = null;
+      state.confirmacao = { titulo: 'Consulta ao OMIE confirmada', detalhe: msg, timestamp: new Date().toISOString() };
+    } catch (err) {
       erro = true;
-      msg = 'Não foi possível consultar o OMIE de demonstração. Confira a conexão e a autorização da empresa.';
+      msg = state.apiCore ? state.apiCore.traduzirErroOmie(err) : (err?.message || 'Não foi possível consultar o OMIE de demonstração. Confira a conexão e a autorização da empresa.');
+      state.processo = { ativo: false, etapa: 'Falha na consulta ao OMIE de demonstração', erro: msg, retryFn: consultarDemoReal };
     } finally {
       state.syncBusy = false;
       if (state.companyId === empresa) {
@@ -1238,10 +1377,25 @@
       e.preventDefault();
       const fd = new FormData(e.target);
       const patch = {};
-      for (const [k, v] of fd.entries()) patch[k] = String(v || '').trim();
+      for (const [k, v] of fd.entries()) {
+        const val = String(v || '').trim();
+        patch[k] = k === 'os_valor_unitario' && state.core?.parseMoedaBR && val
+          ? String(state.core.parseMoedaBR(val))
+          : val;
+      }
       atualizarDadosSessaoEmMemoria(patch);
+      state.etapaValidada = true;
+      state.confirmacao = null;
       render();
-      setFeedback('Preenchimento manual aplicado somente na memória desta sessão (não salvo em banco nem no navegador).');
+      const pends = state.diagnostico?.prontoPorTipo?.[state.tipoId]?.bloqueios || 0;
+      setFeedback(
+        pends === 0
+          ? 'Preenchimento manual aplicado somente na memória desta sessão. Prossiga para a próxima etapa.'
+          : `Preenchimento manual aplicado somente na memória desta sessão (${pends} pendência(s) restante(s) para este modelo).`
+      );
+      if (pends === 0) {
+        el('omieGerarPlanilhaPanel')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+      }
     });
 
     el('omieTemplateInput')?.addEventListener('change', async e => {
@@ -1270,46 +1424,81 @@
     });
 
     el('omieBtnGerarOficial')?.addEventListener('click', async () => {
+      if (state.exportBusy) return;
+      state.exportBusy = true;
+      state.confirmacao = null;
+      state.processo = { ativo: true, etapa: 'Gerando planilha oficial OMIE preservando estrutura original…', erro: null, retryFn: null };
+      render();
       try {
         if (!podeExportar()) throw Error('Sem permissão para exportar planilhas OMIE.');
         if (!state.templateAtual?.bytes) throw Error('Carregue primeiro a planilha modelo oficial baixada do OMIE.');
         if (!state.diagnostico?.prontoPorTipo?.[state.tipoId]?.pronto) throw Error('Complete os dados obrigatórios antes de gerar a planilha.');
         const obra = obrasDisponiveis().find(w => w.id === state.obraId) || {};
         const linhasSnapshot = [...state.linhasPrevias];
-        const out = await state.core.injetarNoModeloOmie(state.templateAtual.bytes, state.tipoId, linhasSnapshot);
+        const out = await comTimeout(
+          state.core.injetarNoModeloOmie(state.templateAtual.bytes, state.tipoId, linhasSnapshot),
+          20000,
+          'Injeção no modelo oficial OMIE'
+        );
         const baseName = state.tipoId === 'ordem_servico'
           ? `Omie_Ordens_Servico_v1_3_2_${String(obra.codigo || obra.nome || 'obra').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 32)}.xlsx`
           : `OMIE_${state.tipoId}_${String(obra.codigo || obra.nome || 'obra').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 32)}.xlsx`;
         baixarBlob(out.blob, baseName);
         await registrarLogExportacao('modelo_oficial', baseName, linhasSnapshot);
         descartarDadosSensiveisMemoria();
+        state.processo = null;
+        state.etapaValidada = false;
+        const msgOk = `Planilha "${baseName}" gerada com ${out.report.linhasInjetadas} linha(s) preservando 100% da estrutura original do OMIE. Dados sensíveis descartados automaticamente da memória.`;
+        state.confirmacao = { titulo: 'Exportação confirmada', detalhe: msgOk, timestamp: new Date().toISOString() };
+        state.exportBusy = false;
         render();
-        setFeedback(`Planilha "${baseName}" gerada com ${out.report.linhasInjetadas} linha(s) preservando 100% da estrutura original do OMIE. Dados sensíveis descartados automaticamente da memória.`);
+        setFeedback(msgOk);
       } catch (err) {
-        setFeedback(err.message || String(err), true);
+        state.exportBusy = false;
+        const msgErr = err.message || String(err);
+        state.processo = { ativo: false, etapa: 'Falha ao gerar planilha oficial OMIE', erro: msgErr, retryFn: null };
+        render();
+        setFeedback(msgErr, true);
       }
     });
 
     el('omieBtnGerarConferencia')?.addEventListener('click', async () => {
+      if (state.exportBusy) return;
+      state.exportBusy = true;
+      state.confirmacao = null;
+      state.processo = { ativo: true, etapa: 'Gerando planilha de conferência completa da obra (esquadrias, perfis e acessórios)…', erro: null, retryFn: null };
+      render();
       try {
         if (!podeExportar()) throw Error('Sem permissão para exportar planilhas OMIE.');
-        const obra = obrasDisponiveis().find(w => w.id === state.obraId) || {};
+        const ctx = contextoAtual();
+        const obra = ctx.obra || {};
         const linhasSnapshot = [...state.linhasPrevias];
+        const materiaisDet = state.core.montarMateriaisNecessariosObra ? state.core.montarMateriaisNecessariosObra(ctx) : [];
         const blob = state.core.gerarPlanilhaConferenciaOmie(
           state.tipoId,
           { empresa: currentCompany?.nome || '', obra: obra.nome || '' },
           linhasSnapshot,
           state.diagnostico?.pendencias || [],
-          state.equivalencias || []
+          state.equivalencias || [],
+          materiaisDet
         );
         const nome = `EWGEST_OMIE_Conferencia_${state.tipoId}_${String(obra.codigo || obra.nome || 'obra').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 32)}.xlsx`;
         baixarBlob(blob, nome);
         await registrarLogExportacao('conferencia', nome, linhasSnapshot);
         descartarDadosSensiveisMemoria();
+        state.processo = null;
+        state.etapaValidada = false;
+        const msgOk = `Planilha de conferência "${nome}" gerada (${linhasSnapshot.length} linha(s) OMIE · ${materiaisDet.length} item(ns) técnicos). Dados sensíveis descartados automaticamente da memória.`;
+        state.confirmacao = { titulo: 'Planilha de conferência confirmada', detalhe: msgOk, timestamp: new Date().toISOString() };
+        state.exportBusy = false;
         render();
-        setFeedback(`Planilha de conferência "${nome}" gerada. Dados sensíveis descartados automaticamente da memória.`);
+        setFeedback(msgOk);
       } catch (err) {
-        setFeedback(err.message || String(err), true);
+        state.exportBusy = false;
+        const msgErr = err.message || String(err);
+        state.processo = { ativo: false, etapa: 'Falha ao gerar planilha de conferência', erro: msgErr, retryFn: null };
+        render();
+        setFeedback(msgErr, true);
       }
     });
 
@@ -1408,6 +1597,7 @@
     const seq = ++state.seq;
     if (!state.companyId || !state.obraId) {
       state.carregando = false;
+      state.processo = null;
       state.obraData = null;
       state.diagnostico = null;
       state.linhasPrevias = [];
@@ -1415,19 +1605,24 @@
       return;
     }
     state.carregando = true;
+    state.processo = { ativo: true, etapa: 'Carregando dados técnicos, esquadrias, perfis e acessórios da obra…', erro: null, retryFn: carregarObraSelecionada };
     render();
     try {
-      await Promise.all([
+      await comTimeout(Promise.all([
         carregarConfigTecnica(state.companyId, state.obraId),
         carregarStatusApi(state.companyId, state.obraId),
-      ]);
-      const data = await carregarDadosObra(state.companyId, state.obraId);
+      ]), 15000, 'Consulta de parâmetros técnicos');
+      const data = await comTimeout(carregarDadosObra(state.companyId, state.obraId), 20000, 'Carga de dados e materiais da obra');
       if (seq !== state.seq) return;
       state.obraData = data;
       state.templateAtual = loadTemplateMem(state.companyId, state.tipoId);
+      state.processo = null;
       recalcularAnalise();
     } catch (err) {
-      setFeedback(err.message || String(err), true);
+      if (seq !== state.seq) return;
+      const msg = err.message || String(err);
+      state.processo = { ativo: false, etapa: 'Falha ao carregar dados da obra', erro: msg, retryFn: carregarObraSelecionada };
+      setFeedback(msg, true);
     } finally {
       if (seq === state.seq) {
         state.carregando = false;

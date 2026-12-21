@@ -74,3 +74,14 @@
 #omieContent #omieFeedback.err{color:#a12626;background:#fceaea;padding:10px 12px;border-radius:8px}
 #omieContent .omieConnStrip .hint{margin:4px 0 0}
 @media(max-width:640px){#omieContent .omieMainTabs{grid-template-columns:1fr}}
+
+.omieStepper{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-wrap:wrap;gap:6px}
+.omieStepper li{font-size:.8rem;font-weight:600;padding:5px 10px;border-radius:999px;border:1px solid rgba(120,145,170,.3);opacity:.72}
+.omieStepper li.active{background:#16354c;color:#fff;border-color:#16354c;opacity:1}
+.omieStepper li.done{background:#daf3e4;color:#115e37;border-color:#9dd8b6;opacity:1}
+.omieProcessBar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:10px;margin:10px 0;border:1px solid #bfdbfe;background:#eff6ff}
+.omieProcessBar.err{border-color:#f5c2c0;background:#fef2f2}
+.omieProcessText{display:flex;align-items:center;gap:10px}
+.omieSpinner{width:16px;height:16px;border-radius:50%;border:2px solid #93c5fd;border-top-color:#16354c;animation:omieSpin .8s linear infinite;flex:0 0 auto}
+@keyframes omieSpin{to{transform:rotate(360deg)}}
+.omieConfirmBox{border:1px solid #9dd8b6;background:#ecfdf5;color:#065f46;border-radius:10px;padding:10px 12px;margin:10px 0;font-size:.9rem}

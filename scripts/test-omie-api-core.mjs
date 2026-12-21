@@ -151,3 +151,37 @@ assert.ok(!edgeCode.includes('Access-Control-Allow-Origin\': \'*\''), 'CORS jama
 assert.ok(edgeCode.includes("OMIE_LIBERAR_PRODUCAO") && edgeCode.includes('bloqueado_integridade'), 'Modo produção deve ficar bloqueado até liberação explícita (alerta de integridade)');
 
 console.log('OK: test-omie-api-core validou builders oficiais OMIE, hard-guards fiscais, reconciliação anti-duplicidade, simulação completa e segurança da Edge Function.');
+
+// 10. Builder de produtos (/geral/produtos/) e recuperação segura de operações parcialmente concluídas
+import { buildPayloadProdutoOmie, executarFluxoComRecuperacao } from '../assets/omie-api-core.mjs';
+
+const prodInc = buildPayloadProdutoOmie({ codigo: 'SU-001', descricao: 'Marco Suprema', unidade: 'BARRA', ncm: '76042100', valor_unitario: 120.5 }, {});
+assert.equal(prodInc.endpoint, '/geral/produtos/');
+assert.equal(prodInc.call, 'IncluirProduto');
+const prodAlt = buildPayloadProdutoOmie({ codigo: 'SU-001', descricao: 'Marco Suprema', unidade: 'BARRA' }, {}, { omie_id: 7788, codigo_integracao: 'EWGEST-PROD-SU-001' });
+assert.equal(prodAlt.call, 'AlterarProduto');
+assert.equal(prodAlt.param.codigo_produto, 7788);
+
+let tentativas = 0;
+const etapas = [
+  { id: 'cliente', label: 'Cliente' },
+  { id: 'projeto', label: 'Projeto' },
+  { id: 'os', label: 'OS' },
+];
+const exec1 = await executarFluxoComRecuperacao(etapas, async e => {
+  tentativas++;
+  if (e.id === 'projeto') throw new Error('TimeoutError: temporário');
+  return e.id;
+});
+assert.equal(exec1.ok, false);
+assert.equal(exec1.parcial, true);
+assert.deepEqual(exec1.concluidas, ['cliente']);
+
+const executadasRetomada = [];
+const exec2 = await executarFluxoComRecuperacao(etapas, async e => {
+  executadasRetomada.push(e.id);
+  return e.id;
+}, exec1.concluidas);
+assert.equal(exec2.ok, true);
+assert.deepEqual(executadasRetomada, ['projeto', 'os'], 'Retomada deve pular etapa já concluída (cliente) sem duplicar');
+console.log('OK: buildPayloadProdutoOmie e recuperação segura de operações parciais validados.');

@@ -200,8 +200,10 @@ function translateOmieError(bodyOrErr: Record<string, unknown> | Error): string 
   const txt = bodyOrErr instanceof Error
     ? bodyOrErr.message
     : `${bodyOrErr.faultcode || ''} ${bodyOrErr.faultstring || bodyOrErr.message || ''}`;
+  if (/AbortError|TimeoutError|timed out/i.test(txt)) return 'Tempo limite excedido ao aguardar resposta do OMIE. Tente novamente.';
   if (/Client-101|APP_KEY|APP_SECRET|autentica/i.test(txt)) return 'Credenciais OMIE inválidas ou revogadas.';
   if (/Client-8020|429|limite|consumo/i.test(txt)) return 'Limite de chamadas da API OMIE atingido temporariamente (aguarde 60s).';
+  if (/n[aã]o existem registros/i.test(txt)) return 'Nenhum registro encontrado no OMIE para os filtros informados.';
   if (/Client-5113|duplicad|j[aá]\s+cadastrad/i.test(txt)) return 'Registro já existente no OMIE (duplicidade bloqueada).';
   return txt.trim() || 'Erro na chamada à API do OMIE.';
 }
@@ -240,6 +242,11 @@ async function callOmieApi(
     let json: Record<string, unknown> = {};
     try { json = text ? JSON.parse(text) : {}; } catch { json = { faultstring: text.slice(0, 300) }; }
     const latency = Date.now() - t0;
+    // Em listagens/pesquisas, Client-5113 ("Não existem registros para a página") significa lista vazia válida
+    const isListCall = /^(Listar|Pesquisar)/i.test(call);
+    if (isListCall && /Client-5113/i.test(String(json.faultcode || '')) && /n[aã]o existem registros/i.test(String(json.faultstring || ''))) {
+      return { data: { total_de_registros: 0, registros: 0 }, latency };
+    }
     if (!resp.ok || json.faultcode || json.faultstring) {
       throw new Error(translateOmieError(json));
     }

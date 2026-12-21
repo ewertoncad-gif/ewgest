@@ -172,8 +172,12 @@ try {
   });
   await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('Planilha complementar carregada somente em memória'));
 
-  // 4. Preenchimento manual na exportação (somente em memória)
-  await page.fill('#omieExportManualForm input[name="cliente_cnpj_cpf"]', '12.345.678/0001-99');
+  // 4. Preenchimento manual na exportação (somente em memória) + stepper 5 etapas + formatação BR
+  assert.equal(await page.locator('.omieStepper li').count(), 5, 'Stepper deve exibir as 5 etapas do fluxo');
+  assert.equal((await page.locator('#omieExportManualForm button[type="submit"]').textContent())?.trim(), 'Conferir e seguir para próxima etapa');
+  await page.fill('#omieExportManualForm input[name="cliente_cnpj_cpf"]', '12345678000199');
+  await page.locator('#omieExportManualForm input[name="cliente_cnpj_cpf"]').blur();
+  assert.equal(await page.locator('#omieExportManualForm input[name="cliente_cnpj_cpf"]').inputValue(), '12.345.678/0001-99', 'CNPJ deve ser padronizado no formato BR ao sair do campo');
   await page.fill('#omieExportManualForm input[name="omie_conta_corrente"]', 'Caixinha');
   await page.fill('#omieExportManualForm input[name="omie_categoria_servico"]', 'Clientes - Serviços Prestados');
   // A tributação já preenchida pela planilha complementar fica recolhida.
@@ -199,6 +203,7 @@ try {
     page.click('#omieBtnGerarOficial'),
   ]);
   assert.ok(dlOs.suggestedFilename().startsWith('Omie_Ordens_Servico_v1_3_2_'));
+  await page.waitForFunction(() => document.getElementById('omieConfirmBox')?.textContent?.includes('Exportação confirmada'));
   const osStream = await dlOs.createReadStream();
   const osChunks = [];
   for await (const c of osStream) osChunks.push(c);

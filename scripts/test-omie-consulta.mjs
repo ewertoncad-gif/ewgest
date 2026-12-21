@@ -49,3 +49,22 @@ assert.equal(await authorizeTrialCaller(fake({nivel:2,flags:{'niveis.gerenciar':
 assert.equal(await authorizeTrialCaller(fake(null,{message:'sessao invalida'}),hdr,empresa),false);
 assert.equal(await authorizeTrialCaller(fake(null,null,null,{message:'jwt invalido'}),hdr,empresa),false);
 console.log('OK: autenticação e autorização via RPC existente, nível 01 e flags.');
+
+// Teste específico: aplicativo OMIE de demonstração vazio (0 clientes) retorna HTTP 500 + Client-5113
+{
+  const hVazio = createHandler({
+    getEnv: k => ({ OMIE_DEMO_EMPRESA_ID: '11111111-1111-4111-8111-111111111111', OMIE_APP_KEY_GVG_HOMOLOG: 'k', OMIE_APP_SECRET_GVG_HOMOLOG: 's' })[k],
+    authorize: async () => true,
+    fetchImpl: async () => new Response(JSON.stringify({ faultcode: 'SOAP-ENV:Client-5113', faultstring: 'ERROR: Não existem registros para a página [1]!' }), { status: 500 }),
+  });
+  const res = await hVazio(new Request('https://x.supabase.co/functions/v1/ewgest-omie-consulta', {
+    method: 'POST',
+    headers: { origin: 'https://ewgest.com.br', authorization: 'Bearer tok-valido-123456', 'content-type': 'application/json' },
+    body: JSON.stringify({ empresa_id: '11111111-1111-4111-8111-111111111111' }),
+  }));
+  const body = await res.json();
+  assert.equal(res.status, 200, 'Client-5113 de página vazia deve retornar 200 com 0 registros');
+  assert.equal(body.ok, true);
+  assert.equal(body.total_registros, 0);
+  console.log('OK: Client-5113 (aplicativo OMIE vazio) tratado como 0 registros com sucesso.');
+}

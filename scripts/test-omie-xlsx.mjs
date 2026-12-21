@@ -338,3 +338,51 @@ await assert.rejects(
 );
 
 console.log('OK: test-omie-xlsx validou 7 layouts OMIE (incluindo Omie_Ordens_Servico_v1_3_2.xlsx com A5 vazia -> B6 e BF6), Planilha Complementar Simplificada, unicidade financeira, proteção/abas ocultas preservadas, anti-macro e planilha de conferência.');
+
+// 9. Formatadores BR, materiais necessários (esquadrias + perfis + acessórios) e pacote separado OMIE
+import {
+  formatarCpfCnpj,
+  formatarCep,
+  formatarTelefoneBR,
+  formatarMoedaBR,
+  parseMoedaBR,
+  montarMateriaisNecessariosObra,
+  resumirPacotePlanilhasOmie,
+} from '../assets/omie-xlsx.mjs';
+
+assert.equal(formatarCpfCnpj('12345678000199'), '12.345.678/0001-99');
+assert.equal(formatarCpfCnpj('12345678901'), '123.456.789-01');
+assert.equal(formatarCep('50010000'), '50010-000');
+assert.equal(formatarTelefoneBR('81999887766'), '(81) 99988-7766');
+assert.equal(parseMoedaBR('R$ 1.234,56'), 1234.56);
+assert.equal(formatarMoedaBR(1234.56), '1.234,56');
+
+const ctxMateriais = {
+  ...ctxCompleto,
+  materiaisObra: [
+    { tipo: 'perfil', perfil_id: 'p1', variacao_id: 'v1', quantidade_prevista: 18, unidade_prevista: 'BARRA' },
+    { tipo: 'acessorio', acessorio_id: 'a1', variacao_id: 'v2', quantidade_prevista: 40, unidade_prevista: 'UN' },
+  ],
+  perfis: [{ id: 'p1', codigo: 'SU-001', descricao: 'Marco Suprema', fabricante: 'Hydro', comprimento_comercial_mm: 6000 }],
+  acessorios: [{ id: 'a1', codigo: 'ROLD-10', descricao: 'Roldana dupla', fabricante: 'Udinese', unidade_item: 'UN' }],
+  variacoes: [
+    { id: 'v1', perfil_id: 'p1', tipo: 'perfil', cor: 'PRETO' },
+    { id: 'v2', acessorio_id: 'a1', tipo: 'acessorio', acabamento: 'INOX' },
+  ],
+};
+const matList = montarMateriaisNecessariosObra(ctxMateriais);
+assert.ok(matList.some(m => m.grupo === 'Esquadria'), 'Materiais devem incluir esquadrias');
+assert.ok(matList.some(m => m.grupo === 'Perfil de Alumínio' && m.codigo.includes('SU-001') && m.quantidade === 18), 'Materiais devem incluir perfis de alumínio');
+assert.ok(matList.some(m => m.grupo === 'Acessório' && m.codigo.includes('ROLD-10') && m.quantidade === 40), 'Materiais devem incluir acessórios');
+
+const prodComMateriais = montarLinhasOmie('produtos', ctxMateriais);
+assert.ok(prodComMateriais.some(p => p.codigo.includes('SU-001') && p.ncm === '76042100'), 'Produtos OMIE deve incluir perfis de alumínio');
+assert.ok(prodComMateriais.some(p => p.codigo.includes('ROLD-10') && p.ncm === '83024100'), 'Produtos OMIE deve incluir acessórios');
+
+const confComMat = gerarPlanilhaConferenciaOmie('produtos', { empresa: 'GVG', obra: 'Essence' }, prodComMateriais, [], [], matList);
+const confMatFiles = await unzipAll(new Uint8Array(await confComMat.arrayBuffer()));
+assert.ok(new TextDecoder().decode(confMatFiles.get('xl/workbook.xml')).includes('Materiais_Necessarios'), 'Conferência deve incluir aba Materiais_Necessarios');
+
+const pacote = resumirPacotePlanilhasOmie(ctxMateriais);
+assert.equal(pacote.length, 7, 'Pacote deve listar todos os 7 modelos separados oficiais OMIE');
+console.log('OK: formatadores BR, perfis/acessórios/materiais necessários, aba Materiais_Necessarios e pacote separado validados.');

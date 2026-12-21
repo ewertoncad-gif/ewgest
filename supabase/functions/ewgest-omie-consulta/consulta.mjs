@@ -7,7 +7,9 @@ const uuid = v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}
 export function createHandler({ getEnv, authorize, fetchImpl = fetch }) {
   return async req => {
     const origin = req.headers.get('origin');
-    const allowed = ORIGINS.has(origin);
+    const allowPreview = String(getEnv('OMIE_ALLOW_PREVIEW_ORIGINS') || '').toLowerCase() === 'true';
+    const isPreviewOrigin = allowPreview && typeof origin === 'string' && /^https:\/\/[a-z0-9-]+\.ewgest\.pages\.dev$/i.test(origin);
+    const allowed = ORIGINS.has(origin) || isPreviewOrigin;
     const headers = {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store, private',
@@ -44,8 +46,15 @@ export function createHandler({ getEnv, authorize, fetchImpl = fetch }) {
           param: [{pagina: 1, registros_por_pagina: 50, apenas_importado_api: 'N'}]}),
         signal: AbortSignal.timeout(20000),
       });
+      let data = null;
+      try { data = await resp.json(); } catch { data = null; }
+      // Regra oficial da API OMIE: quando o aplicativo teste está vazio (0 clientes),
+      // ListarClientes retorna HTTP 500 com faultcode Client-5113 ("Não existem registros para a página").
+      if (data && /Client-5113/i.test(String(data.faultcode || '')) && /n[aã]o existem registros/i.test(String(data.faultstring || ''))) {
+        return reply(200, {ok: true, consulta_real: true, modo: 'somente_leitura', total_registros: 0,
+          registros_retornados: 0, latencia_ms: Date.now() - started});
+      }
       if (!resp.ok) return reply(502, {error: 'O OMIE recusou a consulta. Verifique as credenciais e tente novamente.'});
-      const data = await resp.json();
       if (!data || data.faultcode || data.faultstring ||
           !Number.isSafeInteger(data.total_de_registros) || data.total_de_registros < 0 ||
           !Number.isSafeInteger(data.registros) || data.registros < 0 ||

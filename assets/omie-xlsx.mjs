@@ -207,6 +207,51 @@ export function arredondar2(n) {
   return Number.isFinite(v) ? Math.round(v * 100) / 100 : 0;
 }
 
+export function formatarCpfCnpj(v) {
+  const d = normalizarDocumento(v).slice(0, 14);
+  if (!d) return '';
+  if (d.length <= 11) {
+    if (d.length <= 3) return d;
+    if (d.length <= 6) return `${d.slice(0, 3)}.${d.slice(3)}`;
+    if (d.length <= 9) return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6)}`;
+    return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9, 11)}`;
+  }
+  if (d.length <= 12) return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8)}`;
+  return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12, 14)}`;
+}
+
+export function formatarCep(v) {
+  const d = normalizarDocumento(v).slice(0, 8);
+  if (d.length <= 5) return d;
+  return `${d.slice(0, 5)}-${d.slice(5, 8)}`;
+}
+
+export function formatarTelefoneBR(v) {
+  const d = normalizarDocumento(v).slice(0, 11);
+  if (!d) return '';
+  if (d.length <= 2) return `(${d}`;
+  if (d.length <= 6) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
+  if (d.length <= 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
+  return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7, 11)}`;
+}
+
+export function parseMoedaBR(v) {
+  if (typeof v === 'number') return Number.isFinite(v) ? arredondar2(v) : 0;
+  const s = String(v ?? '').trim().replace(/[R$\s]/g, '');
+  if (!s) return 0;
+  const normalized = s.includes(',')
+    ? s.replace(/\./g, '').replace(',', '.')
+    : s;
+  const n = Number(normalized);
+  return Number.isFinite(n) ? arredondar2(n) : 0;
+}
+
+export function formatarMoedaBR(v, comSimbolo = false) {
+  const n = parseMoedaBR(v);
+  const txt = n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return comSimbolo ? `R$ ${txt}` : txt;
+}
+
 function xmlEscape(s) {
   return String(s ?? '')
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
@@ -664,7 +709,7 @@ function buildSimpleSheetXml(headers, rows, typesByCol = []) {
   return `<worksheet xmlns="${NS}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" state="frozen"/></sheetView></sheetViews><cols>${cols}</cols><sheetData>${headerXml}${bodyXml}</sheetData></worksheet>`;
 }
 
-export function gerarPlanilhaConferenciaOmie(tipoId, meta, rows, pendencias = [], equivalencias = []) {
+export function gerarPlanilhaConferenciaOmie(tipoId, meta, rows, pendencias = [], equivalencias = [], materiaisDetalhe = []) {
   const def = OMIE_TIPOS[tipoId];
   if (!def) throw Error('Tipo de planilha OMIE desconhecido.');
   const headers = def.campos.map(c => c.label + (c.obrigatorio ? ' *' : ''));
@@ -686,6 +731,7 @@ export function gerarPlanilhaConferenciaOmie(tipoId, meta, rows, pendencias = []
           ['Empresa', meta.empresa || ''],
           ['Obra', meta.obra || ''],
           ['Linhas geradas', rows.length],
+          ['Materiais/itens técnicos da obra', Array.isArray(materiaisDetalhe) ? materiaisDetalhe.length : 0],
           ['Pendências abertas', pendencias.length],
           ['Gerado em', new Date().toISOString()],
         ],
@@ -709,6 +755,28 @@ export function gerarPlanilhaConferenciaOmie(tipoId, meta, rows, pendencias = []
       ),
     },
   ];
+
+  if (Array.isArray(materiaisDetalhe) && materiaisDetalhe.length) {
+    tabs.push({
+      name: 'Materiais_Necessarios',
+      xml: buildSimpleSheetXml(
+        ['Grupo', 'Código', 'Descrição', 'Cor/Acabamento', 'Fabricante', 'Unidade', 'Quantidade Necessária', 'Valor Unitário (R$)', 'Valor Total (R$)', 'NCM Sugerido'],
+        materiaisDetalhe.map(m => [
+          m.grupo || '',
+          m.codigo || '',
+          m.descricao || '',
+          m.acabamento || '',
+          m.fabricante || '',
+          m.unidade || '',
+          Number(m.quantidade || 0),
+          arredondar2(m.valor_unitario || 0),
+          arredondar2(m.valor_total || 0),
+          m.ncm || '',
+        ]),
+        ['texto', 'texto', 'texto', 'texto', 'texto', 'texto', 'numero', 'moeda', 'moeda', 'texto']
+      ),
+    });
+  }
 
   const files = new Map();
   const rels = tabs.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${REL}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('');
@@ -1147,23 +1215,27 @@ export function montarLinhasOmie(tipoId, ctx) {
 
   if (tipoId === 'produtos') {
     const porCodigo = new Map();
-    for (const esq of esquadrias) {
-      const cod = resolverProduto(esq.codigo, 'fabricacao');
-      if (porCodigo.has(cod)) continue;
-      const eq = buscarEquivalencia(equivalencias, 'tipologia_produto', esq.codigo);
-      const prec = precByEsq.get(esq.id);
-      const qtd = Number(esq.quantidade || 1);
-      const unit = prec && qtd > 0 ? arredondar2((Number(prec.fabricacao_centavos || 0) / 100) / qtd) : 0;
+    const materiaisDet = montarMateriaisNecessariosObra(ctx);
+    for (const item of materiaisDet) {
+      const cod = item.codigo_omie || item.codigo;
+      if (!cod || porCodigo.has(cod)) continue;
       porCodigo.set(cod, {
         codigo: cod,
-        descricao: (eq?.valor_omie || `${esq.codigo} - ${esq.descricao || 'Esquadria de alumínio'}`).slice(0, 120),
-        ncm: (eq?.ncm || ncmPadrao).replace(/\D+/g, '') || ncmPadrao,
-        unidade: eq?.unidade_omie || unidadePadrao,
+        descricao: String(item.descricao || cod).slice(0, 120),
+        ncm: (item.ncm || ncmPadrao).replace(/\D+/g, '') || ncmPadrao,
+        unidade: item.unidade || unidadePadrao,
         local_estoque: localEstoque,
-        tipo_bloco_k: '04 - Produto Acabado',
+        tipo_bloco_k: item.grupo === 'Esquadria' ? '04 - Produto Acabado' : '01 - Matéria-Prima',
         origem: origemPadrao,
-        preco_unitario: unit,
-        observacoes: `Obra ${projeto} · Tipologia EWGEST: ${esq.codigo}`,
+        preco_unitario: arredondar2(item.valor_unitario || 0),
+        observacoes: [
+          `Obra ${projeto}`,
+          `Grupo: ${item.grupo}`,
+          item.acabamento ? `Acabamento: ${item.acabamento}` : '',
+          item.fabricante ? `Fabricante: ${item.fabricante}` : '',
+          `Qtd. necessária: ${item.quantidade} ${item.unidade}`,
+          item.valor_total > 0 ? `Valor total: R$ ${formatarMoedaBR(item.valor_total)}` : '',
+        ].filter(Boolean).join(' · ').slice(0, 240),
       });
     }
     return [...porCodigo.values()];
@@ -1460,4 +1532,106 @@ export async function calcularHashLote(tipoId, obraId, rows) {
     return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 32);
   }
   return crc32(bytes).toString(16).padStart(8, '0');
+}
+
+export function montarMateriaisNecessariosObra(ctx = {}) {
+  const {
+    configEmpresa = {},
+    equivalencias = [],
+    esquadrias = [],
+    precificacaoItens = [],
+    materiaisObra = [],
+    perfis = [],
+    acessorios = [],
+    variacoes = [],
+  } = ctx || {};
+
+  const ncmPadrao = (configEmpresa.ncm_esquadria_padrao || '76101000').replace(/\D+/g, '') || '76101000';
+  const unidadePadrao = (configEmpresa.unidade_padrao || 'UN').trim();
+  const precByEsq = new Map(precificacaoItens.map(p => [p.esquadria_id, p]));
+  const perfById = new Map(perfis.map(p => [p.id, p]));
+  const acesById = new Map(acessorios.map(a => [a.id, a]));
+  const varById = new Map(variacoes.map(v => [v.id, v]));
+
+  const itens = [];
+
+  // 1. Esquadrias da obra (com quantidades, unidades, valores unitários e totais)
+  for (const esq of esquadrias) {
+    const eq = buscarEquivalencia(equivalencias, 'tipologia_produto', esq.codigo);
+    const prec = precByEsq.get(esq.id);
+    const qtd = Number(esq.quantidade || 0);
+    if (qtd <= 0) continue;
+    const totalReais = prec
+      ? arredondar2((Number(prec.fabricacao_centavos || 0) + Number(prec.instalacao_centavos || 0)) / 100)
+      : 0;
+    const unit = qtd > 0 ? arredondar2(totalReais / qtd) : 0;
+    itens.push({
+      grupo: 'Esquadria',
+      codigo: String(esq.codigo || '').trim(),
+      codigo_omie: eq?.codigo_omie || configEmpresa.codigo_produto_fabricacao || String(esq.codigo || 'ESQUADRIA').trim(),
+      descricao: (eq?.valor_omie || `${esq.codigo} - ${esq.descricao || 'Esquadria de alumínio'}`).slice(0, 120),
+      acabamento: esq.localizacao || '',
+      fabricante: '',
+      unidade: eq?.unidade_omie || unidadePadrao,
+      quantidade: qtd,
+      valor_unitario: unit,
+      valor_total: totalReais,
+      ncm: (eq?.ncm || ncmPadrao).replace(/\D+/g, '') || ncmPadrao,
+    });
+  }
+
+  // 2. Perfis de alumínio e acessórios necessários (ew_cem_obras_materiais)
+  const matPorChave = new Map();
+  for (const m of materiaisObra) {
+    const tipo = String(m.tipo || '').toLowerCase();
+    const isPerfil = tipo === 'perfil' || Boolean(m.perfil_id);
+    const base = isPerfil ? perfById.get(m.perfil_id) : acesById.get(m.acessorio_id);
+    const vari = varById.get(m.variacao_id);
+    const codBase = String(base?.codigo || m.codigo || (isPerfil ? 'PERFIL' : 'ACESSORIO')).trim();
+    const acab = String(vari?.cor || vari?.acabamento || m.cor || m.acabamento || '').trim();
+    const codComp = acab ? `${codBase}-${acab.replace(/[^A-Za-z0-9]+/g, '').slice(0, 12)}` : codBase;
+    const qtd = Number(m.quantidade_prevista ?? m.quantidade ?? 0);
+    if (qtd <= 0) continue;
+    const unid = String(m.unidade_prevista || m.unidade || (isPerfil ? 'BARRA' : (base?.unidade_item || 'UN'))).trim().toUpperCase();
+    const key = `${isPerfil ? 'P' : 'A'}|${codComp}|${unid}`;
+    const prev = matPorChave.get(key);
+    if (prev) {
+      prev.quantidade = arredondar2(prev.quantidade + qtd);
+      continue;
+    }
+    const descBase = String(base?.descricao || m.descricao || codBase).trim();
+    const compTxt = isPerfil && base?.comprimento_comercial_mm ? ` (${base.comprimento_comercial_mm}mm)` : '';
+    matPorChave.set(key, {
+      grupo: isPerfil ? 'Perfil de Alumínio' : 'Acessório',
+      codigo: codComp,
+      codigo_omie: codComp,
+      descricao: `${codBase} - ${descBase}${acab ? ' · ' + acab : ''}${compTxt}`.slice(0, 120),
+      acabamento: acab,
+      fabricante: String(base?.fabricante || '').trim(),
+      unidade: unid,
+      quantidade: arredondar2(qtd),
+      valor_unitario: 0,
+      valor_total: 0,
+      ncm: isPerfil ? '76042100' : '83024100',
+    });
+  }
+  itens.push(...matPorChave.values());
+
+  return itens;
+}
+
+export function resumirPacotePlanilhasOmie(ctx = {}) {
+  const diag = analisarProntidaoObra(ctx);
+  return Object.values(OMIE_TIPOS).map(def => {
+    const linhas = montarLinhasOmie(def.id, ctx);
+    const status = diag.prontoPorTipo[def.id] || { pronto: false, bloqueios: 0 };
+    return {
+      tipoId: def.id,
+      titulo: def.titulo,
+      modeloOficial: def.modeloOficial || `Modelo oficial OMIE (${def.id})`,
+      linhas: linhas.length,
+      pronto: status.pronto,
+      bloqueios: status.bloqueios,
+    };
+  });
 }
