@@ -58,6 +58,7 @@ try {
   const context = await browser.newContext({ viewport: { width: 1366, height: 900 } });
   const page = await context.newPage();
   const pageErrors = [];
+  let chamadasEdge = 0;
   page.on('pageerror', e => pageErrors.push(String(e)));
 
   await page.route('https://ewgest.local/**', async route => {
@@ -66,7 +67,10 @@ try {
     if (url.pathname === '/assets/omie-integracao.css') return route.fulfill({ status: 200, contentType: 'text/css; charset=utf-8', body: omieCss });
     if (url.pathname === '/assets/omie-xlsx.mjs') return route.fulfill({ status: 200, contentType: 'application/javascript; charset=utf-8', body: omieXlsxMjs });
     if (url.pathname === '/assets/omie-api-core.mjs') return route.fulfill({ status: 200, contentType: 'application/javascript; charset=utf-8', body: omieApiCoreMjs });
-    if (url.pathname === '/functions/v1/ewgest-omie') return route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"not deployed"}' });
+    if (url.pathname === '/functions/v1/ewgest-omie') {
+      chamadasEdge++;
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ conexao: { modo_operacao: 'producao', permitir_escrita_omie: true } }) });
+    }
     if (url.pathname.endsWith('.css')) return route.fulfill({ status: 200, contentType: 'text/css', body: '' });
     return route.fulfill({ status: 200, contentType: 'application/javascript', body: '' });
   });
@@ -118,11 +122,12 @@ try {
   assert.ok((await page.innerText('#omieContent')).includes('PC-2026-0041'), 'Pedido de compra importado deve aparecer na tela');
   assert.ok((await page.innerText('#omieContent')).includes('EWGEST-OS-'), 'OS enviada deve aparecer na tabela');
 
-  // 3. Tentar informar segredo sem Edge Function ativa → deve bloquear e jamais gravar no navegador
-  await page.fill('#omieConexaoForm input[name="app_key"]', 'CHAVE_TESTE_NAO_SALVAR');
-  await page.fill('#omieConexaoForm input[name="app_secret"]', 'SEGREDO_TESTE_NAO_SALVAR');
-  await page.click('#omieConexaoForm button[type="submit"]');
-  await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('Edge Function ewgest-omie'));
+  // 3. Mesmo se a Edge responder em produção: nenhuma chamada ou credencial nesta versão.
+  assert.equal(await page.locator('#omieConexaoForm input[name="app_key"]').isDisabled(), true);
+  assert.equal(await page.locator('#omieConexaoForm input[name="app_secret"]').isDisabled(), true);
+  assert.equal(await page.locator('#omieConexaoForm select[name="modo_operacao"]').isDisabled(), true);
+  assert.equal(await page.locator('#omieConexaoForm button[type="submit"]').isDisabled(), true);
+  assert.equal(chamadasEdge, 0, 'Demonstração não deve chamar nem consultar a Edge Function OMIE');
   const storageCheck = await page.evaluate(async () => ({
     lsLen: localStorage.length,
     ssLen: sessionStorage.length,
