@@ -5887,6 +5887,85 @@ function normalizarReconhecimento(s){
 function comparacaoEstritaDescricao(s){
   return String(s||'').trim().toLocaleUpperCase('pt-BR').replace(/\s+/g,' ');
 }
+// Equivalência textual segura para CEM: ignora caixa, acentos, espaços extras e plural de MÓDULO(S),
+// mas preserva todos os números (nunca confunde quantidades de módulos nem folhas).
+function normalizarDescricaoEquivalente(s){
+  return normalizarReconhecimento(s).replace(/\bMODULO\s+S\b|\bMODULOS\b/g,'MODULO');
+}
+function codigoReferenciaEquivalente(a,b){
+  const x=String(a||'').trim().toUpperCase(),y=String(b||'').trim().toUpperCase();
+  return Boolean(x&&y&&x===y);
+}
+function encontrarModulacaoEquivalente(tipologia,item){
+  const mods=modulacoesDaTipologia(tipologia);
+  const desc=String(item?.descricao||'').trim();
+  if(!tipologia||!desc||!mods.length)return {modulacao:null,ambigua:false,candidatos:[]};
+  const normOrigem=normalizarDescricaoEquivalente(desc);
+  const principal=typologyCatalog.find(t=>t.id===(tipologia.tipologia_principal_id||tipologia.id))||tipologia;
+  const qItem=item?.quantidade_modulos!=null&&item.quantidade_modulos!==''?Number(item.quantidade_modulos):quantidadeModulosExpressa(desc);
+  const adaptada=qItem?descricaoAdaptadaModulos(principal?.descricao,qItem):'';
+  const normAdaptada=adaptada?normalizarDescricaoEquivalente(adaptada):'';
+  const candidatos=mods.filter(m=>{
+    const mDesc=String(m.descricao||'').trim();
+    const normM=normalizarDescricaoEquivalente(mDesc);
+    const casaDesc=normM===normOrigem||(normAdaptada&&normM===normAdaptada);
+    if(!casaDesc)return false;
+    const qs=[item?.quantidade_modulos,m.quantidade_modulos,quantidadeModulosExpressa(desc),quantidadeModulosExpressa(mDesc)]
+      .filter(q=>q!=null&&q!=='').map(Number);
+    return qs.every(q=>Number.isInteger(q)&&q>=1&&q<=100&&q===qs[0]);
+  });
+  return {modulacao:candidatos.length===1?candidatos[0]:null,ambigua:candidatos.length>1,candidatos};
+}
+function identificarCorrespondenciaAutomatica(item){
+  const desc=String(item?.descricao||'').trim();
+  if(!item||!desc||item.modulacao_id)return null;
+  if(item.tipologia_id){
+    const t=typologyCatalog.find(x=>x.id===item.tipologia_id);
+    if(!t||t.provisoria)return null;
+    const principal=typologyCatalog.find(x=>x.id===(t.tipologia_principal_id||t.id))||t;
+    if(!principal||principal.provisoria)return null;
+    const eq=encontrarModulacaoEquivalente(principal,item);
+    if(!eq.modulacao||eq.ambigua||avisoConflitoReconhecimento(item,eq.modulacao.id))return null;
+    return {tipologia:principal,modulacao:eq.modulacao};
+  }
+  const ref=String(item.rotulo_tipologia_relatorio||'').trim();
+  if(!ref||codigoReferenciaEquivalente(ref,item.codigo)||/^EA\d+/i.test(ref))return null;
+  const candidatos=typologyCatalog.filter(t=>!t.provisoria&&!t.tipologia_principal_id&&codigoReferenciaEquivalente(t.codigo,ref));
+  if(candidatos.length!==1)return null;
+  const t=candidatos[0];
+  const eq=encontrarModulacaoEquivalente(t,item);
+  if(!eq.modulacao||eq.ambigua)return null;
+  if(!associacaoSimples(item,t,eq.modulacao))return null;
+  return {tipologia:t,modulacao:eq.modulacao};
+}
+async function vincularAutomaticamentePendencia(id,btn){
+  const item=elements.find(x=>x.id===id&&!x.modulacao_id);
+  const auto=item?identificarCorrespondenciaAutomatica(item):null;
+  if(!item||!auto)return abrirConferenciaTipologia(id);
+  const originalText=btn?btn.textContent:'';
+  if(btn){btn.disabled=true;btn.textContent='Vinculando…';}
+  node('workPendingMessage').textContent='';
+  try{
+    await ensureSession();
+    const precisaFlag=comparacaoEstritaDescricao(item.descricao)!==comparacaoEstritaDescricao(auto.modulacao.descricao);
+    const res=await request('/rest/v1/rpc/ew_resolver_modulacao_com_regra',{
+      method:'POST',token:session.access_token,
+      body:{
+        p_esquadria_id:item.id,p_tipologia_id:auto.tipologia.id,
+        p_modulacao_id:auto.modulacao.id,p_criar_modulacao:false,
+        p_descricao_modulacao:null,p_quantidade_modulos:null,
+        p_confirmar_divergencia:precisaFlag,p_reconhecer_futuras:false
+      }
+    });
+    const filtro=node('workPendingFilter').value;
+    await loadPanel();
+    const codigo=codigoVariacaoTecnica(auto.tipologia,auto.modulacao)||auto.tipologia.codigo;
+    abrirPendenciasObra(filtro,item.codigo+' vinculada automaticamente a '+codigo+' ('+(res.esquadrias_classificadas||1)+' esquadria(s)).');
+  }catch(err){
+    node('workPendingMessage').textContent='Não foi possível vincular automaticamente: '+err.message;
+    if(btn){btn.disabled=false;btn.textContent=originalText;}
+  }
+}
 function sugerirPorDescricao(descricao,catalogo){
   const desc=normalizarReconhecimento(descricao);
   const tipo=classificarTipoTipologia({descricao});
@@ -5934,15 +6013,21 @@ function renderConferenciaPendentes(){
     list.innerHTML='<p class="hint">Nenhuma classificação ou modulação aguardando conferência.</p>';
     return;
   }
+  const podeEditar=temPermissao('cadastros.editar');
   list.innerHTML=grupos.map(({item,total})=>{
     const obra=works.find(x=>x.id===item.obra_id);
     const code=String(item.rotulo_tipologia_relatorio||item.codigo||'Sem código');
+    const auto=identificarCorrespondenciaAutomatica(item);
+    const autoCode=auto?(codigoVariacaoTecnica(auto.tipologia,auto.modulacao)||auto.tipologia.codigo):'';
     return `<div class="reviewPendingRow"><div>
       <strong>${escapeHTML(code)} · ${escapeHTML(obra?.nome||'Obra não identificada')}</strong>
       <p class="muted">${escapeHTML(item.descricao||'Sem descrição')}</p>
-      <span class="hint">${total} esquadria(s) · ${item.tipologia_id?'Modulação a conferir':'Tipologia a identificar'} · apenas nesta obra</span>
-    </div><button type="button" class="btn secondary" data-revisar-pendente="${escapeHTML(item.id)}">Conferir ${item.tipologia_id?'modulação':'tipologia'}</button></div>`;
+      <span class="hint">${total} esquadria(s) · ${auto?'Correspondência exata/equivalente identificada: '+escapeHTML(autoCode):(item.tipologia_id?'Modulação a conferir':'Tipologia a identificar')} · apenas nesta obra</span>
+    </div><div style="display:flex;gap:8px;flex-wrap:wrap">${auto&&podeEditar?`<button type="button" class="btn primary" data-vincular-auto="${escapeHTML(item.id)}">Vincular ${escapeHTML(autoCode)}</button>`:''}<button type="button" class="btn secondary" data-revisar-pendente="${escapeHTML(item.id)}">Conferir ${item.tipologia_id?'modulação':'tipologia'}</button></div></div>`;
   }).join('');
+  list.querySelectorAll('[data-vincular-auto]').forEach(btn=>{
+    btn.addEventListener('click',()=>vincularAutomaticamentePendencia(btn.dataset.vincularAuto,btn));
+  });
   list.querySelectorAll('[data-revisar-pendente]').forEach(btn=>{
     btn.addEventListener('click',()=>abrirConferenciaTipologia(btn.dataset.revisarPendente));
   });
@@ -6249,14 +6334,10 @@ function abrirConferenciaTipologia(id){
     // O código técnico já foi reconhecido; nesta tela só se aprova a configuração.
     select.value=tipologiaAtual.tipologia_principal_id||tipologiaAtual.id;
   }
-  // Pré-selecionar somente a referência técnica exata, nunca o código local EA.
-  const referencia=String(item.rotulo_tipologia_relatorio||'').trim();
-  if(!tipologiaAtual&&referencia&&referencia!==item.codigo){
-    const candidatos=typologyCatalog.filter(t=>t.codigo===referencia);
-    if(candidatos.length===1){
-      const t=candidatos[0],mods=modulacoesDaTipologia(t);
-      if(associacaoSimples(item,t,mods[0]))select.value=t.id;
-    }
+  // Pré-selecionar referência técnica exata ou equivalente (ex.: SPLITNATV02), nunca código local EA.
+  const autoMatch=!tipologiaAtual?identificarCorrespondenciaAutomatica(item):null;
+  if(autoMatch){
+    select.value=autoMatch.tipologia.id;
   }
   select.disabled=Boolean(tipologiaAtual);
   node('recognitionNew').classList.toggle('hidden',Boolean(tipologiaAtual));
@@ -6313,7 +6394,8 @@ function atualizarOpcoesModulacao(){
   }
   const novo=document.createElement('option');novo.value='__CRIAR__';
   novo.textContent='+ Criar nova: '+proximoSufixoVisual(t);select.append(novo);
-  const exact=modulations.filter(m=>descricaoOrigem&&String(m.descricao||'').trim()===descricaoOrigem);
+  const normEq=v=>(typeof normalizarDescricaoEquivalente==='function'?normalizarDescricaoEquivalente(v):normalizarReconhecimento(v));
+  const exact=modulations.filter(m=>descricaoOrigem&&(String(m.descricao||'').trim()===descricaoOrigem||normEq(m.descricao)===normEq(descricaoOrigem)));
   const prev=variacoesJaAssociadas(recognitionPendingItem);
   const conhecida=prev.length===1?modulations.find(m=>m.id===prev[0]):null;
   const conflito=prev.length>1||(conhecida&&exact.length===1&&exact[0].id!==conhecida.id);
@@ -6335,10 +6417,15 @@ function decidirAdaptacaoModulos(descricao,quantidade,mods,origem=''){
   const adaptada=descricaoAdaptadaModulos(descricao,quantidade);
   if(!adaptada)return {descricao:'',existente:null,ambiguo:false,padronizar:false};
   const q=Number(quantidade),original=String(origem||'').trim();
-  const match=m=>String(m.descricao||'').trim()===adaptada||(String(m.descricao||'').trim()===original&&explicita(m)===q);
+  const normEq=v=>typeof normalizarDescricaoEquivalente==='function'?normalizarDescricaoEquivalente(v):String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim().replace(/\bMODULO\s+S\b|\bMODULOS\b/g,'MODULO');
+  const normAdaptada=normEq(adaptada),normOriginal=normEq(original);
   const explicita=m=>{
     const achados=[...String(m.descricao||'').matchAll(/\b(\d+)\s+M[ÓO]DULO(?:S|\(S\))?(?=$|[\s.,;:/-])/gi)];
     return achados.length===1?Number(achados[0][1]):null;
+  };
+  const match=m=>{
+    const md=String(m.descricao||'').trim();
+    return md===adaptada||normEq(md)===normAdaptada||((md===original||(normOriginal&&normEq(md)===normOriginal))&&explicita(m)===q);
   };
   const candidatos=mods.filter(m=>match(m)||Number(m.quantidade_modulos)===q||explicita(m)===q);
   const m=candidatos.length===1?candidatos[0]:null;
@@ -6386,21 +6473,35 @@ function diferencaNoReconhecimento(){
   const descricaoMod=automatico||node('recognitionModulation').value==='__CRIAR__'
     ?node('recognitionModDescription').value:mod?.descricao;
   if(!origem||!t||!descricaoMod)return false;
-  return (automatico&&mod&&(mod.descricao!==descricaoMod||mod.quantidade_modulos==null)) || comparacaoEstritaDescricao(origem.descricao)!==comparacaoEstritaDescricao(descricaoMod) ||
+  const normEq=v=>typeof normalizarDescricaoEquivalente==='function'?normalizarDescricaoEquivalente(v):comparacaoEstritaDescricao(v);
+  return (automatico&&mod&&(mod.descricao!==descricaoMod||mod.quantidade_modulos==null)) ||
+    normEq(origem.descricao)!==normEq(descricaoMod) ||
     classificarTipoTipologia(origem)!==classificarTipoTipologia(t);
 }
 function associacaoSimples(item,t,m){
   const descricao=String(item?.descricao||'').trim();
   if(!descricao||!t||!m||t.provisoria||t.tipologia_principal_id||m.tipologia_principal_id!==t.id)return false;
-  if(String(t.descricao||'').trim()!==descricao||String(m.descricao||'').trim()!==descricao||
-     classificarTipoTipologia(item)!==classificarTipoTipologia(t)||descricaoAdaptadaModulos(t.descricao,1))return false;
+  const normEq=v=>typeof normalizarDescricaoEquivalente==='function'?normalizarDescricaoEquivalente(v):
+    String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim().replace(/\bMODULO\s+S\b|\bMODULOS\b/g,'MODULO');
+  const normItem=normEq(descricao),normT=normEq(t.descricao),normM=normEq(m.descricao);
+  if(!normItem||!normM||classificarTipoTipologia(item)!==classificarTipoTipologia(t))return false;
+  const ref=String(item?.rotulo_tipologia_relatorio||'').trim().toUpperCase();
+  const codLocal=String(item?.codigo||'').trim().toUpperCase();
+  if(ref&&(ref===codLocal||/^EA\d+/i.test(ref)))return false;
+  const qItem=item?.quantidade_modulos!=null&&item.quantidade_modulos!==''?Number(item.quantidade_modulos):quantidadeModulosExpressa(descricao);
+  const adaptadaT=qItem?descricaoAdaptadaModulos(t.descricao,qItem):'';
+  const casaTipologia=normT===normItem||(Boolean(adaptadaT)&&normEq(adaptadaT)===normItem);
+  const casaModulacao=normM===normItem||(Boolean(adaptadaT)&&normEq(adaptadaT)===normM);
+  if(!casaTipologia||!casaModulacao)return false;
   const familia=modulacoesDaTipologia(t);
-  if(familia.length!==1||familia[0].id!==m.id||avisoConflitoReconhecimento(item,m.id))return false;
-  if(modulationCatalog.some(x=>x.id!==m.id&&String(x.descricao||'').trim()===descricao))return false;
-  if(typologyCatalog.some(x=>x.id!==t.id&&(String(x.descricao||'').trim()===descricao||
-     x.codigo===item.rotulo_tipologia_relatorio)))return false;
-  const quantidades=[item.quantidade_modulos,t.quantidade_modulos,m.quantidade_modulos,quantidadeModulosExpressa(descricao)]
+  const equivalentesNaFamilia=familia.filter(x=>normEq(x.descricao)===normItem||(Boolean(adaptadaT)&&normEq(x.descricao)===normEq(adaptadaT)));
+  if(equivalentesNaFamilia.length!==1||equivalentesNaFamilia[0].id!==m.id||avisoConflitoReconhecimento(item,m.id))return false;
+  if(modulationCatalog.some(x=>x.id!==m.id&&normEq(x.descricao)===normItem))return false;
+  if(typologyCatalog.some(x=>x.id!==t.id&&!x.provisoria&&!x.tipologia_principal_id&&(normEq(x.descricao)===normItem||
+     (ref&&String(x.codigo||'').trim().toUpperCase()===ref))))return false;
+  const quantidades=[item.quantidade_modulos,m.quantidade_modulos,quantidadeModulosExpressa(descricao),quantidadeModulosExpressa(m.descricao)]
     .filter(q=>q!=null&&q!=='').map(Number);
+  if(!adaptadaT&&t.quantidade_modulos!=null&&t.quantidade_modulos!=='')quantidades.push(Number(t.quantidade_modulos));
   return quantidades.every(q=>Number.isInteger(q)&&q>0&&q===quantidades[0]);
 }
 function mostrarResumoAssociacao(item,t,m){
@@ -6457,7 +6558,12 @@ function validarReconhecimento(){
   const desc=node('recognitionModDescription').value.trim();
   const q=node('recognitionModCount').value.trim();
   const qtyValid=!q||(Number.isInteger(Number(q))&&Number(q)>=1&&Number(q)<=100);
-  const validMod=isNew?(desc.length>=5&&desc.length<=1000&&qtyValid):Boolean(mod);
+  const modsFam=t&&typeof modulacoesDaTipologia==='function'?modulacoesDaTipologia(t):[];
+  const normEq=v=>typeof normalizarDescricaoEquivalente==='function'?normalizarDescricaoEquivalente(v):String(v||'').trim().toUpperCase();
+  const duplicada=isNew&&desc.length>=5&&modsFam.some(m=>normEq(m.descricao)===normEq(desc));
+  if(duplicada&&node('recognitionMessage'))node('recognitionMessage').textContent='Já existe uma modulação equivalente nesta tipologia. Selecione a configuração existente para evitar duplicidade.';
+  else if(node('recognitionMessage')&&String(node('recognitionMessage').textContent||'').includes('evitar duplicidade'))node('recognitionMessage').textContent='';
+  const validMod=isNew?(desc.length>=5&&desc.length<=1000&&qtyValid&&!duplicada):Boolean(mod);
   node('recognitionConfirm').disabled=!(recognitionPendingItem&&t&&validMod&&
     (node('recognitionOverlay').classList?.contains('recognitionSimple')?
       associacaoSimples(recognitionPendingItem,t,mod):node('recognitionApproval').checked)&&
@@ -6482,6 +6588,10 @@ async function confirmarReconhecimentoTipologia(){
     await ensureSession();
     const q=node('recognitionModCount').value.trim();
     const automatico=node('recognitionAdaptFields').classList?.contains('hidden')===false;
+    const descAlvo=nova?node('recognitionModDescription').value.trim():mod?.descricao;
+    const confirmarDiv=node('recognitionDivergence').checked||
+      (typeof comparacaoEstritaDescricao==='function'&&Boolean(item.descricao&&descAlvo)&&
+       comparacaoEstritaDescricao(item.descricao)!==comparacaoEstritaDescricao(descAlvo));
     const res=await request(automatico?'/rest/v1/rpc/ew_resolver_modulacao_padronizada':'/rest/v1/rpc/ew_resolver_modulacao_com_regra',{
       method:'POST',token:session.access_token,
       body:automatico?{
@@ -6489,7 +6599,7 @@ async function confirmarReconhecimentoTipologia(){
         p_modulacao_esperada:nova?null:mod.id,
         p_descricao_esperada:node('recognitionModDescription').value.trim(),
         p_quantidade_modulos:Number(q),
-        p_confirmar_divergencia:node('recognitionDivergence').checked,
+        p_confirmar_divergencia:confirmarDiv,
         p_reconhecer_futuras:node('recognitionScopeFuture').checked
       }:{
         p_esquadria_id:item.id,p_tipologia_id:target.id,
@@ -6497,7 +6607,7 @@ async function confirmarReconhecimentoTipologia(){
         p_criar_modulacao:nova,
         p_descricao_modulacao:nova?node('recognitionModDescription').value.trim():null,
         p_quantidade_modulos:nova&&q?Number(q):null,
-        p_confirmar_divergencia:node('recognitionDivergence').checked,
+        p_confirmar_divergencia:confirmarDiv,
         p_reconhecer_futuras:node('recognitionScopeFuture').checked
       }
     });

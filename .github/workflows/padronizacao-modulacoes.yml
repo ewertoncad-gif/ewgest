@@ -7,6 +7,8 @@ on:
       - 'supabase/**'
       - 'scripts/test-padronizacao-fixture.sql'
       - 'scripts/test-padronizacao-modulacoes.sql'
+      - 'scripts/test-cem-exato.sql'
+      - 'scripts/test-cem-equivalencia-modulacoes.sql'
       - '.github/workflows/padronizacao-modulacoes.yml'
   push:
     branches: [main]
@@ -15,6 +17,8 @@ on:
       - 'supabase/**'
       - 'scripts/test-padronizacao-fixture.sql'
       - 'scripts/test-padronizacao-modulacoes.sql'
+      - 'scripts/test-cem-exato.sql'
+      - 'scripts/test-cem-equivalencia-modulacoes.sql'
       - '.github/workflows/padronizacao-modulacoes.yml'
   workflow_dispatch:
 
@@ -58,3 +62,5 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f /tmp/reconhecimento.sql
           psql -v ON_ERROR_STOP=1 -f database/proposals/20261126_padronizacao_modulacoes.sql
           psql -v ON_ERROR_STOP=1 -f scripts/test-padronizacao-modulacoes.sql
+          psql -v ON_ERROR_STOP=1 -f scripts/test-cem-exato.sql
+          psql -v ON_ERROR_STOP=1 -f scripts/test-cem-equivalencia-modulacoes.sql
