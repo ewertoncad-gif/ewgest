@@ -798,13 +798,13 @@ function buscarEquivalencia(equivalencias, tipo, chave) {
   return (equivalencias || []).find(e => e.tipo === tipo && normalizarTexto(e.chave_ewgest) === alvo) || null;
 }
 
-function identificarClienteObra(obra, obraDados) {
+export function identificarClienteObra(obra, obraDados) {
   const doc = normalizarDocumento(obraDados?.cliente_cnpj_cpf);
   if (doc) return doc;
   return (obraDados?.cliente_razao_social || obraDados?.cliente_nome_fantasia || obra?.cliente || '').trim();
 }
 
-function identificarProjetoObra(obra, obraDados) {
+export function identificarProjetoObra(obra, obraDados) {
   if (obraDados?.omie_projeto_nome?.trim()) return obraDados.omie_projeto_nome.trim();
   const cod = obra?.codigo ? `${obra.codigo} - ` : '';
   return `${cod}${obra?.nome || ''}`.trim().slice(0, 80);
@@ -2103,6 +2103,7 @@ export async function gerarPacoteZipObraOmie(ctx = {}, templatesPorTipo = {}) {
   guiaLinhas.push('REGRAS IMPORTANTES:');
   guiaLinhas.push('- Fabricacao de esquadrias (produto / NF-e) segue em 03_Omie_Pedido_Venda_Fabricacao.');
   guiaLinhas.push('- Instalacao de esquadrias (servico / NFS-e) segue em 04_Omie_Ordens_Servico_Instalacao.');
+  guiaLinhas.push('- ANTI-DUPLICIDADE FINANCEIRA: nao importe 06_Omie_Contas_Receber para documentos ja gerados por 03 (Pedido de Venda) ou 04 (Ordem de Serviço) no OMIE, nem 07_Omie_Contas_Pagar para notas ja lancadas por Pedido de Compra.');
   guiaLinhas.push('- Necessidades de perfis, acessorios e materiais de compra seguem em 08_EWGEST_Necessidades_Materiais_e_Compras e NUNCA sao convertidas em Contas a Pagar automaticamente.');
   guiaLinhas.push('- Itens sem NCM fiscal confirmado estao sinalizados como "Sem NCM confirmado" e devem ser conferidos antes da emissao fiscal.');
 

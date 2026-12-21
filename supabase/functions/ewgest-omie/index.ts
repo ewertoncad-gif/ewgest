@@ -36,9 +36,25 @@ const BLOCKED_OMIE_METHODS = new Set([
   'LancarPagamento',
   'ExcluirCliente',
   'ExcluirProjeto',
+  'ExcluirProduto',
   'ExcluirOS',
+  'ExcluirPedido',
   'ExcluirPedCompra',
 ]);
+
+// Lock lógico em memória do processo para impedir corrida em envios simultâneos da mesma chave.
+const inFlightLocks = new Set<string>();
+async function comLockIdempotente<T>(chave: string, fn: () => Promise<T>): Promise<T> {
+  if (inFlightLocks.has(chave)) {
+    throw new Error('Operação idêntica já está em andamento no servidor. Aguarde a conclusão para evitar duplicidade.');
+  }
+  inFlightLocks.add(chave);
+  try {
+    return await fn();
+  } finally {
+    inFlightLocks.delete(chave);
+  }
+}
 
 function resolveOrigin(origin: string | null): string {
   if (origin && ALLOWED_ORIGINS.has(origin)) return origin;
@@ -615,16 +631,48 @@ Deno.serve(async req => {
 
     if (acao === 'cadastrar_obra_projeto') {
       if (!obraId) throw new Error('Informe obra_id.');
-      const callName = body.call === 'AlterarProjeto' ? 'AlterarProjeto' : 'IncluirProjeto';
-      const payload = body.payload as Record<string, unknown>;
+      let callName = body.call === 'AlterarProjeto' ? 'AlterarProjeto' : 'IncluirProjeto';
+      const payload = { ...(body.payload as Record<string, unknown>) };
       if (!payload || typeof payload !== 'object') throw new Error('Payload do projeto ausente.');
+      const codIntProj = String(payload.codInt || '').trim();
+      if (!codIntProj) throw new Error('codInt obrigatório para controle anti-duplicidade.');
+
+      // Idempotência no servidor: mesmo após timeout/abort no navegador, verifica vínculo local e OMIE antes de incluir.
+      let reconciliadoIdempotente = false;
+      if (callName === 'IncluirProjeto') {
+        const { data: vincLocal } = await admin
+          .from('ew_omie_vinculos')
+          .select('omie_id')
+          .eq('empresa_id', empresaId)
+          .eq('entidade', 'projeto')
+          .eq('codigo_integracao', codIntProj)
+          .maybeSingle();
+        if (Number(vincLocal?.omie_id || 0) > 0) {
+          payload.codigo = Number(vincLocal!.omie_id);
+          callName = 'AlterarProjeto';
+          reconciliadoIdempotente = true;
+        } else {
+          try {
+            const { data: consultaProj } = await callOmieApi('/geral/projetos/', 'ConsultarProjeto', { codInt: codIntProj }, creds);
+            const omieProjRemoto = Number(consultaProj?.codigo || 0);
+            if (omieProjRemoto > 0) {
+              payload.codigo = omieProjRemoto;
+              callName = 'AlterarProjeto';
+              reconciliadoIdempotente = true;
+            }
+          } catch {
+            // Não encontrado no OMIE: segue com IncluirProjeto
+          }
+        }
+      }
+
       const { data, latency } = await callOmieApi('/geral/projetos/', callName, payload, creds);
       const omieId = Number(data.codigo || payload.codigo || 0);
       await admin.from('ew_omie_vinculos').upsert({
         empresa_id: empresaId,
         entidade: 'projeto',
         ewgest_id: obraId,
-        codigo_integracao: String(data.codInt || payload.codInt),
+        codigo_integracao: String(data.codInt || codIntProj),
         omie_id: omieId || null,
         nome_referencia: String(payload.nome || ''),
         status: 'sincronizado',
@@ -632,19 +680,53 @@ Deno.serve(async req => {
         ultima_sync_em: new Date().toISOString(),
         atualizado_por: user.id,
       }, { onConflict: 'empresa_id,entidade,codigo_integracao' });
-      const msg = `Obra sincronizada como Projeto no OMIE (ID ${omieId}).`;
-      await logSync({ operacaoId, empresaId, obraId, acao, direcao: 'ewgest_para_omie', modo, status: 'sucesso', processados: 1, atualizados: 1, mensagem: msg, latenciaMs: latency, userId: user.id });
-      return reply(200, { ok: true, mensagem: msg, omie_id: omieId }, origin);
+      const msg = reconciliadoIdempotente
+        ? `Obra já existente no OMIE reconciliada sem duplicidade como Projeto (ID ${omieId}).`
+        : `Obra sincronizada como Projeto no OMIE (ID ${omieId}).`;
+      await logSync({ operacaoId, empresaId, obraId, acao, direcao: 'ewgest_para_omie', modo, status: 'sucesso', processados: 1, criados: callName === 'IncluirProjeto' ? 1 : 0, atualizados: callName === 'AlterarProjeto' ? 1 : 0, duplicados: reconciliadoIdempotente ? 1 : 0, mensagem: msg, latenciaMs: latency, userId: user.id });
+      return reply(200, { ok: true, mensagem: msg, omie_id: omieId, reconciliado_idempotente: reconciliadoIdempotente }, origin);
     }
 
     if (acao === 'enviar_ordem_servico') {
       if (!obraId) throw new Error('Informe obra_id.');
-      const callName = body.call === 'AlterarOS' ? 'AlterarOS' : 'IncluirOS';
-      const payload = body.payload as Record<string, unknown>;
-      const cab = (payload?.Cabecalho || {}) as Record<string, unknown>;
-      if (!cab.cCodIntOS) throw new Error('cCodIntOS obrigatório para controle anti-duplicidade.');
+      let callName = body.call === 'AlterarOS' ? 'AlterarOS' : 'IncluirOS';
+      const payload = { ...(body.payload as Record<string, unknown>) };
+      const cab = { ...((payload?.Cabecalho || {}) as Record<string, unknown>) };
+      payload.Cabecalho = cab;
+      const codIntOs = String(cab.cCodIntOS || '').trim();
+      if (!codIntOs) throw new Error('cCodIntOS obrigatório para controle anti-duplicidade.');
       // Garante etapa inicial sem faturamento/NFS-e
       cab.cEtapa = '10';
+
+      // Idempotência no servidor: protege contra timeout/abort no navegador após envio já recebido pelo OMIE.
+      let reconciliadoIdempotente = false;
+      if (callName === 'IncluirOS') {
+        const { data: osLocal } = await admin
+          .from('ew_omie_ordens_servico_envios')
+          .select('omie_n_cod_os')
+          .eq('empresa_id', empresaId)
+          .eq('c_cod_int_os', codIntOs)
+          .maybeSingle();
+        if (Number(osLocal?.omie_n_cod_os || 0) > 0) {
+          cab.nCodOS = Number(osLocal!.omie_n_cod_os);
+          callName = 'AlterarOS';
+          reconciliadoIdempotente = true;
+        } else {
+          try {
+            const { data: consultaOs } = await callOmieApi('/servicos/os/', 'ConsultarOS', { cCodIntOS: codIntOs }, creds);
+            const cabRemoto = (consultaOs?.Cabecalho || {}) as Record<string, unknown>;
+            const omieOsRemoto = Number(cabRemoto.nCodOS || consultaOs?.nCodOS || 0);
+            if (omieOsRemoto > 0) {
+              cab.nCodOS = omieOsRemoto;
+              callName = 'AlterarOS';
+              reconciliadoIdempotente = true;
+            }
+          } catch {
+            // Não encontrada no OMIE: segue com IncluirOS
+          }
+        }
+      }
+
       const { data, latency } = await callOmieApi('/servicos/os/', callName, payload, creds);
       const omieOsId = Number(data.nCodOS || cab.nCodOS || 0);
       const numOs = String(data.cNumOS || '');
@@ -655,7 +737,7 @@ Deno.serve(async req => {
       await admin.from('ew_omie_ordens_servico_envios').upsert({
         empresa_id: empresaId,
         obra_id: obraId,
-        c_cod_int_os: String(cab.cCodIntOS),
+        c_cod_int_os: codIntOs,
         omie_n_cod_os: omieOsId || null,
         omie_c_num_os: numOs,
         etapa: '10',
@@ -664,7 +746,7 @@ Deno.serve(async req => {
         faturamento_bloqueado: true,
         status: callName === 'AlterarOS' ? 'atualizada' : 'enviada',
         mensagem_retorno: String(data.cDescStatus || 'OS enviada em etapa inicial (sem faturamento).'),
-        payload_resumo: { cCodIntOS: cab.cCodIntOS, nCodOS: omieOsId, cNumOS: numOs },
+        payload_resumo: { cCodIntOS: codIntOs, nCodOS: omieOsId, cNumOS: numOs, reconciliado_idempotente: reconciliadoIdempotente },
         enviado_por: user.id,
         atualizado_em: new Date().toISOString(),
       }, { onConflict: 'empresa_id,c_cod_int_os' });
@@ -673,19 +755,192 @@ Deno.serve(async req => {
         empresa_id: empresaId,
         entidade: 'ordem_servico',
         ewgest_id: obraId,
-        codigo_integracao: String(cab.cCodIntOS),
+        codigo_integracao: codIntOs,
         omie_id: omieOsId || null,
         documento_chave: numOs,
-        nome_referencia: `${numOs || cab.cCodIntOS}`,
+        nome_referencia: `${numOs || codIntOs}`,
         status: 'sincronizado',
         ultimo_erro: '',
         ultima_sync_em: new Date().toISOString(),
         atualizado_por: user.id,
       }, { onConflict: 'empresa_id,entidade,codigo_integracao' });
 
-      const msg = `Ordem de Serviço ${numOs || omieOsId} enviada ao OMIE em etapa inicial (sem faturamento/NFS-e).`;
-      await logSync({ operacaoId, empresaId, obraId, acao, direcao: 'ewgest_para_omie', modo, status: 'sucesso', processados: 1, criados: callName === 'IncluirOS' ? 1 : 0, atualizados: callName === 'AlterarOS' ? 1 : 0, mensagem: msg, latenciaMs: latency, userId: user.id });
-      return reply(200, { ok: true, mensagem: msg, omie_n_cod_os: omieOsId, omie_c_num_os: numOs }, origin);
+      const msg = reconciliadoIdempotente
+        ? `Ordem de Serviço ${numOs || omieOsId} já existente no OMIE reconciliada sem duplicidade (etapa inicial, sem faturamento/NFS-e).`
+        : `Ordem de Serviço ${numOs || omieOsId} enviada ao OMIE em etapa inicial (sem faturamento/NFS-e).`;
+      await logSync({ operacaoId, empresaId, obraId, acao, direcao: 'ewgest_para_omie', modo, status: 'sucesso', processados: 1, criados: callName === 'IncluirOS' ? 1 : 0, atualizados: callName === 'AlterarOS' ? 1 : 0, duplicados: reconciliadoIdempotente ? 1 : 0, mensagem: msg, latenciaMs: latency, userId: user.id });
+      return reply(200, { ok: true, mensagem: msg, omie_n_cod_os: omieOsId, omie_c_num_os: numOs, reconciliado_idempotente: reconciliadoIdempotente }, origin);
+    }
+
+    if (acao === 'cadastrar_produtos_obra') {
+      if (!obraId) throw new Error('Informe obra_id.');
+      const itens = Array.isArray(body.itens) ? body.itens as Record<string, unknown>[] : [];
+      if (!itens.length) throw new Error('Nenhum produto com NCM confirmado informado.');
+      const lockKey = `${empresaId}:produtos:${obraId}`;
+      return await comLockIdempotente(lockKey, async () => {
+        let criados = 0;
+        let atualizados = 0;
+        let reconciliados = 0;
+        const resultados: Record<string, unknown>[] = [];
+        for (const raw of itens.slice(0, 200)) {
+          const payload = { ...raw };
+          const codIntProd = String(payload.codigo_produto_integracao || '').trim();
+          const ncm = String(payload.ncm || '').replace(/\D+/g, '');
+          if (!codIntProd) throw new Error('codigo_produto_integracao obrigatório.');
+          if (!/^\d{8}$/.test(ncm)) {
+            throw new Error(`NCM fiscal não confirmado (8 dígitos) para o produto ${String(payload.codigo || codIntProd)}.`);
+          }
+          payload.ncm = ncm;
+          let callName = payload.codigo_produto ? 'AlterarProduto' : 'IncluirProduto';
+          let reconciliado = false;
+          if (callName === 'IncluirProduto') {
+            const { data: vincLocal } = await admin
+              .from('ew_omie_vinculos')
+              .select('omie_id')
+              .eq('empresa_id', empresaId)
+              .eq('entidade', 'produto')
+              .eq('codigo_integracao', codIntProd)
+              .maybeSingle();
+            if (Number(vincLocal?.omie_id || 0) > 0) {
+              payload.codigo_produto = Number(vincLocal!.omie_id);
+              callName = 'AlterarProduto';
+              reconciliado = true;
+            } else {
+              try {
+                const { data: prodRemoto } = await callOmieApi('/geral/produtos/', 'ConsultarProduto', { codigo_produto_integracao: codIntProd }, creds);
+                const omieProdRemoto = Number(prodRemoto?.codigo_produto || 0);
+                if (omieProdRemoto > 0) {
+                  payload.codigo_produto = omieProdRemoto;
+                  callName = 'AlterarProduto';
+                  reconciliado = true;
+                }
+              } catch {
+                // Produto ainda não existe no OMIE: segue com IncluirProduto
+              }
+            }
+          }
+          const { data } = await callOmieApi('/geral/produtos/', callName, payload, creds);
+          const omieProdId = Number(data.codigo_produto || payload.codigo_produto || 0);
+          if (callName === 'IncluirProduto') criados++; else atualizados++;
+          if (reconciliado) reconciliados++;
+          await admin.from('ew_omie_vinculos').upsert({
+            empresa_id: empresaId,
+            entidade: 'produto',
+            ewgest_id: String(payload.codigo || codIntProd),
+            codigo_integracao: codIntProd,
+            omie_id: omieProdId || null,
+            nome_referencia: String(payload.descricao || ''),
+            status: 'sincronizado',
+            ultimo_erro: '',
+            ultima_sync_em: new Date().toISOString(),
+            atualizado_por: user.id,
+          }, { onConflict: 'empresa_id,entidade,codigo_integracao' });
+          resultados.push({ codigo: payload.codigo, omie_id: omieProdId, call: callName, reconciliado_idempotente: reconciliado });
+        }
+        const msg = `Produtos sincronizados no OMIE: ${criados} criado(s), ${atualizados} atualizado(s)${reconciliados ? ` (${reconciliados} reconciliado(s) sem duplicidade)` : ''}.`;
+        await logSync({ operacaoId, empresaId, obraId, acao, direcao: 'ewgest_para_omie', modo, status: 'sucesso', processados: resultados.length, criados, atualizados, duplicados: reconciliados, mensagem: msg, userId: user.id });
+        return reply(200, { ok: true, mensagem: msg, criados, atualizados, reconciliados, resultados }, origin);
+      });
+    }
+
+    if (acao === 'enviar_pedido_venda') {
+      if (!obraId) throw new Error('Informe obra_id.');
+      const payload = { ...(body.payload as Record<string, unknown>) };
+      const cab = { ...((payload?.cabecalho || {}) as Record<string, unknown>) };
+      payload.cabecalho = cab;
+      const codIntPv = String(cab.codigo_pedido_integracao || '').trim();
+      if (!codIntPv) throw new Error('codigo_pedido_integracao obrigatório para controle anti-duplicidade.');
+      // Trava permanente: pedido em etapa inicial, sem faturar NF-e
+      cab.etapa = '10';
+      const lockKey = `${empresaId}:pv:${codIntPv}`;
+      return await comLockIdempotente(lockKey, async () => {
+        let callName = body.call === 'AlterarPedido' ? 'AlterarPedido' : 'IncluirPedido';
+        let reconciliadoIdempotente = false;
+        if (callName === 'IncluirPedido') {
+          const { data: vincLocal } = await admin
+            .from('ew_omie_vinculos')
+            .select('omie_id')
+            .eq('empresa_id', empresaId)
+            .eq('entidade', 'pedido_venda')
+            .eq('codigo_integracao', codIntPv)
+            .maybeSingle();
+          if (Number(vincLocal?.omie_id || 0) > 0) {
+            cab.codigo_pedido = Number(vincLocal!.omie_id);
+            callName = 'AlterarPedido';
+            reconciliadoIdempotente = true;
+          } else {
+            try {
+              const { data: pvRemoto } = await callOmieApi('/produtos/pedido/', 'ConsultarPedido', { codigo_pedido_integracao: codIntPv }, creds);
+              const pvCab = (pvRemoto?.pedido_venda_produto?.cabecalho || {}) as Record<string, unknown>;
+              const omiePvRemoto = Number(pvCab.codigo_pedido || pvRemoto?.codigo_pedido || 0);
+              if (omiePvRemoto > 0) {
+                cab.codigo_pedido = omiePvRemoto;
+                callName = 'AlterarPedido';
+                reconciliadoIdempotente = true;
+              }
+            } catch {
+              // Não existe no OMIE: segue com IncluirPedido
+            }
+          }
+        }
+        const { data, latency } = await callOmieApi('/produtos/pedido/', callName, payload, creds);
+        const omiePvId = Number(data.codigo_pedido || cab.codigo_pedido || 0);
+        const numPv = String(data.numero_pedido || '');
+        await admin.from('ew_omie_vinculos').upsert({
+          empresa_id: empresaId,
+          entidade: 'pedido_venda',
+          ewgest_id: obraId,
+          codigo_integracao: codIntPv,
+          omie_id: omiePvId || null,
+          documento_chave: numPv,
+          nome_referencia: `${numPv || codIntPv}`,
+          status: 'sincronizado',
+          ultimo_erro: '',
+          ultima_sync_em: new Date().toISOString(),
+          atualizado_por: user.id,
+        }, { onConflict: 'empresa_id,entidade,codigo_integracao' });
+        const msg = reconciliadoIdempotente
+          ? `Pedido de Venda ${numPv || omiePvId} já existente no OMIE reconciliado sem duplicidade (etapa 10, sem NF-e).`
+          : `Pedido de Venda ${numPv || omiePvId} enviado ao OMIE em etapa inicial (10, sem NF-e).`;
+        await logSync({ operacaoId, empresaId, obraId, acao, direcao: 'ewgest_para_omie', modo, status: 'sucesso', processados: 1, criados: callName === 'IncluirPedido' ? 1 : 0, atualizados: callName === 'AlterarPedido' ? 1 : 0, duplicados: reconciliadoIdempotente ? 1 : 0, mensagem: msg, latenciaMs: latency, userId: user.id });
+        return reply(200, { ok: true, mensagem: msg, omie_codigo_pedido: omiePvId, numero_pedido: numPv, reconciliado_idempotente: reconciliadoIdempotente }, origin);
+      });
+    }
+
+    if (acao === 'consultar_situacao_faturamentos') {
+      if (!obraId) throw new Error('Informe obra_id.');
+      const { data: vincs } = await admin
+        .from('ew_omie_vinculos')
+        .select('entidade,codigo_integracao,omie_id,documento_chave')
+        .eq('empresa_id', empresaId)
+        .eq('ewgest_id', obraId)
+        .in('entidade', ['ordem_servico', 'pedido_venda']);
+      const ordens: Record<string, unknown>[] = [];
+      const pedidos: Record<string, unknown>[] = [];
+      const divergencias: string[] = [];
+      for (const v of (vincs || [])) {
+        if (v.entidade === 'ordem_servico') {
+          try {
+            const { data: osRes } = await callOmieApi('/servicos/os/', 'ConsultarOS', { cCodIntOS: v.codigo_integracao }, creds);
+            const cab = (osRes?.Cabecalho || {}) as Record<string, unknown>;
+            ordens.push({ codigo_integracao: v.codigo_integracao, omie_id: cab.nCodOS || v.omie_id, numero: cab.cNumOS || v.documento_chave, etapa: cab.cEtapa || '', cancelada: Boolean(osRes?.InfoCadastro?.cCancelada === 'S') });
+            if (osRes?.InfoCadastro?.cCancelada === 'S') divergencias.push(`OS ${cab.cNumOS || v.codigo_integracao} consta cancelada no OMIE.`);
+          } catch {
+            divergencias.push(`OS ${v.codigo_integracao} não localizada no OMIE.`);
+          }
+        } else if (v.entidade === 'pedido_venda') {
+          try {
+            const { data: pvRes } = await callOmieApi('/produtos/pedido/', 'ConsultarPedido', { codigo_pedido_integracao: v.codigo_integracao }, creds);
+            const cab = (pvRes?.pedido_venda_produto?.cabecalho || {}) as Record<string, unknown>;
+            pedidos.push({ codigo_integracao: v.codigo_integracao, omie_id: cab.codigo_pedido || v.omie_id, numero: cab.numero_pedido || v.documento_chave, etapa: cab.etapa || '' });
+          } catch {
+            divergencias.push(`Pedido de Venda ${v.codigo_integracao} não localizado no OMIE.`);
+          }
+        }
+      }
+      const msg = `Retorno OMIE consultado: ${pedidos.length} Pedido(s) de Venda, ${ordens.length} OS(s), ${divergencias.length} divergência(s).`;
+      await logSync({ operacaoId, empresaId, obraId, acao, direcao: 'omie_para_ewgest', modo, status: 'sucesso', processados: pedidos.length + ordens.length, mensagem: msg, userId: user.id });
+      return reply(200, { ok: true, mensagem: msg, pedidos_venda: pedidos, ordens_servico: ordens, divergencias }, origin);
     }
 
     return reply(400, { error: 'Ação desconhecida: ' + acao }, origin);
