@@ -94,6 +94,8 @@ try {
   await page.waitForSelector('#omieObraSelect');
 
   // 1. Preencher CNPJ do cliente na Aba 2 (somente memória da sessão — compartilhado entre Planilhas e API)
+  assert.equal(await page.locator('.omieMainTabs button').count(), 2);
+  await page.click('#omieGeneralAdvanced > summary');
   await page.click('[data-omie-tab="cadastros"]');
   await page.fill('#omieObraDadosForm input[name="cliente_cnpj_cpf"]', '12.345.678/0001-99');
   await page.fill('#omieObraDadosForm input[name="cliente_razao_social"]', 'Construtora Alpha Ltda');
@@ -102,6 +104,8 @@ try {
 
   // 2. Abrir aba API Direta OMIE e executar todo o roteiro de demonstração
   await page.click('[data-omie-tab="api"]');
+  assert.equal(await page.locator('#omieBtnTestarConexao').isVisible(), false);
+  await page.click('#omieApiAdvanced > summary');
   await page.waitForSelector('#omieBtnTestarConexao');
 
   await page.click('#omieBtnTestarConexao');
@@ -139,6 +143,7 @@ try {
   await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('Consulta REAL ao OMIE de demonstração: 9'));
   assert.equal(chamadasConsulta, 1);
   assert.equal(chamadasEdge, 0);
+  assert.ok(await page.locator('#omieFeedback').evaluate(el => el.classList.contains('ok')));
   const storageCheck = await page.evaluate(async () => ({
     lsLen: localStorage.length,
     ssLen: sessionStorage.length,
@@ -152,6 +157,8 @@ try {
   await page.click('[data-omie-tab="geracao"]');
   await page.waitForSelector('#omieTemplateInput');
   assert.ok(await page.locator('#omieBtnGerarConferencia').isVisible());
+  assert.equal(await page.locator('#omieBtnBaixarComplementar').isVisible(), false);
+  await page.click('#omiePlanilhaComplementar > summary');
   assert.ok(await page.locator('#omieBtnBaixarComplementar').isVisible());
 
   // 5. Verificar mobile 375px na aba API Direta
