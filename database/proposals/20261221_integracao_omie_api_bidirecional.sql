@@ -172,6 +172,21 @@ REVOKE ALL ON TABLE
  public.ew_omie_sync_historico
 FROM PUBLIC, anon, authenticated;
 
+-- Privilégio mínimo explícito para service_role (usado pela Edge Function ewgest-omie; sem DELETE/TRUNCATE)
+DO $$
+BEGIN
+ IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+  GRANT USAGE ON SCHEMA public TO service_role;
+  GRANT SELECT, INSERT, UPDATE ON TABLE
+   public.ew_omie_conexoes,
+   public.ew_omie_vinculos,
+   public.ew_omie_pedidos_compra_importados,
+   public.ew_omie_ordens_servico_envios,
+   public.ew_omie_sync_historico
+  TO service_role;
+ END IF;
+END $$;
+
 -- 8. RPC somente leitura do painel API OMIE (NUNCA expõe credenciais_cifradas)
 CREATE OR REPLACE FUNCTION public.ew_omie_api_status_consultar(
  p_empresa_id uuid,

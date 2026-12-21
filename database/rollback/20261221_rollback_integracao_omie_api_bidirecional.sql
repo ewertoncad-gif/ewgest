@@ -4,7 +4,7 @@
 
 BEGIN;
 
-DROP FUNCTION IF EXISTS public.ew_omie_adquirir_lock_distribuido(uuid, text, text, text, uuid, integer);
+DROP FUNCTION IF EXISTS public.ew_omie_adquirir_lock_distribuido(uuid, text, text, text, uuid, integer, boolean);
 DROP FUNCTION IF EXISTS public.ew_omie_api_status_consultar(uuid, uuid);
 
 DROP TABLE IF EXISTS public.ew_omie_sync_historico;
