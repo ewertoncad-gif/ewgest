@@ -47,6 +47,8 @@
 
 ## 4. Roteiro de demonstração para a diretoria da GVG (Modo Simulado Seguro)
 
+**Publicação de demonstração:** `OMIE_API_REAL_LIBERADA = false` no frontend. Mesmo se uma Edge Function existir, a interface não a consulta nem envia solicitações e impede configuração de credenciais. Ativar comunicação real exige nova revisão após homologação.
+
 Funciona imediatamente na prévia do PR sem risco a dados reais e sem precisar publicar a Edge Function em produção:
 
 1. Abrir **Finanças e Relatórios → `Integração OMIE`**.
