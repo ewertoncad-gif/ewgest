@@ -89,6 +89,12 @@ CREATE OR REPLACE FUNCTION ew_tipologias_interna.par_exato(
       WHERE x.empresa_id=emp AND x.id<>t.id AND x.tipologia_principal_id IS NULL AND NOT x.provisoria
         AND ew_tipologias_interna.normalizar_texto_cem(x.descricao)=e.desc_norm
     )
+    -- Sem outra modulação equivalente cadastrada na empresa (bloqueia ambiguidade/duplicidade real)
+    AND NOT EXISTS (
+      SELECT 1 FROM public.tipologias_modulacoes outra_m
+      WHERE outra_m.empresa_id=emp AND outra_m.id<>m.id
+        AND ew_tipologias_interna.normalizar_texto_cem(outra_m.descricao)=e.desc_norm
+    )
     -- Uma autorização anterior, inclusive revogada, nunca é contornada
     AND NOT EXISTS (
       SELECT 1 FROM ew_tipologias_interna.regras_cem r
