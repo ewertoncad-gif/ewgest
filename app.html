@@ -5890,7 +5890,9 @@ function comparacaoEstritaDescricao(s){
 // Equivalência textual segura para CEM: ignora caixa, acentos, espaços extras e plural de MÓDULO(S),
 // mas preserva todos os números (nunca confunde quantidades de módulos nem folhas).
 function normalizarDescricaoEquivalente(s){
-  return normalizarReconhecimento(s).replace(/\bMODULO\s+S\b|\bMODULOS\b/g,'MODULO');
+  return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+    .toLocaleUpperCase('pt-BR').replace(/[^A-Z0-9]+/g,' ').trim().replace(/\s+/g,' ')
+    .replace(/\bMODULO\s+S\b|\bMODULOS\b/g,'MODULO');
 }
 function codigoReferenciaEquivalente(a,b){
   const x=String(a||'').trim().toUpperCase(),y=String(b||'').trim().toUpperCase();
