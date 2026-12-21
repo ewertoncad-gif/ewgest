@@ -163,4 +163,9 @@ Proposta SQL versionada em `database/proposals/20261221_integracao_omie_equivale
 2. **Preenchimento manual na exportação + Planilha Complementar Simplificada (.xlsx):**
    - Os dados complementares podem ser preenchidos diretamente na tela de exportação (exclusivamente em memória volátil) ou via download/reimportação da **Planilha Complementar Simplificada (.xlsx)** (3 abas: `Cliente_e_Parametros`, `Fornecedores`, `Itens_OS_Manuais`), com botão imediato para limpar a memória.
 3. **Suporte oficial a `Omie_Ordens_Servico_v1_3_2.xlsx`:**
-   - Incluído o 7º layout oficial (`ordem_servico`) mapeando os campos obrigatórios e opcionais da versão `v1.3.2` (incluindo `Código de Integração` em `B5` → `B6` mesmo com `A5` vazia, Tributação do Serviço, Código Serviço Municipal, Código LC116, Condição de Pagamento e `Etapa` na coluna real **`BF`** com padrão seguro `10`), preservando integralmente proteção por senha, abas ocultas, estilos e estrutura original.
+   - Incluído o 7º layout oficial (`ordem_servico`) mapeando os campos obrigatórios e opcionais da versão `v1.3.2` (incluindo `Código de Integração` em `B5` → `B6` mesmo com `A5` vazia, Tributação do Serviço, Código Serviço Municipal, Código LC116, Condição de Pagamento e `Etapa` na coluna real **`BF`** (opcional, informar o nome exato da etapa cadastrada no OMIE; sem preencher por padrão)), preservando integralmente proteção por senha, abas ocultas, estilos e estrutura original.
+
+
+### Revisão com o modelo original — 21/12/2026
+- Conferência independente em arquivo original v1.3.2 (93 colunas B–CP, 4 abas), com dados sintéticos: B6 e AC6 recebem códigos determinísticos de 30 caracteres; a coluna BF permanece vazia sem nome de etapa informado. O código usa a identidade da obra e a referência integral, evitando colisões causadas pela truncagem de prefixos. A etapa numérica `10` permanece exclusiva do envio simulado/validado da API.
+- Teste local do motor de planilhas e abertura do XLSX gerado aprovados; importação no OMIE real ainda não realizada. Não importar dados de demonstração no ambiente fiscal real.
