@@ -1,0 +1,43 @@
+name: Verificar coordenação de sessões
+on:
+  pull_request:
+    paths:
+      - 'database/test_support/20261128_proposta_homologacao_coordenacao_sessoes.sql'
+      - 'scripts/test-homologacao-coordenacao-sessoes*'
+      - 'database/test_support/20261128_proposta_homologacao_diario_sessoes_integrados.sql'
+      - 'scripts/test-homologacao-diario-sessoes-integrados.sql'
+      - '.github/workflows/homologacao-coordenacao-sessoes.yml'
+jobs:
+  sessoes:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: ewgest_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ewgest_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 1aeba9c04fc9e1a106c1dc83096a6ea36dba98a2
+          path: deps195
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: e634ad398340466777838c1e3495e5b88debb671
+          path: deps196
+          persist-credentials: false
+      - name: Validar sessões e concorrência em PostgreSQL descartável
+        env:
+          PGPASSWORD: fixture_only
+        run: bash scripts/test-homologacao-coordenacao-sessoes.sh
