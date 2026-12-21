@@ -6,10 +6,10 @@ Cada empresa recebe uma matriz independente de oito níveis, com 28 flags agrupa
 
 | Nível | Papel inicial | Regra padrão |
 |---|---|---|
-| 01 | Administrador (EWERTON) | Todas as 28 flags, **protegido** para não bloquear o ADM |
-| 02 | Gerência (HANANI, HIGOR) | Gestão geral; edita contas 03–08 se a flag estiver ativa; sem reconfigurar matriz nem cancelar financeiro por padrão |
+| 01 | Administrador | Todas as 28 flags, **protegido** para não bloquear o ADM |
+| 02 | Gerência | Gestão geral; edita contas 03–08 se a flag estiver ativa; sem reconfigurar matriz nem cancelar financeiro por padrão |
 | 03 | Técnico | Consultar obras, liberar fabricação, consultar romaneios, cadastros e relatórios operacionais |
-| 04 | Almoxarifado (EDINHA, MARCIO) | Consulta de obras, recebimento, baixa, transferências e emissão de romaneios |
+| 04 | Almoxarifado | Consulta de obras, recebimento, baixa, transferências e emissão de romaneios |
 | 05 | Financeiro | Faturamento, despesas, cancelamentos e relatórios financeiros |
 | 06 | Consulta completa | Navegação e relatórios operacionais **e financeiros**, sem alteração |
 | 07 | Consulta operacional | Navegação, relatórios operacionais, sem financeiro, sem alteração |
