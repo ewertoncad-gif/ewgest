@@ -55,11 +55,24 @@ jobs:
       - name: Preparar cliente PostgreSQL
         run: sudo apt-get update && sudo apt-get install -y postgresql-client
       - name: Executar SQL real em banco descartável
+        shell: bash
         run: |
-          psql -v ON_ERROR_STOP=1 -f scripts/test-padronizacao-fixture.sql
+          set -uo pipefail
+          run_sql() {
+            local out
+            if ! out=$(psql -v ON_ERROR_STOP=1 -f "$1" 2>&1); then
+              echo "$out"
+              local err
+              err=$(printf '%s\n' "$out" | tail -n 10 | tr '\n' ' ')
+              echo "::error::Falha em $1: $err"
+              exit 1
+            fi
+            echo "$out"
+          }
+          run_sql scripts/test-padronizacao-fixture.sql
           sed '/^-- Altera apenas os campos do INSERT/,$d' database/proposals/20261126_reconhecimento_cem_descricao_exata.sql > /tmp/reconhecimento.sql
           echo COMMIT\; >> /tmp/reconhecimento.sql
-          psql -v ON_ERROR_STOP=1 -f /tmp/reconhecimento.sql
-          psql -v ON_ERROR_STOP=1 -f database/proposals/20261126_padronizacao_modulacoes.sql
-          psql -v ON_ERROR_STOP=1 -f scripts/test-padronizacao-modulacoes.sql
-          psql -v ON_ERROR_STOP=1 -f scripts/test-cem-equivalencia-modulacoes.sql
+          run_sql /tmp/reconhecimento.sql
+          run_sql database/proposals/20261126_padronizacao_modulacoes.sql
+          run_sql scripts/test-padronizacao-modulacoes.sql
+          run_sql scripts/test-cem-equivalencia-modulacoes.sql
