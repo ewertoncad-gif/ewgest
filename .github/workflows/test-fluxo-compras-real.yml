@@ -1,8 +1,28 @@
 name: Verificar fluxo real de compras
+
 on:
   pull_request:
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-fluxo-compras-real-postgres.sql'
+      - '.github/workflows/test-fluxo-compras-real.yml'
   push:
     branches: [main]
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-fluxo-compras-real-postgres.sql'
+      - '.github/workflows/test-fluxo-compras-real.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   compras-operacionais:
     runs-on: ubuntu-latest

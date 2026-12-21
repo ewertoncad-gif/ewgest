@@ -1,8 +1,28 @@
 name: Verificar transferências físicas
+
 on:
   pull_request:
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-fluxo-transferencias-postgres.sql'
+      - '.github/workflows/test-fluxo-transferencias.yml'
   push:
     branches: [main]
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-fluxo-transferencias-postgres.sql'
+      - '.github/workflows/test-fluxo-transferencias.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   transferencias:
     runs-on: ubuntu-latest

@@ -1,8 +1,28 @@
 name: Verificar paridade de homologação
+
 on:
   pull_request:
+    paths:
+      - 'scripts/comparar-catalogos-homologacao.mjs'
+      - 'scripts/homologacao-catalogo.sql'
+      - 'scripts/test-comparar-catalogos-homologacao.mjs'
+      - '.github/workflows/homologacao-paridade.yml'
   push:
     branches: [main]
+    paths:
+      - 'scripts/comparar-catalogos-homologacao.mjs'
+      - 'scripts/homologacao-catalogo.sql'
+      - 'scripts/test-comparar-catalogos-homologacao.mjs'
+      - '.github/workflows/homologacao-paridade.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   comparar:
     runs-on: ubuntu-latest

@@ -1,8 +1,28 @@
 name: Verificar autorização por empresa
+
 on:
   pull_request:
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-permissoes-empresa-postgres.sql'
+      - '.github/workflows/test-permissoes-empresa.yml'
   push:
     branches: [main]
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-permissoes-empresa-postgres.sql'
+      - '.github/workflows/test-permissoes-empresa.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   empresa:
     runs-on: ubuntu-latest

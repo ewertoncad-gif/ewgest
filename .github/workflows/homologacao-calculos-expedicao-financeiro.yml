@@ -1,8 +1,28 @@
 name: Verificar cálculos integrados de expedição e financeiro
+
 on:
   pull_request:
+    paths:
+      - 'app.html'
+      - 'assets/composicao-expedicao-core.mjs'
+      - 'scripts/test-integracao-calculos-expedicao-financeiro.mjs'
+      - '.github/workflows/homologacao-calculos-expedicao-financeiro.yml'
   push:
     branches: [main]
+    paths:
+      - 'app.html'
+      - 'assets/composicao-expedicao-core.mjs'
+      - 'scripts/test-integracao-calculos-expedicao-financeiro.mjs'
+      - '.github/workflows/homologacao-calculos-expedicao-financeiro.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   calculos:
     runs-on: ubuntu-latest

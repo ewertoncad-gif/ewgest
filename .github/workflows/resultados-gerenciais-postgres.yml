@@ -1,10 +1,28 @@
 name: Verificar resultados gerenciais no PostgreSQL
+
 on:
   pull_request:
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-resultados-gerenciais-postgres.sql'
+      - '.github/workflows/resultados-gerenciais-postgres.yml'
   push:
     branches: [main]
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-resultados-gerenciais-postgres.sql'
+      - '.github/workflows/resultados-gerenciais-postgres.yml'
+  workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   resultados-gerenciais-postgres:
     runs-on: ubuntu-latest

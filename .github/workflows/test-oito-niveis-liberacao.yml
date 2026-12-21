@@ -1,8 +1,28 @@
 name: Verificar oito níveis e liberação completa
+
 on:
   pull_request:
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-oito-niveis-liberacao-postgres.sql'
+      - '.github/workflows/test-oito-niveis-liberacao.yml'
   push:
     branches: [main]
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-oito-niveis-liberacao-postgres.sql'
+      - '.github/workflows/test-oito-niveis-liberacao.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   autorizacao:
     runs-on: ubuntu-latest

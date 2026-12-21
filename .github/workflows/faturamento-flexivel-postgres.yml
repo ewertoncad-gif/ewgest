@@ -1,10 +1,28 @@
 name: Verificar faturamento flexível no PostgreSQL
+
 on:
   pull_request:
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-faturamento-flexivel-postgres.sql'
+      - '.github/workflows/faturamento-flexivel-postgres.yml'
   push:
     branches: [main]
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-faturamento-flexivel-postgres.sql'
+      - '.github/workflows/faturamento-flexivel-postgres.yml'
+  workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   faturamento-postgres:
     runs-on: ubuntu-latest

@@ -1,8 +1,28 @@
 name: Verificar integridade financeira por empresa
+
 on:
   pull_request:
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-integridade-financeira-postgres.sql'
+      - '.github/workflows/test-integridade-financeira.yml'
   push:
     branches: [main]
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-integridade-financeira-postgres.sql'
+      - '.github/workflows/test-integridade-financeira.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   integridade:
     runs-on: ubuntu-latest

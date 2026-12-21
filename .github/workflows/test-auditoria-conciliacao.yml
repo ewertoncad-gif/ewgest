@@ -1,8 +1,28 @@
 name: Verificar conciliação financeira integrada
+
 on:
   pull_request:
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-auditoria-conciliacao-postgres.sql'
+      - '.github/workflows/test-auditoria-conciliacao.yml'
   push:
     branches: [main]
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-auditoria-conciliacao-postgres.sql'
+      - '.github/workflows/test-auditoria-conciliacao.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   conciliacao:
     runs-on: ubuntu-latest

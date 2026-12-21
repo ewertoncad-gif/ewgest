@@ -1,10 +1,28 @@
 name: Verificar financeiro empresarial no PostgreSQL
+
 on:
   pull_request:
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-financeiro-empresarial-postgres.sql'
+      - '.github/workflows/financeiro-empresarial-postgres.yml'
   push:
     branches: [main]
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-financeiro-empresarial-postgres.sql'
+      - '.github/workflows/financeiro-empresarial-postgres.yml'
+  workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   financeiro-empresarial-postgres:
     runs-on: ubuntu-latest

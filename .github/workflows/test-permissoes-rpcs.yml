@@ -1,8 +1,28 @@
 name: Verificar autorização de RPCs legados
+
 on:
   pull_request:
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-permissoes-rpcs-postgres.sql'
+      - '.github/workflows/test-permissoes-rpcs.yml'
   push:
     branches: [main]
+    paths:
+      - 'database/**'
+      - 'supabase/**'
+      - 'scripts/test-permissoes-rpcs-postgres.sql'
+      - '.github/workflows/test-permissoes-rpcs.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   permissoes:
     runs-on: ubuntu-latest
