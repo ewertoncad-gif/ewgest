@@ -47,6 +47,7 @@ const htmlSemScripts = appHtml.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ''
 const omieCss = read('assets/omie-integracao.css');
 const omieJs = read('assets/omie-integracao.js');
 const omieXlsxMjs = read('assets/omie-xlsx.mjs');
+const omieApiCoreMjs = read('assets/omie-api-core.mjs');
 
 const fixtureScript = `
   let session = { access_token: 'mock-token' };
@@ -128,6 +129,9 @@ try {
     }
     if (url.pathname === '/assets/omie-xlsx.mjs') {
       return route.fulfill({ status: 200, contentType: 'application/javascript; charset=utf-8', body: omieXlsxMjs });
+    }
+    if (url.pathname === '/assets/omie-api-core.mjs') {
+      return route.fulfill({ status: 200, contentType: 'application/javascript; charset=utf-8', body: omieApiCoreMjs });
     }
     if (url.pathname.endsWith('.css')) return route.fulfill({ status: 200, contentType: 'text/css', body: '' });
     return route.fulfill({ status: 200, contentType: 'application/javascript', body: '' });

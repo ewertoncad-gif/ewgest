@@ -1,4 +1,4 @@
-name: Integração OMIE — XLSX, Chromium e PostgreSQL 17
+name: Integração OMIE — Planilhas, API Direta, Chromium e PostgreSQL 17
 
 on:
   workflow_dispatch:
@@ -6,25 +6,23 @@ on:
     branches: [main, 'gemini/**']
     paths:
       - 'app.html'
-      - 'assets/omie-xlsx.mjs'
-      - 'assets/omie-integracao.js'
-      - 'assets/omie-integracao.css'
-      - 'database/proposals/20261221_integracao_omie_equivalencias.sql'
-      - 'scripts/test-omie-xlsx.mjs'
-      - 'scripts/test-omie-integracao-browser.mjs'
-      - 'scripts/test-omie-equivalencias-postgres.sql'
+      - 'assets/omie-*.mjs'
+      - 'assets/omie-*.js'
+      - 'assets/omie-*.css'
+      - 'supabase/functions/ewgest-omie/**'
+      - 'database/proposals/*omie*.sql'
+      - 'scripts/test-omie-*'
       - '.github/workflows/integracao-omie.yml'
   pull_request:
-    branches: [main]
+    branches: [main, 'gemini/**']
     paths:
       - 'app.html'
-      - 'assets/omie-xlsx.mjs'
-      - 'assets/omie-integracao.js'
-      - 'assets/omie-integracao.css'
-      - 'database/proposals/20261221_integracao_omie_equivalencias.sql'
-      - 'scripts/test-omie-xlsx.mjs'
-      - 'scripts/test-omie-integracao-browser.mjs'
-      - 'scripts/test-omie-equivalencias-postgres.sql'
+      - 'assets/omie-*.mjs'
+      - 'assets/omie-*.js'
+      - 'assets/omie-*.css'
+      - 'supabase/functions/ewgest-omie/**'
+      - 'database/proposals/*omie*.sql'
+      - 'scripts/test-omie-*'
       - '.github/workflows/integracao-omie.yml'
 
 permissions:
@@ -46,10 +44,14 @@ jobs:
         run: npm install --no-save playwright && npx playwright install chromium
       - name: Validar integridade de assets e segredos
         run: node scripts/test-assets-integridade.mjs
-      - name: Executar testes unitários OpenXML OMIE
+      - name: Executar testes unitários OpenXML OMIE (Planilhas)
         run: node scripts/test-omie-xlsx.mjs
-      - name: Executar teste E2E Chromium (desktop e mobile)
+      - name: Executar testes unitários API Direta OMIE e Edge Function
+        run: node scripts/test-omie-api-core.mjs
+      - name: Executar teste E2E Chromium — Planilhas OMIE
         run: node scripts/test-omie-integracao-browser.mjs
+      - name: Executar teste E2E Chromium — API Direta OMIE
+        run: node scripts/test-omie-api-browser.mjs
 
   omie-postgres:
     runs-on: ubuntu-latest
@@ -68,7 +70,7 @@ jobs:
           --health-retries 10
     steps:
       - uses: actions/checkout@v4
-      - name: Validar proposta SQL OMIE no PostgreSQL 17
+      - name: Validar propostas SQL OMIE (Planilhas + API Bidirecional) no PostgreSQL 17
         env:
           PGPASSWORD: test
-        run: psql -h 127.0.0.1 -U postgres -d ewgest_test -v ON_ERROR_STOP=1 -f scripts/test-omie-equivalencias-postgres.sql
+        run: psql -h 127.0.0.1 -U postgres -d ewgest_test -v ON_ERROR_STOP=1 -f scripts/test-omie-api-postgres.sql
