@@ -9,13 +9,14 @@ import {
   formatarDataBR,
   normalizarDocumento,
   normalizarTexto,
-} from './omie-xlsx.mjs?v=20261221d';
+} from './omie-xlsx.mjs?v=20261221i';
 
 export const OMIE_API_BASE = 'https://app.omie.com.br/api/v1';
 
 export const OMIE_ENDPOINTS = {
   empresas: '/geral/empresas/',
   clientes: '/geral/clientes/',
+  produtos: '/geral/produtos/',
   projetos: '/geral/projetos/',
   categorias: '/geral/categorias/',
   contas_correntes: '/geral/contacorrente/',
@@ -37,6 +38,7 @@ export const OMIE_METODOS_BLOQUEADOS = new Set([
   'AlterarContaPagar',
   'LancarPagamento',
   'ExcluirCliente',
+  'ExcluirProduto',
   'ExcluirProjeto',
   'ExcluirOS',
   'ExcluirPedCompra',
@@ -62,6 +64,7 @@ export function codigoIntegracao(entidade, idOuChave) {
   const prefixos = {
     cliente: 'EWGEST-CLI',
     fornecedor: 'EWGEST-FORN',
+    produto: 'EWGEST-PROD',
     projeto: 'EWGEST-OBRA',
     pedido_compra: 'EWGEST-PC',
     ordem_servico: 'EWGEST-OS',
@@ -380,14 +383,20 @@ export function traduzirErroOmie(errOrBody) {
   if (/Client-8020|429|limite|consumo|simult/i.test(full)) {
     return 'Limite de requisições da API OMIE atingido temporariamente (rate limit). Aguarde 60 segundos antes de tentar novamente.';
   }
+  if (/n[aã]o existem registros/i.test(full)) {
+    return 'Nenhum registro encontrado no OMIE para os filtros consultados.';
+  }
   if (/Client-5113|duplicad|j[aá]\s+cadastrad/i.test(full)) {
     return 'Registro já existente no OMIE (controle de duplicidade acionado). Sincronize o vínculo antes de reenviar.';
   }
   if (/Client-4067|CNPJ|CPF|d[ií]gito/i.test(full)) {
     return `Validação fiscal do OMIE rejeitou o documento (CNPJ/CPF): ${msg}`;
   }
-  if (/timeout|AbortError|ETIMEDOUT/i.test(full)) {
-    return 'Tempo limite excedido ao comunicar com a API do OMIE. Nenhuma alteração local foi aplicada.';
+  if (/timeout|AbortError|TimeoutError|ETIMEDOUT/i.test(full)) {
+    return 'Tempo limite excedido ao comunicar com a API do OMIE. Nenhuma alteração local foi aplicada — clique em Tentar novamente.';
+  }
+  if (/Failed to fetch|NetworkError|Load failed/i.test(full)) {
+    return 'Falha de conexão com o servidor. Verifique sua internet e clique em Tentar novamente.';
   }
   return msg || 'Erro desconhecido na comunicação com o OMIE.';
 }
@@ -628,4 +637,75 @@ export function executarSimulacaoOmie(acao, ctx, estado = {}) {
   }
 
   throw Error('Ação OMIE não suportada: ' + acao);
+}
+
+export function buildPayloadProdutoOmie(item = {}, configEmpresa = {}, vinculoExistente = null) {
+  const codigo = String(item.codigo_omie || item.codigo || '').trim().slice(0, 60);
+  const descricao = String(item.descricao || '').trim().slice(0, 120);
+  if (!codigo || !descricao) {
+    throw Error('Informe código e descrição válidos para cadastrar o produto no OMIE.');
+  }
+  const limparNcm8 = v => {
+    const d = String(v || '').replace(/\D+/g, '');
+    return /^\d{8}$/.test(d) ? d : '';
+  };
+  const isEsquadria = String(item.grupo || '').toLowerCase() === 'esquadria';
+  const ncm = limparNcm8(item.ncm) || (isEsquadria ? limparNcm8(configEmpresa.ncm_esquadria_padrao) : '');
+  if (!ncm) {
+    throw Error(`NCM fiscal não confirmado para o produto ${codigo}. Cadastre um NCM válido de 8 dígitos antes de enviar ao OMIE.`);
+  }
+  const unidade = String(item.unidade || configEmpresa.unidade_padrao || 'UN').trim().toUpperCase().slice(0, 6);
+  const codInt = vinculoExistente?.codigo_integracao || codigoIntegracao('produto', codigo);
+  const param = {
+    codigo_produto_integracao: codInt,
+    codigo,
+    descricao,
+    unidade,
+    ncm,
+    valor_unitario: arredondar2(item.valor_unitario || 0),
+  };
+  if (vinculoExistente?.omie_id) {
+    param.codigo_produto = Number(vinculoExistente.omie_id);
+    return { endpoint: OMIE_ENDPOINTS.produtos, call: 'AlterarProduto', param, ncm_confirmado: true };
+  }
+  return { endpoint: OMIE_ENDPOINTS.produtos, call: 'IncluirProduto', param, ncm_confirmado: true };
+}
+
+/**
+ * Executa uma sequência de etapas OMIE com checkpoint e recuperação segura:
+ * - Se uma etapa já está marcada como concluída em `concluidas`, ela é pulada sem duplicar envio;
+ * - Em caso de erro intermediário, retorna `parcial: true` com o ponto exato da falha e a lista
+ *   de etapas concluídas para retomar apenas o que faltou.
+ */
+export async function executarFluxoComRecuperacao(etapas, executor, concluidasIniciais = []) {
+  const concluidas = new Set(Array.isArray(concluidasIniciais) ? concluidasIniciais : []);
+  const resultados = [];
+  for (const etapa of etapas) {
+    if (concluidas.has(etapa.id)) {
+      resultados.push({ id: etapa.id, label: etapa.label, status: 'pulada_ja_concluida' });
+      continue;
+    }
+    try {
+      const res = await executor(etapa);
+      concluidas.add(etapa.id);
+      resultados.push({ id: etapa.id, label: etapa.label, status: 'concluida', resultado: res });
+    } catch (err) {
+      return {
+        ok: false,
+        parcial: concluidas.size > 0,
+        etapaFalha: etapa,
+        erro: traduzirErroOmie(err),
+        concluidas: [...concluidas],
+        resultados,
+      };
+    }
+  }
+  return {
+    ok: true,
+    parcial: false,
+    etapaFalha: null,
+    erro: null,
+    concluidas: [...concluidas],
+    resultados,
+  };
 }

@@ -151,3 +151,49 @@ assert.ok(!edgeCode.includes('Access-Control-Allow-Origin\': \'*\''), 'CORS jama
 assert.ok(edgeCode.includes("OMIE_LIBERAR_PRODUCAO") && edgeCode.includes('bloqueado_integridade'), 'Modo produção deve ficar bloqueado até liberação explícita (alerta de integridade)');
 
 console.log('OK: test-omie-api-core validou builders oficiais OMIE, hard-guards fiscais, reconciliação anti-duplicidade, simulação completa e segurança da Edge Function.');
+
+// 10. Builder de produtos (/geral/produtos/), exigência de NCM confirmado e recuperação segura de operações parciais
+import { buildPayloadProdutoOmie, executarFluxoComRecuperacao } from '../assets/omie-api-core.mjs';
+
+const prodInc = buildPayloadProdutoOmie({ codigo: 'SU-001', descricao: 'Marco Suprema', unidade: 'BARRA', ncm: '76042920', valor_unitario: 120.5 }, {});
+assert.equal(prodInc.endpoint, '/geral/produtos/');
+assert.equal(prodInc.call, 'IncluirProduto');
+assert.equal(prodInc.ncm_confirmado, true);
+assert.equal(prodInc.param.ncm, '76042920');
+
+assert.throws(
+  () => buildPayloadProdutoOmie({ codigo: 'ROLD-10', descricao: 'Roldana dupla', unidade: 'UN', grupo: 'Acessório' }, { ncm_esquadria_padrao: '76101000' }),
+  /NCM fiscal não confirmado/i,
+  'Acessório sem NCM cadastrado não pode herdar NCM genérico de esquadria'
+);
+
+const prodAlt = buildPayloadProdutoOmie({ codigo: 'SU-001', descricao: 'Marco Suprema', unidade: 'BARRA', ncm: '76042920' }, {}, { omie_id: 7788, codigo_integracao: 'EWGEST-PROD-SU-001' });
+assert.equal(prodAlt.call, 'AlterarProduto');
+assert.equal(prodAlt.param.codigo_produto, 7788);
+
+let tentativas = 0;
+const etapas = [
+  { id: 'cliente', label: 'Cadastro de Cliente' },
+  { id: 'esquadria', label: 'Cadastro de Esquadria' },
+  { id: 'perfil', label: 'Cadastro de Perfil' },
+  { id: 'projeto', label: 'Cadastro de Obra/Projeto' },
+  { id: 'compras', label: 'Importação de Pedidos de Compra' },
+  { id: 'os', label: 'Preparação de Faturamento (OS Etapa 10)' },
+];
+const exec1 = await executarFluxoComRecuperacao(etapas, async e => {
+  tentativas++;
+  if (e.id === 'projeto') throw new Error('TimeoutError: temporário');
+  return { id: e.id, omie_id: 9000 + tentativas };
+});
+assert.equal(exec1.ok, false);
+assert.equal(exec1.parcial, true);
+assert.deepEqual(exec1.concluidas, ['cliente', 'esquadria', 'perfil']);
+
+const executadasRetomada = [];
+const exec2 = await executarFluxoComRecuperacao(etapas, async e => {
+  executadasRetomada.push(e.id);
+  return { id: e.id, omie_id: 9500 };
+}, exec1.concluidas);
+assert.equal(exec2.ok, true);
+assert.deepEqual(executadasRetomada, ['projeto', 'compras', 'os'], 'Retomada deve pular etapas já concluídas sem duplicar');
+console.log('OK: buildPayloadProdutoOmie (NCM confirmado obrigatório) e ciclo completo com recuperação segura validados.');
