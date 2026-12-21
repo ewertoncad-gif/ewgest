@@ -188,7 +188,7 @@ try {
   assert.ok(s1.includes('07.02'), 'LC116 injetado no arquivo gerado');
   assert.ok(dec(osOutFiles.get('xl/worksheets/sheet2.xml')).includes('OMIE_OS_V1_3_2_META_OK'), 'Aba oculta original preservada');
 
-  // 6. Garantir ZERO persistência em localStorage, sessionStorage, IndexedDB e zero envio sensível ao Supabase
+  // 6. Garantir ZERO persistência em localStorage, sessionStorage, IndexedDB e zero envio sensível/financeiro ao Supabase
   const storageAudit = await page.evaluate(async () => {
     const dbs = typeof indexedDB.databases === 'function' ? await indexedDB.databases() : [];
     return {
@@ -196,6 +196,8 @@ try {
       ssLen: sessionStorage.length,
       idbNames: dbs.map(d => d.name),
       supabasePayloads: JSON.stringify(window.__supabasePayloads),
+      cnpjPosExport: document.querySelector('#omieExportManualForm input[name="cliente_cnpj_cpf"]')?.value || '',
+      contaPosExport: document.querySelector('#omieExportManualForm input[name="omie_conta_corrente"]')?.value || '',
     };
   });
   assert.equal(storageAudit.lsLen, 0, 'localStorage deve permanecer vazio');
@@ -203,10 +205,22 @@ try {
   assert.equal(storageAudit.idbNames.length, 0, 'IndexedDB não deve ser criado pelo módulo OMIE');
   assert.ok(!storageAudit.supabasePayloads.includes('12345678000199') && !storageAudit.supabasePayloads.includes('12.345.678'), 'CNPJ/CPF jamais pode ser enviado ao Supabase');
   assert.ok(!storageAudit.supabasePayloads.includes('Caixinha'), 'Conta corrente jamais pode ser enviada ao Supabase');
+  assert.ok(!storageAudit.supabasePayloads.includes('valor_total_centavos'), 'Valor financeiro jamais pode ser enviado no log de exportação');
 
-  // 7. Limpar memória zera dados sensíveis
-  await page.click('#omieBtnLimparMemoria');
-  await page.waitForFunction(() => document.querySelector('#omieExportManualForm input[name="cliente_cnpj_cpf"]')?.value === '');
+  // 7. Descarte automático pós-exportação já deve ter zerado CNPJ e Conta Corrente da memória/DOM
+  assert.equal(storageAudit.cnpjPosExport, '', 'CNPJ deve ser descartado automaticamente após exportação');
+  assert.equal(storageAudit.contaPosExport, '', 'Conta corrente deve ser descartada automaticamente após exportação');
+
+  // 7b. Preencher novamente e validar descarte automático ao encerrar a sessão
+  await page.fill('#omieExportManualForm input[name="cliente_cnpj_cpf"]', '11.222.333/0001-44');
+  await page.click('#omieExportManualForm button[type="submit"]');
+  await page.evaluate(() => {
+    window.ewOmieIntegracao.encerrarSessao();
+    window.ewOmieIntegracao.abrir();
+  });
+  await page.waitForSelector('#omieExportManualForm');
+  const cnpjPosLogout = await page.locator('#omieExportManualForm input[name="cliente_cnpj_cpf"]').inputValue();
+  assert.equal(cnpjPosLogout, '', 'Dados sensíveis devem ser descartados automaticamente ao encerrar a sessão');
 
   // 8. Responsividade mobile 375px
   await page.setViewportSize({ width: 375, height: 812 });
@@ -221,7 +235,7 @@ try {
   await page.waitForFunction(() => document.getElementById('omieContent')?.textContent?.includes('não possui permissão'));
 
   assert.equal(pageErrors.length, 0, 'Zero erros de console/página esperados: ' + pageErrors.join('; '));
-  console.log('OK: test-omie-integracao-browser validou zero persistência (Supabase/localStorage/sessionStorage/IndexedDB), preenchimento manual, Planilha Complementar Simplificada, Omie_Ordens_Servico_v1_3_2.xlsx, mobile 375px e permissões.');
+  console.log('OK: test-omie-integracao-browser validou zero persistência, descarte automático pós-exportação/sessão, ausência de valor financeiro no log, Planilha Complementar, Omie_Ordens_Servico_v1_3_2.xlsx, mobile 375px e permissões.');
 } finally {
   await browser.close();
 }

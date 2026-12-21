@@ -97,7 +97,6 @@ CREATE TABLE IF NOT EXISTS public.ew_omie_exportacoes_log (
  modo_geracao text NOT NULL CHECK (modo_geracao IN ('modelo_oficial', 'conferencia')),
  arquivo_nome text NOT NULL,
  linhas_geradas integer NOT NULL CHECK (linhas_geradas >= 0),
- valor_total_centavos bigint NOT NULL DEFAULT 0,
  hash_lote text NOT NULL DEFAULT '',
  resumo jsonb NOT NULL DEFAULT '{}'::jsonb,
  exportado_por uuid NOT NULL,
@@ -158,7 +157,7 @@ BEGIN
   SELECT COALESCE(jsonb_agg(to_jsonb(l) ORDER BY l.exportado_em DESC), '[]'::jsonb) INTO v_logs
   FROM (
    SELECT id, operacao_id, obra_id, tipo_planilha, modo_geracao, arquivo_nome,
-          linhas_geradas, valor_total_centavos, hash_lote, resumo, exportado_por, exportado_em
+          linhas_geradas, hash_lote, resumo, exportado_por, exportado_em
    FROM public.ew_omie_exportacoes_log
    WHERE empresa_id = p_empresa_id AND obra_id = p_obra_id
    ORDER BY exportado_em DESC
@@ -347,7 +346,7 @@ BEGIN
 END;
 $function$;
 
--- 9. RPC idempotente para registrar auditoria técnica de exportação OMIE
+-- 9. RPC idempotente para registrar auditoria técnica de exportação OMIE (sem valores financeiros)
 CREATE OR REPLACE FUNCTION public.ew_omie_registrar_exportacao(
  p_empresa_id uuid,
  p_obra_id uuid,
@@ -356,7 +355,6 @@ CREATE OR REPLACE FUNCTION public.ew_omie_registrar_exportacao(
  p_modo_geracao text,
  p_arquivo_nome text,
  p_linhas_geradas integer,
- p_valor_total_centavos bigint DEFAULT 0,
  p_hash_lote text DEFAULT '',
  p_resumo jsonb DEFAULT '{}'::jsonb
 )
@@ -385,7 +383,7 @@ BEGIN
 
  INSERT INTO public.ew_omie_exportacoes_log(
   operacao_id, empresa_id, obra_id, tipo_planilha, modo_geracao,
-  arquivo_nome, linhas_geradas, valor_total_centavos, hash_lote, resumo,
+  arquivo_nome, linhas_geradas, hash_lote, resumo,
   exportado_por, exportado_em
  ) VALUES (
   p_operacao_id,
@@ -395,7 +393,6 @@ BEGIN
   p_modo_geracao,
   left(btrim(COALESCE(p_arquivo_nome, 'exportacao_omie.xlsx')), 200),
   GREATEST(COALESCE(p_linhas_geradas, 0), 0),
-  COALESCE(p_valor_total_centavos, 0),
   left(btrim(COALESCE(p_hash_lote, '')), 128),
   jsonb_build_object(
    'linhas', GREATEST(COALESCE(p_linhas_geradas, 0), 0),
@@ -420,11 +417,11 @@ $function$;
 REVOKE ALL ON FUNCTION public.ew_omie_consultar(uuid, uuid) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.ew_omie_salvar_config_empresa(uuid, jsonb) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.ew_omie_salvar_equivalencias(uuid, jsonb) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.ew_omie_registrar_exportacao(uuid, uuid, uuid, text, text, text, integer, bigint, text, jsonb) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.ew_omie_registrar_exportacao(uuid, uuid, uuid, text, text, text, integer, text, jsonb) FROM PUBLIC, anon;
 
 GRANT EXECUTE ON FUNCTION public.ew_omie_consultar(uuid, uuid) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.ew_omie_salvar_config_empresa(uuid, jsonb) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.ew_omie_salvar_equivalencias(uuid, jsonb) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.ew_omie_registrar_exportacao(uuid, uuid, uuid, text, text, text, integer, bigint, text, jsonb) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.ew_omie_registrar_exportacao(uuid, uuid, uuid, text, text, text, integer, text, jsonb) TO authenticated;
 
 COMMIT;

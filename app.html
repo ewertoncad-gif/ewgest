@@ -5794,6 +5794,7 @@ node('myPasswordForm').addEventListener('submit',async(event)=>{
 });
 
 node('logout').addEventListener('click',async()=>{
+ window.ewOmieIntegracao?.encerrarSessao?.();
   const old=session;
   cemDescartarRascunho();
   accessLogStopHeartbeat();
@@ -12408,6 +12409,6 @@ restaurarSessaoSalva().catch(e=>{
 <script src="/assets/cadastro-obras.js?v=20261125a"></script>
 <script defer src="/pwa-install.js?v=25"></script>
 <script src="/assets/cem-catalogo.js?v=20261220"></script>
-<script src="/assets/omie-integracao.js?v=20261221c"></script>
+<script src="/assets/omie-integracao.js?v=20261221d"></script>
 </body>
 </html>
