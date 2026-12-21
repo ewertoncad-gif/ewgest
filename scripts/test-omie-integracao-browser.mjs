@@ -136,6 +136,10 @@ try {
   // 2. Modelo padrão selecionado inclui Omie_Ordens_Servico_v1_3_2.xlsx
   assert.equal(await page.locator('#omieTipoSelect').inputValue(), 'ordem_servico');
 
+  assert.equal(await page.locator('.omieMainTabs button').count(), 2);
+  assert.equal(await page.locator('#omieBtnBaixarComplementar').isVisible(), false);
+  await page.click('#omiePlanilhaComplementar > summary');
+
   // 3. Baixar e reimportar Planilha Complementar Simplificada (.xlsx) em memória
   const [dlComp] = await Promise.all([
     page.waitForEvent('download'),
@@ -158,6 +162,7 @@ try {
   await page.fill('#omieExportManualForm input[name="cliente_cnpj_cpf"]', '12.345.678/0001-99');
   await page.fill('#omieExportManualForm input[name="omie_conta_corrente"]', 'Caixinha');
   await page.fill('#omieExportManualForm input[name="omie_categoria_servico"]', 'Clientes - Serviços Prestados');
+  await page.fill('#omieExportManualForm input[name="os_tributacao_servico"]', 'Exigível');
   await page.fill('#omieExportManualForm input[name="os_codigo_servico_municipal"]', '0702');
   await page.fill('#omieExportManualForm input[name="os_codigo_servico_lc116"]', '07.02');
   await page.click('#omieExportManualForm button[type="submit"]');
