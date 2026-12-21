@@ -1,0 +1,64 @@
+/* EWGEST — Integração OMIE por planilhas oficiais */
+.omieWrap{display:grid;gap:14px}
+.omieBar{display:flex;flex-wrap:wrap;gap:10px;align-items:end;justify-content:space-between}
+.omieBar label{display:grid;gap:4px;min-width:220px;flex:1}
+.omieTabs{display:flex;flex-wrap:wrap;gap:8px;border-bottom:1px solid rgba(120,145,170,.24);padding-bottom:8px}
+.omieTab{background:transparent;border:1px solid rgba(120,145,170,.35);color:inherit;padding:8px 14px;border-radius:10px;cursor:pointer;font-weight:600}
+.omieTab.active{background:#16354c;color:#fff;border-color:#16354c}
+.omieKpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.omieKpi{border:1px solid rgba(120,145,170,.24);border-radius:12px;padding:12px;background:rgba(22,53,76,.05)}
+.omieKpi small{display:block;opacity:.78;font-size:.82rem}
+.omieKpi strong{display:block;font-size:1.25rem;margin-top:4px}
+.omieGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}
+.omieGrid label{display:grid;gap:4px;font-size:.9rem}
+.omieCard{border:1px solid rgba(120,145,170,.24);border-radius:12px;padding:14px;display:grid;gap:12px}
+.omieCard h3{margin:0;font-size:1.02rem}
+.omieBadge{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;font-size:.78rem;font-weight:700}
+.omieBadge.ok{background:#daf3e4;color:#115e37}
+.omieBadge.warn{background:#fff3cd;color:#7a5300}
+.omieBadge.err{background:#fde2e1;color:#8e1f1c}
+.omieBadge.info{background:#e1effa;color:#184a75}
+.omiePendList{display:grid;gap:8px}
+.omiePendItem{border-left:4px solid #c9413b;background:rgba(201,65,59,.07);padding:9px 12px;border-radius:8px;font-size:.9rem}
+.omiePendItem.ALERTA{border-left-color:#c68a13;background:rgba(198,138,19,.08)}
+.omieTemplateBox{border:1px dashed rgba(33,122,130,.55);border-radius:12px;padding:12px;background:rgba(33,122,130,.05);display:grid;gap:8px}
+.omieTableWrap{overflow-x:auto;border:1px solid rgba(120,145,170,.22);border-radius:10px}
+.omieTable{width:100%;border-collapse:collapse;font-size:.86rem}
+.omieTable th,.omieTable td{padding:7px 9px;border-bottom:1px solid rgba(120,145,170,.16);text-align:left;vertical-align:top}
+.omieTable th{background:rgba(22,53,76,.08);white-space:nowrap}
+.omieActions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.omieStatusLine{min-height:1.2em;font-weight:600}
+.omieConnStrip{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:10px;background:rgba(22,53,76,.08);border:1px solid rgba(120,145,170,.24)}
+.omieApiActions{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+.omieActionCard{border:1px solid rgba(120,145,170,.26);border-radius:12px;padding:12px;display:grid;gap:8px;align-content:space-between;background:rgba(22,53,76,.04)}
+.omieActionCard h4{margin:0;font-size:.96rem}
+.omieActionCard p{margin:0;font-size:.84rem;opacity:.84;line-height:1.4}
+.omieSafetyNote{border-left:4px solid #217a82;background:rgba(33,122,130,.08);padding:9px 12px;border-radius:8px;font-size:.86rem}
+@media (max-width:640px){
+  .omieBar label{min-width:100%}
+  .omieGrid{grid-template-columns:1fr}
+  .omieApiActions{grid-template-columns:1fr}
+  .omieActions .btn{width:100%}
+}
+
+.omiePrivacyBanner {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e3a8a;
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.omieHeaderBar{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:12px}
+.omieHeaderBar select,.omieGrid2 input,.omieGrid2 select{width:100%;max-width:100%;box-sizing:border-box}
+.omieGrid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+.omieGrid2>div{min-width:0;display:grid;gap:4px}
+.omiePreviewWrap{overflow-x:auto;max-width:100%;border:1px solid rgba(120,145,170,.22);border-radius:10px}
+.omieUploadBox{border:1px dashed rgba(33,122,130,.55);border-radius:12px;padding:12px;background:rgba(33,122,130,.05);display:grid;gap:8px;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}
+#omieContent,#omieContent .panel{max-width:100%;box-sizing:border-box}
+@media (max-width:640px){
+  .omieHeaderBar,.omieGrid2{grid-template-columns:1fr}
+}

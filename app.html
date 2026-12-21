@@ -816,6 +816,7 @@
 <link rel="stylesheet" href="/assets/niveis-acesso.css?v=20261124c">
 <link rel="stylesheet" href="/assets/cadastros-pages.css?v=20261121b">
 <link rel="stylesheet" href="/assets/compras-estoque.css?v=20261125e">
+<link rel="stylesheet" href="/assets/omie-integracao.css?v=20261221c">
 </head>
 <body>
 <div class="wrap">
@@ -870,6 +871,7 @@
     <div class="workspaceNavCaption workspaceNavCaptionSecond">FINANÇAS E RELATÓRIOS</div>
     <button id="navFinanceiro" class="workspaceLink hidden" type="button"><span class="navSymbol">◈</span> Financeiro das obras</button>
     <button id="navFinanceiroEmpresa" class="workspaceLink hidden" type="button"><span class="navSymbol">◈</span> Financeiro empresarial</button>
+    <button id="navOmie" class="workspaceLink hidden" type="button"><span class="navSymbol">⇄</span> Integração OMIE</button>
     <button id="navRelatorios" class="workspaceLink hidden" type="button"><span class="navSymbol">▤</span> Relatórios</button>
 
     <button id="navAuditoria" class="workspaceLink hidden" type="button"><span class="navSymbol">✓</span> Central de auditoria</button>
@@ -1050,6 +1052,7 @@
             <p id="finCostMessage" class="feedback" role="status"></p>
           </div>
     </section>
+    <section id="omiePage" class="hidden"><div class="head"><div><h1>Integração OMIE</h1><p class="muted">Diagnóstico de pendências, equivalências e geração automática de planilhas no formato original do OMIE por obra.</p></div></div><div id="omieContent"></div></section>
     <section id="auditoriaPage" class="hidden"><div class="head"><div><h1>Central de auditoria</h1><p class="muted">Verificações integradas de consistência por setor, sem alteração de dados.</p></div><button id="auditRefresh" type="button" class="btn secondary">Conferir novamente</button></div><div class="section panel"><p id="auditStatus" role="status" class="feedback"></p><div id="auditConteudo"></div></div><div class="section panel"><h2>Histórico de conferências</h2><p class="hint">Registre uma nova conferência para guardar seus resultados e autoria. A consulta normal não cria registros.</p><div class="finFormRows"><button id="auditRegistrar" type="button" class="btn primary">Registrar auditoria</button><button id="auditHistorico" type="button" class="btn secondary">Consultar histórico</button></div><p id="auditHistoricoStatus" role="status" class="feedback"></p><div id="auditHistoricoConteudo"></div></div></section>
     <section id="rhPage" class="hidden"><div class="head"><div><h1>Recursos humanos</h1><p class="muted">Funcionários, horas-homem e folha gerencial.</p></div></div><div class="section panel"><div class="finFormRows"><label>De <input id="rhInicio" type="date"></label><label>Até <input id="rhFim" type="date"></label><button id="rhRefresh" type="button" class="btn secondary">Atualizar</button></div><p id="rhStatus" role="status" class="feedback"></p><div id="rhConteudo"></div></div></section>
     <section id="toolsPage" class="hidden"><div class="head"><div><h1>Ferramentas e máquinas</h1><p class="muted">Cadastros, maletas, custódia e romaneios de entrega e devolução.</p></div><button id="toolRefresh" type="button" class="btn secondary">Atualizar</button></div><div class="section panel"><p id="toolStatus" role="status" class="feedback"></p><div id="toolConteudo"></div></div></section>
@@ -2798,6 +2801,7 @@ function permissaoParaTela(view){
  if(view==='workPendingPage')return modoObrasPermitido('pending');
  if(view==='manageWorks'&&manageWorksUndoMode)return modoObrasPermitido('workUndo');
  if(view==='auditoriaPage')return temPermissao('auditoria.consultar');
+ if(view==='omiePage')return Object.prototype.hasOwnProperty.call(currentAccessFlags,'omie.consultar')?temPermissao('omie.consultar'):temPermissao('financeiro.consultar');
  if(view==='rhPage')return temPermissao('rh.consultar');
  if(view==='toolsPage')return temPermissao('ferramentas.consultar');
  if(view==='financeiroEmpresa')return temPermissao('financeiro.consultar')&&temPermissao('relatorios.financeiros');
@@ -2868,13 +2872,14 @@ function setView(view){
   node('startup').classList.add('hidden');
   if(view!=='login'&&view!=='dashboard'&&view!=='myPassword'&&accessReady&&!permissaoParaTela(view))
     view='dashboard';
-  for(const id of ['login','dashboard','worksPage','detail','workPendingPage','manageWorks','romaneiosPage','compras','recebimento','almoxNotas','cadastros','fornecedoresPage','galpoesPage','insumosPage','unidadesPage','typologies','manufacturers','materials','stock','financeiro','financeiroEmpresa','rhPage','toolsPage','auditoriaPage','relatorios','cemImport','users','accessLevels','cadastroLocaisEstoque','myPassword'])
+  for(const id of ['login','dashboard','worksPage','detail','workPendingPage','manageWorks','romaneiosPage','compras','recebimento','almoxNotas','cadastros','fornecedoresPage','galpoesPage','insumosPage','unidadesPage','typologies','manufacturers','materials','stock','financeiro','financeiroEmpresa','omiePage','rhPage','toolsPage','auditoriaPage','relatorios','cemImport','users','accessLevels','cadastroLocaisEstoque','myPassword'])
     node(id).classList.toggle('hidden',id!==view);
   node('logout').classList.toggle('hidden',view==='login');
   node('myPasswordHeader').classList.toggle('hidden',view==='login');
   const autenticado=view!=='login';
   if(view!=='dashboard')window.ewGerencial?.limpar();
   if(view!=='financeiroEmpresa')window.ewFinanceiroEmpresa?.limpar();
+  if(view!=='omiePage')window.ewOmieIntegracao?.limpar();
   if(view!=='auditoriaPage')window.ewAuditoriaIntegrada?.limpar();
  if(!['rhPage','toolsPage'].includes(view))window.ewSetoresIndustriais?.limpar();
   if(!autenticado){expCompSeq++;expCompCtx=null;romaneioComposicaoSeq++;romaneioComposicoes=new Map();expedicaoAtivaMap=new Map();node('expCompOverlay').classList.add('hidden');node('expCompPicker').classList.add('hidden');node('expCompRows').replaceChildren();node('expCompSimilar').replaceChildren();node('romaneioModal').classList.add('hidden');node('typologyEditOverlay').classList.add('hidden');}
@@ -2902,7 +2907,7 @@ function setView(view){
   }
   const ativo=view==='detail'||view==='workPendingPage'||(view==='manageWorks'&&manageWorksUndoMode)?'worksPage':view;
   for(const [id,target] of [['navHome','dashboard'],['navWorks','worksPage'],['navRomaneios','romaneiosPage'],['navCompras','compras'],['navRecebimento','recebimento'],['navEnviarNotas','almoxNotas'],['navCadastros','cadastros'],
-      ['navTypologies','typologies'],['navManufacturers','manufacturers'],['navMaterials','materials'],['navStock','stock'],['navFinanceiro','financeiro'],['navFinanceiroEmpresa','financeiroEmpresa'],['navRH','rhPage'],['navFerramentas','toolsPage'],['navAuditoria','auditoriaPage'],['navRelatorios','relatorios'],['navCem','cemImport'],['navUsers','users'],['navAccessLevels','accessLevels']]){
+      ['navTypologies','typologies'],['navManufacturers','manufacturers'],['navMaterials','materials'],['navStock','stock'],['navFinanceiro','financeiro'],['navFinanceiroEmpresa','financeiroEmpresa'],['navOmie','omiePage'],['navRH','rhPage'],['navFerramentas','toolsPage'],['navAuditoria','auditoriaPage'],['navRelatorios','relatorios'],['navCem','cemImport'],['navUsers','users'],['navAccessLevels','accessLevels']]){
     const button=node(id);
     const selecionado=!button.disabled&&(ativo===target||(id==='navCadastros'&&
       ['materials','typologies','manufacturers','users','fornecedoresPage','galpoesPage','insumosPage','unidadesPage','cadastroLocaisEstoque','manageWorks'].includes(ativo)));
@@ -2911,6 +2916,7 @@ function setView(view){
   }
   if(view==='dashboard')void window.ewGerencial?.abrir();
   if(view==='financeiroEmpresa')void window.ewFinanceiroEmpresa?.abrir();
+  if(view==='omiePage')void window.ewOmieIntegracao?.abrir();
   if(view==='auditoriaPage')void window.ewAuditoriaIntegrada?.abrir();
  if(['rhPage','toolsPage'].includes(view))void window.ewSetoresIndustriais?.abrir(view);
 }
@@ -3096,6 +3102,7 @@ async function loadPanel({manterTela=false}={}){
     else node(id).classList.toggle('hidden',!temPermissao(flag));
   }
   setNavPermission('navFinanceiroEmpresa',temPermissao('financeiro.consultar')&&temPermissao('relatorios.financeiros'));
+  setNavPermission('navOmie',permissaoParaTela('omiePage'));
   setNavPermission('navRH',temPermissao('rh.consultar'));setNavPermission('navFerramentas',temPermissao('ferramentas.consultar'));
   setNavPermission('navAuditoria',temPermissao('auditoria.consultar'));
   setNavPermission('navRelatorios',podeVerRelatorios());
@@ -5787,6 +5794,7 @@ node('myPasswordForm').addEventListener('submit',async(event)=>{
 });
 
 node('logout').addEventListener('click',async()=>{
+ window.ewOmieIntegracao?.encerrarSessao?.();
   const old=session;
   cemDescartarRascunho();
   accessLogStopHeartbeat();
@@ -10055,6 +10063,7 @@ node('almoxNotaForm').addEventListener('submit',almoxNotaEnviar);
 
 node('navFinanceiro').addEventListener('click',()=>abrirFinanceiro());
 node('navFinanceiroEmpresa').addEventListener('click',()=>{if(permissaoParaTela('financeiroEmpresa'))setView('financeiroEmpresa');});
+node('navOmie').addEventListener('click',()=>{if(permissaoParaTela('omiePage'))setView('omiePage');});
 node('navAuditoria').addEventListener('click',()=>{if(permissaoParaTela('auditoriaPage'))setView('auditoriaPage');});
 node('navRH').addEventListener('click',()=>{if(permissaoParaTela('rhPage'))setView('rhPage');});
 node('navFerramentas').addEventListener('click',()=>{if(permissaoParaTela('toolsPage'))setView('toolsPage');});
@@ -12400,5 +12409,6 @@ restaurarSessaoSalva().catch(e=>{
 <script src="/assets/cadastro-obras.js?v=20261125a"></script>
 <script defer src="/pwa-install.js?v=25"></script>
 <script src="/assets/cem-catalogo.js?v=20261220"></script>
+<script src="/assets/omie-integracao.js?v=20261221d"></script>
 </body>
 </html>

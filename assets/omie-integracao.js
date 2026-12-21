@@ -1,0 +1,1386 @@
+/* EWGEST — Integração OMIE por obra via planilhas oficiais (.xlsx).
+   POLÍTICA ESTRITA DE PRIVACIDADE (PR #238):
+   - Zero credenciais OMIE no frontend.
+   - Zero persistência de dados sensíveis (CNPJ/CPF, endereço, telefone, e-mail, conta corrente,
+     modelos XLSX ou cadastros de clientes/fornecedores) no Supabase, localStorage, sessionStorage ou IndexedDB.
+   - Todos os dados sensíveis e modelos oficiais (incluindo Omie_Ordens_Servico_v1_3_2.xlsx) ficam
+     exclusivamente em memória volátil da sessão atual, via preenchimento manual na exportação ou
+     importação da Planilha Complementar Simplificada (.xlsx). */
+(() => {
+  'use strict';
+
+  // Publicação de demonstração: ativar conexão real exige nova revisão e homologação.
+  const OMIE_API_REAL_LIBERADA = false;
+  const el = id => document.getElementById(id);
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const money = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
+  let corePromise = null;
+  let apiCorePromise = null;
+  const loadCore = () => {
+    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261221d');
+    return corePromise;
+  };
+  const loadApiCore = () => {
+    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261221d');
+    return apiCorePromise;
+  };
+
+  function temFlagOmie(chave, fallbackFn) {
+    if (typeof currentAccessFlags === 'object' && currentAccessFlags && Object.prototype.hasOwnProperty.call(currentAccessFlags, chave)) {
+      return temPermissao(chave);
+    }
+    return fallbackFn();
+  }
+
+  const podeConsultar = () => temFlagOmie('omie.consultar', () => temPermissao('financeiro.consultar'));
+  const podeConfigurar = () => temFlagOmie('omie.configurar', () => temPermissao('financeiro.consultar') && (temPermissao('cadastros.editar') || temPermissao('financeiro.faturar')));
+  const podeExportar = () => temFlagOmie('omie.exportar', () => temPermissao('financeiro.consultar') && (temPermissao('financeiro.faturar') || temPermissao('relatorios.financeiros')));
+  const podeSincronizar = () => temFlagOmie('omie.sincronizar', () => podeConfigurar());
+  const podeConfigurarCredenciais = () => temFlagOmie('omie.configurar_credenciais', () => Number(currentAccessLevel || 0) === 1);
+
+  // Armazenamento EXCLUSIVAMENTE em memória volátil da sessão atual (descartado ao recarregar/sair).
+  // NUNCA utiliza localStorage, sessionStorage ou IndexedDB.
+  const memTemplates = new Map();
+  const memSessaoEmpresa = new Map(); // companyId -> { obras: { [obraId]: {...} }, fornecedores: { [key]: {...} }, itensOsManuais: { [obraId]: [] } }
+  const memSimApi = new Map(); // companyId -> estado simulado da API em memória
+
+  function defaultApiEstado() {
+    return {
+      conexao: {
+        configurada: false,
+        modo_operacao: 'simulado',
+        auth_tipo: 'supabase_secret',
+        app_key_mascarada: '',
+        secret_ref: '',
+        permitir_escrita_omie: false,
+        bloquear_faturamento_fiscal: true,
+        ativo: true,
+        ultimo_teste_status: 'nao_testado',
+        ultimo_teste_mensagem: 'Pronto para demonstração em modo simulado seguro.',
+        ultima_sincronizacao_em: null,
+        ultima_sincronizacao_status: null,
+      },
+      vinculos: [],
+      pedidos_compra: [],
+      ordens_servico: [],
+      historico: [],
+    };
+  }
+
+  function readSimStateMem(companyId) {
+    if (!memSimApi.has(companyId)) memSimApi.set(companyId, defaultApiEstado());
+    return memSimApi.get(companyId);
+  }
+  function writeSimStateMem(companyId, st) {
+    memSimApi.set(companyId, st);
+  }
+
+  function getMemEmpresa(companyId) {
+    if (!memSessaoEmpresa.has(companyId)) {
+      memSessaoEmpresa.set(companyId, { obras: {}, fornecedores: {}, itensOsManuais: {} });
+    }
+    return memSessaoEmpresa.get(companyId);
+  }
+
+  function saveTemplateMem(companyId, tipoId, record) {
+    memTemplates.set(`${companyId}:${tipoId}`, record);
+  }
+  function loadTemplateMem(companyId, tipoId) {
+    return memTemplates.get(`${companyId}:${tipoId}`) || null;
+  }
+  function deleteTemplateMem(companyId, tipoId) {
+    memTemplates.delete(`${companyId}:${tipoId}`);
+  }
+
+  async function omieEdgeCall(payload) {
+    if (!OMIE_API_REAL_LIBERADA) throw Error('API real OMIE bloqueada nesta publicação de demonstração.');
+    await ensureSession();
+    if (typeof request === 'function' && typeof API_BASE === 'undefined') {
+      return request('/functions/v1/ewgest-omie', { method: 'POST', token: session.access_token, body: payload, timeoutMs: 30000 });
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
+    try {
+      const resp = await fetch(API_BASE + '/functions/v1/ewgest-omie', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          apikey: typeof PUBLIC_KEY !== 'undefined' ? PUBLIC_KEY : '',
+          Authorization: 'Bearer ' + session.access_token,
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+        cache: 'no-store',
+      });
+      const txt = await resp.text();
+      let data = {};
+      try { data = txt ? JSON.parse(txt) : {}; } catch { throw Error('Resposta inválida da Edge Function OMIE (HTTP ' + resp.status + ').'); }
+      if (!resp.ok) throw Error(data.error || data.message || 'Erro HTTP ' + resp.status);
+      return data;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const state = {
+    companyId: null,
+    obraId: '',
+    tipoId: 'ordem_servico',
+    tab: 'geracao',
+    backendDisponivel: false,
+    edgeDisponivel: false,
+    carregando: false,
+    syncBusy: false,
+    core: null,
+    apiCore: null,
+    configEmpresa: {},
+    obraDados: {},
+    fornecedoresDados: [],
+    itensOsManuais: [],
+    equivalencias: [],
+    exportacoes: [],
+    apiEstado: defaultApiEstado(),
+    obraData: null,
+    templateAtual: null,
+    diagnostico: null,
+    linhasPrevias: [],
+    seq: 0,
+  };
+
+  function obrasDisponiveis() {
+    const compId = currentCompany?.id;
+    return (Array.isArray(works) ? works : [])
+      .filter(w => (!compId || !w.empresa_id || w.empresa_id === compId) && !w.cadastro_manual)
+      .sort((a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR'));
+  }
+
+  async function carregarConfigTecnica(companyId, obraId) {
+    // Carrega apenas parâmetros técnicos NÃO sensíveis e equivalências do Supabase (se RPC existir).
+    try {
+      await ensureSession();
+      const res = await request('/rest/v1/rpc/ew_omie_consultar', {
+        method: 'POST',
+        token: session.access_token,
+        body: { p_empresa_id: companyId, p_obra_id: obraId || null },
+      });
+      state.backendDisponivel = true;
+      const cfg = { ...(res?.config_empresa || {}) };
+      delete cfg.conta_corrente_padrao; // Garantia defensiva: nunca persistida
+      state.configEmpresa = cfg;
+      state.equivalencias = Array.isArray(res?.equivalencias) ? res.equivalencias : [];
+      state.exportacoes = Array.isArray(res?.exportacoes) ? res.exportacoes : [];
+    } catch {
+      state.backendDisponivel = false;
+      state.exportacoes = [];
+    }
+
+    // Dados sensíveis da sessão vêm exclusivamente da memória volátil (ou vazios ao iniciar)
+    const mem = getMemEmpresa(companyId);
+    state.obraDados = obraId ? { ...(mem.obras[obraId] || {}) } : {};
+    state.itensOsManuais = obraId ? [...(mem.itensOsManuais[obraId] || [])] : [];
+    state.fornecedoresDados = Object.values(mem.fornecedores || {});
+  }
+
+  async function carregarDadosObra(companyId, obraId) {
+    const eqEmp = `eq.${companyId}`;
+    const eqObra = `eq.${obraId}`;
+    const safeGet = async (table, params) => {
+      try {
+        const res = await apiGet(table, params);
+        return Array.isArray(res) ? res : [];
+      } catch {
+        return [];
+      }
+    };
+
+    const [esquadrias, faturamentos, despesas, romaneios, fornecedores, locais, revisoes] = await Promise.all([
+      safeGet('esquadrias', { select: 'id,codigo,descricao,localizacao,largura_mm,altura_mm,quantidade,qtd_liberada,qtd_fabricada', empresa_id: eqEmp, obra_id: eqObra, limit: '2000' }),
+      safeGet('ew_obra_faturamentos', { select: '*', empresa_id: eqEmp, obra_id: eqObra, order: 'criado_em.desc', limit: '1000' }),
+      safeGet('ew_obra_despesas', { select: '*', empresa_id: eqEmp, obra_id: eqObra, order: 'criado_em.desc', limit: '1000' }),
+      safeGet('romaneios', { select: 'id,obra_id,numero,data_saida,motorista,placa,observacoes,criado_em,status', empresa_id: eqEmp, obra_id: eqObra, order: 'criado_em.desc', limit: '500' }),
+      safeGet('ew_fornecedores', { select: 'id,nome,ativo', empresa_id: eqEmp, order: 'nome.asc', limit: '1000' }),
+      safeGet('ew_locais_fisicos', { select: 'nome,ativo', empresa_id: eqEmp, order: 'nome.asc', limit: '300' }),
+      safeGet('ew_precificacao_revisoes', { select: 'id,versao,aprovado_em', empresa_id: eqEmp, obra_id: eqObra, order: 'versao.desc', limit: '1' }),
+    ]);
+
+    const fatIds = faturamentos.map(f => f.id).filter(Boolean);
+    const romIds = romaneios.map(r => r.id).filter(Boolean);
+    const revId = revisoes[0]?.id || null;
+
+    const [faturamentoItens, romaneioItens, precificacaoItens] = await Promise.all([
+      fatIds.length ? safeGet('ew_obra_faturamentos_itens', { select: 'faturamento_id,esquadria_id,quantidade,valor_total,area_m2', empresa_id: eqEmp, faturamento_id: `in.(${fatIds.join(',')})`, limit: '5000' }) : [],
+      romIds.length ? safeGet('romaneios_itens', { select: 'romaneio_id,esquadria_id,codigo,descricao,localizacao,fabrica,unidade,quantidade', romaneio_id: `in.(${romIds.join(',')})`, limit: '5000' }) : [],
+      revId ? safeGet('ew_precificacao_revisoes_itens', { select: 'esquadria_id,categoria_nome_snapshot,quantidade,area_m2,fabricacao_centavos,instalacao_centavos', empresa_id: eqEmp, obra_id: eqObra, revisao_id: `eq.${revId}`, limit: '3000' }) : [],
+    ]);
+
+    return {
+      esquadrias,
+      faturamentos,
+      faturamentoItens,
+      despesas,
+      romaneios,
+      romaneioItens,
+      fornecedores,
+      locais,
+      precificacaoItens,
+    };
+  }
+
+  function contextoAtual() {
+    const obra = obrasDisponiveis().find(w => w.id === state.obraId) || {};
+    const d = state.obraData || {};
+    // Reconcilia fornecedores em memória por id ou nome normalizado
+    const core = state.core;
+    const fornComMem = (d.fornecedores || []).map(f => {
+      const fd = (state.fornecedoresDados || []).find(
+        x => (x.fornecedor_id && x.fornecedor_id === f.id)
+          || (core && x.fornecedor_nome && core.normalizarTexto(x.fornecedor_nome) === core.normalizarTexto(f.nome))
+      );
+      return fd ? { ...fd, fornecedor_id: f.id } : null;
+    }).filter(Boolean);
+    return {
+      obra,
+      configEmpresa: state.configEmpresa || {},
+      obraDados: state.obraDados || {},
+      fornecedoresDados: fornComMem,
+      itensOsManuais: state.itensOsManuais || [],
+      equivalencias: state.equivalencias || [],
+      esquadrias: d.esquadrias || [],
+      precificacaoItens: d.precificacaoItens || [],
+      faturamentos: d.faturamentos || [],
+      faturamentoItens: d.faturamentoItens || [],
+      despesas: d.despesas || [],
+      romaneios: d.romaneios || [],
+      romaneioItens: d.romaneioItens || [],
+      fornecedores: d.fornecedores || [],
+    };
+  }
+
+  function recalcularAnalise() {
+    if (!state.core || !state.obraId || !state.obraData) {
+      state.diagnostico = null;
+      state.linhasPrevias = [];
+      return;
+    }
+    const ctx = contextoAtual();
+    state.diagnostico = state.core.analisarProntidaoObra(ctx);
+    state.linhasPrevias = state.core.montarLinhasOmie(state.tipoId, ctx);
+  }
+
+  function setFeedback(msg, isError = false) {
+    const box = el('omieFeedback');
+    if (!box) return;
+    box.textContent = msg || '';
+    box.className = 'feedback ' + (msg ? (isError ? 'err' : 'ok') : '');
+  }
+
+  function baixarBlob(blob, nomeArquivo) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = nomeArquivo;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
+
+  function atualizarDadosSessaoEmMemoria(patchObraDados) {
+    if (!state.companyId || !state.obraId) return;
+    const mem = getMemEmpresa(state.companyId);
+    const merged = { ...(mem.obras[state.obraId] || {}), ...patchObraDados };
+    mem.obras[state.obraId] = merged;
+    state.obraDados = { ...merged };
+    recalcularAnalise();
+  }
+
+  function descartarDadosSensiveisMemoria({ limparTodasEmpresas = false } = {}) {
+    if (limparTodasEmpresas) {
+      memSessaoEmpresa.clear();
+      memTemplates.clear();
+    } else if (state.companyId) {
+      memSessaoEmpresa.delete(state.companyId);
+      for (const key of [...memTemplates.keys()]) {
+        if (key.startsWith(`${state.companyId}:`)) memTemplates.delete(key);
+      }
+    }
+    state.obraDados = {};
+    state.fornecedoresDados = [];
+    state.itensOsManuais = [];
+    state.templateAtual = null;
+    recalcularAnalise();
+  }
+
+  function limparDadosSensiveisMemoria() {
+    descartarDadosSensiveisMemoria();
+    render();
+    setFeedback('Todos os dados sensíveis e modelos carregados foram apagados da memória desta sessão.');
+  }
+
+  async function carregarStatusApi(companyId, obraId) {
+    if (!OMIE_API_REAL_LIBERADA) {
+      state.edgeDisponivel = false;
+      state.apiEstado = readSimStateMem(companyId);
+      return;
+    }
+    try {
+      const res = await omieEdgeCall({ acao: 'status', empresa_id: companyId, obra_id: obraId || null });
+      if (res && res.conexao) {
+        state.edgeDisponivel = true;
+        state.apiEstado = {
+          conexao: { ...defaultApiEstado().conexao, ...res.conexao },
+          vinculos: Array.isArray(res.vinculos) ? res.vinculos : [],
+          pedidos_compra: Array.isArray(res.pedidos_compra) ? res.pedidos_compra : [],
+          ordens_servico: Array.isArray(res.ordens_servico) ? res.ordens_servico : [],
+          historico: Array.isArray(res.historico) ? res.historico : [],
+        };
+        return;
+      }
+    } catch {
+      // Edge Function ainda não publicada → modo demonstração segura em memória
+    }
+    state.edgeDisponivel = false;
+    state.apiEstado = readSimStateMem(companyId);
+  }
+
+  function renderTabApi(obraAtual, canSync, canCred) {
+    canCred = canCred && OMIE_API_REAL_LIBERADA;
+    const api = state.apiEstado || defaultApiEstado();
+    const conn = api.conexao || defaultApiEstado().conexao;
+    const modo = state.edgeDisponivel ? (conn.modo_operacao || 'simulado') : 'simulado';
+    const modoLabel = modo === 'simulado'
+      ? 'Simulado (Demo Diretoria — somente memória)'
+      : modo === 'homologacao'
+        ? 'Homologação OMIE (Aplicativo Teste)'
+        : 'Produção OMIE (trava de integridade ativa no servidor)';
+    const pedidosObra = (api.pedidos_compra || []).filter(p => !p.obra_id || p.obra_id === obraAtual.id);
+    const osObra = (api.ordens_servico || []).filter(o => o.obra_id === obraAtual.id);
+    const vinculosObra = (api.vinculos || []).filter(v => !v.ewgest_id || v.ewgest_id === obraAtual.id || v.entidade === 'fornecedor');
+    const totalInst = (state.obraData?.precificacaoItens || []).reduce((acc, p) => acc + Number(p.instalacao_centavos || 0), 0) / 100;
+    const valorSugeridoOs = totalInst > 0 ? totalInst : 1000;
+
+    return `
+      <div class="panel">
+        <div class="omieConnStrip">
+          <div>
+            <span class="omieBadge ${conn.ultimo_teste_status === 'ok' ? 'ok' : 'info'}">${esc(modoLabel)}</span>
+            <strong>${esc(conn.ultimo_teste_mensagem || 'Conexão ainda não testada.')}</strong>
+            <p class="hint" style="margin:4px 0 0">Última sincronização: ${conn.ultima_sincronizacao_em ? esc(new Date(conn.ultima_sincronizacao_em).toLocaleString('pt-BR')) : 'Nenhuma'} · Credenciais: protegidas exclusivamente no backend (Supabase Edge Function).</p>
+          </div>
+          <button id="omieBtnTestarConexao" type="button" class="btn primary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Testar conexão OMIE</button>
+        </div>
+        <div class="omieSafetyNote">
+          ${!OMIE_API_REAL_LIBERADA ? '<strong>Demonstração: nenhum dado é enviado ao OMIE. A conexão real está bloqueada nesta versão.</strong><br>' : ''}<strong>Bloqueios ativos:</strong> faturamento automático, emissão de NF-e/NFS-e, lançamentos financeiros e exclusões são bloqueados permanentemente. Sincronização real em produção exige liberação explícita no servidor (<code>OMIE_LIBERAR_PRODUCAO=true</code>) após resolução do alerta crítico de integridade.
+        </div>
+        <div class="omieApiActions">
+          <div class="omieActionCard">
+            <div>
+              <strong>1. Cadastrar / atualizar cliente da obra</strong>
+              <p>Usa os dados preenchidos em memória na sessão (<code>UpsertClienteCpfCnpj</code>) sem gravar CNPJ/CPF no navegador.</p>
+            </div>
+            <button id="omieBtnCadCliente" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Cadastrar / atualizar cliente no OMIE</button>
+          </div>
+          <div class="omieActionCard">
+            <div>
+              <strong>2. Cadastrar obra como Projeto no OMIE</strong>
+              <p>Vincula a obra ativa como Projeto (<code>EWGEST-OBRA-...</code>) com controle anti-duplicidade.</p>
+            </div>
+            <button id="omieBtnCadProjeto" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Cadastrar / atualizar projeto no OMIE</button>
+          </div>
+          <div class="omieActionCard">
+            <div>
+              <strong>3. Consultar e sincronizar clientes/fornecedores</strong>
+              <p>Concilia cadastros via <code>ListarClientes</code> com controle de equivalências e duplicidades.</p>
+            </div>
+            <button id="omieBtnSyncClientes" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Sincronizar clientes e fornecedores</button>
+          </div>
+          <div class="omieActionCard">
+            <div>
+              <strong>4. Consultar e importar pedidos de compra</strong>
+              <p>Consulta <code>PesquisarPedCompra</code> por obra em espelho isolado (sem gerar saldo físico nem despesa).</p>
+            </div>
+            <button id="omieBtnImportarPC" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Consultar e importar pedidos de compra</button>
+          </div>
+        </div>
+      </div>
+
+      <form id="omieOsForm" class="panel">
+        <h3>Enviar Ordem de Serviço ao OMIE (Etapa inicial 10 — sem faturar nem emitir NFS-e)</h3>
+        <div class="omieGrid2">
+          <div><label>Referência única da OS *</label><input name="referencia" required value="${esc(`OS-${obraAtual.codigo || obraAtual.id.slice(0, 6)}-01`)}" ${canSync ? '' : 'disabled'}></div>
+          <div><label>Descrição do serviço *</label><input name="descricao" required value="${esc(`Instalação técnica de esquadrias — Obra ${obraAtual.nome}`)}" ${canSync ? '' : 'disabled'}></div>
+          <div><label>Quantidade *</label><input name="quantidade" type="number" step="0.01" min="0.01" required value="1" ${canSync ? '' : 'disabled'}></div>
+          <div><label>Valor unitário (R$) *</label><input name="valor_unitario" type="number" step="0.01" min="0.01" required value="${esc(valorSugeridoOs.toFixed(2))}" ${canSync ? '' : 'disabled'}></div>
+          <div><label>Previsão</label><input name="data_previsao" type="date" value="${esc(obraAtual.prazo_previsto || new Date().toISOString().slice(0, 10))}" ${canSync ? '' : 'disabled'}></div>
+          <div><label>Código Serviço OMIE (opcional)</label><input name="codigo_servico_omie" placeholder="nCodServico" ${canSync ? '' : 'disabled'}></div>
+        </div>
+        <div class="omieActions" style="margin-top:10px">
+          <button id="omieBtnEnviarOS" type="submit" class="btn primary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Enviar Ordem de Serviço ao OMIE</button>
+        </div>
+      </form>
+
+      <div class="panel">
+        <h3>Pedidos de Compra importados do OMIE (${pedidosObra.length})</h3>
+        ${pedidosObra.length ? `<div class="omiePreviewWrap"><table class="omieTable"><thead><tr><th>Nº Pedido</th><th>ID OMIE</th><th>Fornecedor</th><th>Previsão</th><th>Etapa</th><th>Valor</th></tr></thead><tbody>${pedidosObra.map(p => `<tr><td><strong>${esc(p.numero_pedido)}</strong></td><td>${esc(p.omie_n_cod_ped)}</td><td>${esc(p.fornecedor_nome)}</td><td>${esc(p.data_previsao || '-')}</td><td>${esc(p.etapa || '-')}</td><td>${esc(money(Number(p.valor_total_centavos || 0) / 100))}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nenhum pedido de compra importado para esta obra ainda.</p>'}
+      </div>
+
+      <div class="panel">
+        <h3>Ordens de Serviço enviadas ao OMIE (${osObra.length})</h3>
+        ${osObra.length ? `<div class="omiePreviewWrap"><table class="omieTable"><thead><tr><th>Código Integração</th><th>Nº OS OMIE</th><th>Etapa</th><th>Valor</th><th>Status</th><th>Descrição</th></tr></thead><tbody>${osObra.map(o => `<tr><td><code>${esc(o.c_cod_int_os)}</code></td><td>${esc(o.omie_c_num_os || o.omie_n_cod_os || '-')}</td><td>${esc(o.etapa)}</td><td>${esc(money(Number(o.valor_total_centavos || 0) / 100))}</td><td><span class="omieBadge ok">${esc(o.status)}</span></td><td>${esc(o.descricao_servico)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nenhuma Ordem de Serviço enviada ainda.</p>'}
+      </div>
+
+      <div class="panel">
+        <h3>Vínculos EWGEST ↔ OMIE (${vinculosObra.length}) e Histórico (${(api.historico || []).length})</h3>
+        ${(api.historico || []).length ? `<div class="omiePreviewWrap"><table class="omieTable"><thead><tr><th>Data</th><th>Ação</th><th>Modo</th><th>Status</th><th>Resumo</th><th>Mensagem</th></tr></thead><tbody>${api.historico.map(h => `<tr><td>${esc(new Date(h.executado_em).toLocaleString('pt-BR'))}</td><td><code>${esc(h.acao)}</code></td><td>${esc(h.modo_operacao)}</td><td><span class="omieBadge ${h.status === 'erro' ? 'err' : 'ok'}">${esc(h.status)}</span></td><td>Proc: ${h.total_processados || 0} · Novos: ${h.total_criados || 0} · Dupl: ${h.total_duplicados_ignorados || 0}</td><td>${esc(h.mensagem)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nenhuma sincronização executada ainda.</p>'}
+      </div>
+
+      <form id="omieConexaoForm" class="panel">
+        <h3>Configuração segura da conexão OMIE por empresa (restrito ao ADM)</h3>
+        <p class="hint">${!OMIE_API_REAL_LIBERADA ? 'Configuração real desabilitada até homologação. Não informe credenciais. ' : ''}Credenciais jamais são gravadas no navegador. Prefira <strong>Supabase Secrets</strong> no backend (<code>ewgest-omie</code>).</p>
+        <div class="omieGrid2">
+          <div><label>Modo de operação</label>
+            <select name="modo_operacao" ${canCred ? '' : 'disabled'}>
+              <option value="simulado" ${conn.modo_operacao === 'simulado' ? 'selected' : ''}>Simulado (Demo Diretoria GVG)</option>
+              <option value="homologacao" ${conn.modo_operacao === 'homologacao' ? 'selected' : ''}>Homologação OMIE (Aplicativo Teste)</option>
+              <option value="producao" ${conn.modo_operacao === 'producao' ? 'selected' : ''}>Produção OMIE (trava de integridade ativa)</option>
+            </select>
+          </div>
+          <div><label>Método de autenticação backend</label>
+            <select name="auth_tipo" ${canCred ? '' : 'disabled'}>
+              <option value="supabase_secret" ${conn.auth_tipo === 'supabase_secret' ? 'selected' : ''}>Supabase Secrets (recomendado)</option>
+              <option value="app_key_secret" ${conn.auth_tipo === 'app_key_secret' ? 'selected' : ''}>App Key + App Secret (AES-256-GCM no backend)</option>
+              <option value="bearer_token" ${conn.auth_tipo === 'bearer_token' ? 'selected' : ''}>Bearer Token (AES-256-GCM no backend)</option>
+            </select>
+          </div>
+          <div><label>Referência Supabase Secret</label><input name="secret_ref" value="${esc(conn.secret_ref || '')}" placeholder="Ex.: GVG_HOMOLOG" ${canCred ? '' : 'disabled'}></div>
+          <div><label>App Key (apenas backend)</label><input name="app_key" type="password" autocomplete="off" placeholder="${conn.app_key_mascarada ? 'Atual: ' + esc(conn.app_key_mascarada) : 'Opcional em simulado'}" ${canCred ? '' : 'disabled'}></div>
+          <div><label>App Secret / Bearer (nunca exibido)</label><input name="app_secret" type="password" autocomplete="off" placeholder="Deixe vazio para manter" ${canCred ? '' : 'disabled'}></div>
+          <div style="display:flex;align-items:end"><label style="display:flex;gap:8px;align-items:center"><input name="permitir_escrita_omie" type="checkbox" style="width:auto" ${conn.permitir_escrita_omie ? 'checked' : ''} ${canCred ? '' : 'disabled'}> Permitir envio ao OMIE</label></div>
+        </div>
+        <div class="omieActions" style="margin-top:10px">
+          <button type="submit" class="btn secondary" ${canCred ? '' : 'disabled'}>Salvar configuração de conexão</button>
+        </div>
+      </form>
+    `;
+  }
+
+  function render() {
+    const root = el('omieContent');
+    if (!root) return;
+
+    if (!currentCompany?.id) {
+      root.innerHTML = '<div class="panel"><p class="muted">Selecione uma empresa para acessar a Integração OMIE.</p></div>';
+      return;
+    }
+    if (!podeConsultar()) {
+      root.innerHTML = '<div class="panel"><p class="feedback err">Seu nível de acesso não possui permissão para consultar o módulo Integração OMIE.</p></div>';
+      return;
+    }
+
+    const obras = obrasDisponiveis();
+    const obraAtual = obras.find(w => w.id === state.obraId) || null;
+    const tipos = state.core ? Object.values(state.core.OMIE_TIPOS) : [];
+    const tipoDef = state.core?.OMIE_TIPOS?.[state.tipoId] || null;
+    const diag = state.diagnostico;
+    const resumo = diag?.resumo || {};
+    const prontoTipo = diag?.prontoPorTipo?.[state.tipoId] || { pronto: false, bloqueios: 0 };
+
+    const kpisHtml = obraAtual && diag ? `
+      <div class="omieKpis">
+        <div class="omieKpi">
+          <span>Linhas prontas (${esc(tipoDef?.titulo?.split('(')[0]?.trim() || state.tipoId)})</span>
+          <strong>${state.linhasPrevias.length}</strong>
+        </div>
+        <div class="omieKpi ${prontoTipo.bloqueios ? 'warn' : 'ok'}">
+          <span>Pendências críticas p/ este modelo</span>
+          <strong>${prontoTipo.bloqueios}</strong>
+        </div>
+        <div class="omieKpi">
+          <span>Faturamentos / Despesas / Romaneios</span>
+          <strong>${resumo.faturamentosAtivos || 0} / ${resumo.despesasAtivas || 0} / ${resumo.romaneiosAtivos || 0}</strong>
+        </div>
+        <div class="omieKpi">
+          <span>Privacidade dos dados sensíveis</span>
+          <strong>Somente memória</strong>
+        </div>
+      </div>
+    ` : '';
+
+    let tabBody = '';
+    if (!obraAtual) {
+      tabBody = '<div class="panel"><p class="muted">Selecione uma obra ativa acima para gerar planilhas oficiais OMIE (incluindo Omie_Ordens_Servico_v1_3_2.xlsx) ou operar a API Direta OMIE.</p></div>';
+    } else if (state.carregando) {
+      tabBody = '<div class="panel"><p class="muted">Carregando dados técnicos da obra selecionada…</p></div>';
+    } else if (state.tab === 'api') {
+      tabBody = renderTabApi(obraAtual, podeSincronizar(), podeConfigurarCredenciais());
+    } else if (state.tab === 'geracao') {
+      tabBody = renderTabGeracao(obraAtual, tipoDef, prontoTipo);
+    } else if (state.tab === 'cadastros') {
+      tabBody = renderTabCadastros(obraAtual);
+    } else if (state.tab === 'equivalencias') {
+      tabBody = renderTabEquivalencias();
+    } else {
+      tabBody = renderTabDiagnostico(diag);
+    }
+
+    root.innerHTML = `
+      <div class="panel">
+        <div class="omiePrivacyBanner">
+          <strong>Proteção de dados sensíveis:</strong> CNPJ/CPF, razão social, endereço, e-mail, telefone, conta corrente e modelos .xlsx
+          <strong>nunca são salvos</strong> no Supabase, localStorage, sessionStorage ou IndexedDB. Credenciais da API OMIE ficam protegidas exclusivamente no backend.
+        </div>
+        <div class="omieHeaderBar">
+          <div>
+            <label for="omieObraSelect">Obra (filtrada na empresa ${esc(currentCompany.nome || '')})</label>
+            <select id="omieObraSelect">
+              <option value="">— Selecione uma obra —</option>
+              ${obras.map(w => `<option value="${esc(w.id)}" ${w.id === state.obraId ? 'selected' : ''}>${esc(w.codigo ? `${w.codigo} · ${w.nome}` : w.nome)}${w.cliente ? ` (${esc(w.cliente)})` : ''}</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label for="omieTipoSelect">Modelo oficial OMIE</label>
+            <select id="omieTipoSelect">
+              ${tipos.map(t => `<option value="${esc(t.id)}" ${t.id === state.tipoId ? 'selected' : ''}>${esc(t.titulo)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        ${kpisHtml}
+        <div class="omieTabs" role="tablist">
+          <button type="button" class="${state.tab === 'geracao' ? 'active' : ''}" data-omie-tab="geracao">1. Exportação e planilha complementar</button>
+          <button type="button" class="${state.tab === 'cadastros' ? 'active' : ''}" data-omie-tab="cadastros">2. Dados da sessão (somente memória)</button>
+          <button type="button" class="${state.tab === 'equivalencias' ? 'active' : ''}" data-omie-tab="equivalencias">3. Equivalências técnicas</button>
+          <button type="button" class="${state.tab === 'diagnostico' ? 'active' : ''}" data-omie-tab="diagnostico">4. Diagnóstico (${diag?.pendencias?.length || 0})</button>
+          <button type="button" class="${state.tab === 'api' ? 'active' : ''}" data-omie-tab="api">5. API Direta OMIE</button>
+        </div>
+        <p id="omieFeedback" class="feedback" role="status" aria-live="polite"></p>
+      </div>
+      ${tabBody}
+    `;
+
+    el('omieObraSelect')?.addEventListener('change', e => {
+      state.obraId = e.target.value;
+      void carregarObraSelecionada();
+    });
+    el('omieTipoSelect')?.addEventListener('change', e => {
+      state.tipoId = e.target.value;
+      state.templateAtual = state.companyId ? loadTemplateMem(state.companyId, state.tipoId) : null;
+      recalcularAnalise();
+      render();
+    });
+    root.querySelectorAll('[data-omie-tab]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.tab = btn.getAttribute('data-omie-tab');
+        render();
+      });
+    });
+
+    bindTabEvents();
+  }
+
+  function renderTabGeracao(obraAtual, tipoDef, prontoTipo) {
+    const tpl = state.templateAtual;
+    const podeExp = podeExportar();
+    const isOs = state.tipoId === 'ordem_servico';
+    const modeloNomeEsperado = tipoDef?.modeloOficial || 'planilha modelo oficial baixada do OMIE (.xlsx)';
+    const od = state.obraDados || {};
+    const cfg = state.configEmpresa || {};
+    const colunasPreview = (tipoDef?.campos || []).slice(0, 7);
+
+    const previewHtml = state.linhasPrevias.length
+      ? `
+        <div class="omiePreviewWrap">
+          <table class="omieTable">
+            <thead>
+              <tr>${colunasPreview.map(c => `<th>${esc(c.label)}</th>`).join('')}</tr>
+            </thead>
+            <tbody>
+              ${state.linhasPrevias.slice(0, 15).map(r => `<tr>${colunasPreview.map(c => `<td>${esc(r[c.key] ?? '')}</td>`).join('')}</tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+        ${state.linhasPrevias.length > 15 ? `<p class="hint">Exibindo 15 de ${state.linhasPrevias.length} linha(s) que serão gravadas no arquivo.</p>` : ''}
+      `
+      : '<p class="muted">Nenhuma linha pronta para este modelo. Preencha os dados manuais abaixo ou importe a Planilha Complementar Simplificada (.xlsx).</p>';
+
+    const camposOsExtras = isOs ? `
+      <div>
+        <label>Tributação do Serviço *</label>
+        <input name="os_tributacao_servico" value="${esc(od.os_tributacao_servico || cfg.tributacao_servico_padrao || 'Exigível')}" placeholder="Exigível">
+      </div>
+      <div>
+        <label>Código Serviço Municipal *</label>
+        <input name="os_codigo_servico_municipal" value="${esc(od.os_codigo_servico_municipal || cfg.codigo_servico_municipal_padrao || '')}" placeholder="Validar com contador">
+      </div>
+      <div>
+        <label>Código Serviço LC116 *</label>
+        <input name="os_codigo_servico_lc116" value="${esc(od.os_codigo_servico_lc116 || cfg.codigo_servico_lc116_padrao || '')}" placeholder="Ex.: 07.02">
+      </div>
+      <div>
+        <label>Condição de pagamento (OS)</label>
+        <input name="omie_parcelas_descricao" value="${esc(od.omie_parcelas_descricao || 'À Vista')}" placeholder="À Vista ou 2 Parcelas">
+      </div>
+      <div>
+        <label>Etapa da OS (Coluna BF)</label>
+        <input name="os_etapa" value="${esc(od.os_etapa || '')}" placeholder="Nome exato da etapa no OMIE (opcional)">
+      </div>
+      <div>
+        <label>Descrição do Serviço (manual opcional)</label>
+        <input name="os_descricao_servico" value="${esc(od.os_descricao_servico || '')}" placeholder="Instalação de esquadrias de alumínio">
+      </div>
+      <div>
+        <label>Qtd. serviço (se sem faturamento)</label>
+        <input type="number" step="0.01" min="0" name="os_quantidade" value="${esc(od.os_quantidade || '')}" placeholder="1">
+      </div>
+      <div>
+        <label>Valor unitário R$ (se sem faturamento)</label>
+        <input type="number" step="0.01" min="0" name="os_valor_unitario" value="${esc(od.os_valor_unitario || '')}" placeholder="0.00">
+      </div>
+    ` : '';
+
+    return `
+      <div class="panel">
+        <h3>1. Dados complementares para exportação (somente em memória)</h3>
+        <p class="hint">
+          Preencha os campos sensíveis diretamente abaixo <strong>ou</strong> baixe a <strong>Planilha Complementar Simplificada (.xlsx)</strong>,
+          preencha no seu computador e reimporte aqui em memória. Nada é gravado no banco nem no navegador.
+        </p>
+        <div class="omieActions">
+          <button type="button" class="btn secondary" id="omieBtnBaixarComplementar">Baixar planilha complementar simplificada (.xlsx)</button>
+          <label class="btn secondary" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px">
+            Importar planilha complementar (.xlsx)
+            <input type="file" id="omieComplementarInput" accept=".xlsx" style="display:none">
+          </label>
+          <button type="button" class="btn secondary" id="omieBtnLimparMemoria">Limpar dados sensíveis da memória</button>
+        </div>
+        <form id="omieExportManualForm" style="margin-top:12px">
+          <div class="omieGrid2">
+            <div>
+              <label>CNPJ / CPF do Cliente (somente memória) *</label>
+              <input name="cliente_cnpj_cpf" value="${esc(od.cliente_cnpj_cpf || '')}" placeholder="00.000.000/0001-00">
+            </div>
+            <div>
+              <label>Razão Social / Nome do Cliente</label>
+              <input name="cliente_razao_social" value="${esc(od.cliente_razao_social || obraAtual.cliente || '')}">
+            </div>
+            <div>
+              <label>Conta Corrente OMIE (somente memória) *</label>
+              <input name="omie_conta_corrente" value="${esc(od.omie_conta_corrente || '')}" placeholder="Ex.: Caixinha ou Banco Itaú">
+            </div>
+            <div>
+              <label>${isOs ? 'Categoria de Serviço OMIE *' : 'Categoria OMIE *'}</label>
+              <input name="${isOs ? 'omie_categoria_servico' : 'omie_categoria_venda'}" value="${esc(isOs ? (od.omie_categoria_servico || cfg.categoria_servico_padrao || '') : (od.omie_categoria_venda || cfg.categoria_venda_padrao || ''))}" placeholder="${isOs ? 'Clientes - Serviços Prestados' : 'Venda de Esquadrias'}">
+            </div>
+            <div>
+              <label>Projeto OMIE</label>
+              <input name="omie_projeto_nome" value="${esc(od.omie_projeto_nome || `${obraAtual.codigo ? obraAtual.codigo + ' - ' : ''}${obraAtual.nome || ''}`)}" maxlength="80">
+            </div>
+            <div>
+              <label>Departamento / Vendedor</label>
+              <input name="omie_departamento" value="${esc(od.omie_departamento || '')}" placeholder="Opcional">
+            </div>
+            ${camposOsExtras}
+          </div>
+          <div class="omieActions">
+            <button type="submit" class="btn secondary">Aplicar preenchimento manual na sessão (em memória)</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="panel">
+        <h3>2. Modelo oficial do OMIE (.xlsx) — ${esc(tipoDef?.titulo || '')}</h3>
+        <p class="hint">
+          Carregue o arquivo original <strong>${esc(modeloNomeEsperado)}</strong> baixado do OMIE (protegido por senha).
+          O EWGEST injeta os dados preservando 100% da estrutura original (abas ocultas, proteção, estilos e ordem das colunas)
+          e mantém o modelo apenas na memória desta sessão.
+        </p>
+        <div class="omieUploadBox">
+          ${tpl ? `
+            <div>
+              <span class="omieBadge ok">Modelo oficial em memória</span>
+              <strong>${esc(tpl.fileName)}</strong>
+              <p class="hint">Aba: <code>${esc(tpl.info.aba)}</code> · Cabeçalho linha ${tpl.info.linhaCabecalho} · ${Object.keys(tpl.info.mapaCampos || {}).length} coluna(s) reconhecida(s) · Proteção preservada: ${tpl.info.temProtecao ? 'Sim' : 'Não'} · Abas ocultas preservadas: ${tpl.info.temAbasOcultas ? 'Sim' : 'Não'}</p>
+            </div>
+          ` : `
+            <div>
+              <span class="omieBadge warn">Nenhum modelo oficial carregado nesta sessão</span>
+              <p class="hint">Envie o arquivo original <strong>${esc(modeloNomeEsperado)}</strong> baixado no OMIE. Arquivos com macros (.xlsm/VBA) são bloqueados.</p>
+            </div>
+          `}
+          <div class="omieActions" style="margin-top:8px">
+            <input type="file" id="omieTemplateInput" accept=".xlsx">
+            ${tpl ? '<button type="button" class="btn secondary" id="omieRemoveTemplateBtn">Remover modelo da memória</button>' : ''}
+          </div>
+        </div>
+
+        <div class="omieActions">
+          <button type="button" class="btn primary" id="omieBtnGerarOficial" ${(!podeExp || !tpl || !state.linhasPrevias.length) ? 'disabled' : ''}>
+            Gerar planilha pronta para importar no OMIE
+          </button>
+          <button type="button" class="btn secondary" id="omieBtnGerarConferencia" ${!podeExp ? 'disabled' : ''}>
+            Baixar planilha de conferência (.xlsx)
+          </button>
+        </div>
+        ${prontoTipo.bloqueios ? `<p class="hint">Há ${prontoTipo.bloqueios} pendência(s) crítica(s) para este modelo. Preencha acima ou importe a Planilha Complementar Simplificada para evitar recusa no OMIE.</p>` : ''}
+      </div>
+
+      <div class="panel">
+        <h3>3. Prévia das linhas (${state.linhasPrevias.length}) — Obra ${esc(obraAtual.nome || '')}</h3>
+        ${previewHtml}
+      </div>
+    `;
+  }
+
+  function renderTabCadastros(obraAtual) {
+    const od = state.obraDados || {};
+    const forns = state.obraData?.fornecedores || [];
+    const despesasAtivas = (state.obraData?.despesas || []).filter(d => !['cancelada', 'estornada'].includes(String(d.status || '').toLowerCase()));
+    const usados = new Set(despesasAtivas.map(d => state.core.normalizarTexto(d.fornecedor)));
+    const fornsFiltrados = forns.filter(f => usados.has(state.core.normalizarTexto(f.nome)));
+    const listaForns = fornsFiltrados.length ? fornsFiltrados : forns.slice(0, 20);
+
+    return `
+      <div class="panel">
+        <h3>Dados do cliente da obra (somente memória da sessão)</h3>
+        <p class="hint">Estes campos ficam apenas na memória volátil do navegador durante esta sessão e <strong>não são gravados</strong> no Supabase, localStorage, sessionStorage ou IndexedDB.</p>
+        <form id="omieObraDadosForm">
+          <div class="omieGrid2">
+            <div><label>CNPJ / CPF *</label><input name="cliente_cnpj_cpf" value="${esc(od.cliente_cnpj_cpf || '')}" placeholder="00.000.000/0001-00"></div>
+            <div><label>Razão Social / Nome Completo *</label><input name="cliente_razao_social" value="${esc(od.cliente_razao_social || obraAtual.cliente || '')}"></div>
+            <div><label>Nome Fantasia</label><input name="cliente_nome_fantasia" value="${esc(od.cliente_nome_fantasia || '')}"></div>
+            <div><label>Inscrição Estadual</label><input name="cliente_ie" value="${esc(od.cliente_ie || '')}"></div>
+            <div><label>E-mail</label><input type="email" name="cliente_email" value="${esc(od.cliente_email || '')}"></div>
+            <div><label>Telefone</label><input name="cliente_telefone" value="${esc(od.cliente_telefone || '')}"></div>
+            <div><label>CEP</label><input name="cliente_cep" value="${esc(od.cliente_cep || '')}"></div>
+            <div><label>Endereço</label><input name="cliente_endereco" value="${esc(od.cliente_endereco || '')}"></div>
+            <div><label>Número</label><input name="cliente_numero" value="${esc(od.cliente_numero || '')}"></div>
+            <div><label>Bairro</label><input name="cliente_bairro" value="${esc(od.cliente_bairro || '')}"></div>
+            <div><label>Cidade</label><input name="cliente_cidade" value="${esc(od.cliente_cidade || '')}"></div>
+            <div><label>UF</label><input name="cliente_uf" maxlength="2" value="${esc(od.cliente_uf || '')}"></div>
+            <div><label>Conta Corrente OMIE</label><input name="omie_conta_corrente" value="${esc(od.omie_conta_corrente || '')}"></div>
+            <div><label>Vendedor OMIE</label><input name="omie_vendedor" value="${esc(od.omie_vendedor || '')}"></div>
+          </div>
+          <div class="omieActions">
+            <button type="submit" class="btn primary">Aplicar na sessão atual (somente memória)</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="panel">
+        <h3>Fornecedores da obra (somente memória da sessão)</h3>
+        <p class="hint">Você também pode preencher em lote baixando e reimportando a Planilha Complementar Simplificada (.xlsx) na aba 1.</p>
+        ${listaForns.length ? `
+          <form id="omieFornecedoresForm">
+            <div class="omiePreviewWrap">
+              <table class="omieTable">
+                <thead>
+                  <tr><th>Fornecedor EWGEST</th><th>CNPJ / CPF</th><th>Razão Social OMIE</th><th>Categoria despesa OMIE</th></tr>
+                </thead>
+                <tbody>
+                  ${listaForns.map(f => {
+                    const fd = (state.fornecedoresDados || []).find(
+                      x => x.fornecedor_id === f.id
+                        || (x.fornecedor_nome && state.core.normalizarTexto(x.fornecedor_nome) === state.core.normalizarTexto(f.nome))
+                    ) || {};
+                    return `<tr data-forn-id="${esc(f.id)}" data-forn-nome="${esc(f.nome)}">
+                      <td><strong>${esc(f.nome)}</strong></td>
+                      <td><input data-field="cnpj_cpf" value="${esc(fd.cnpj_cpf || '')}" placeholder="00.000.000/0001-00"></td>
+                      <td><input data-field="razao_social" value="${esc(fd.razao_social || f.nome)}"></td>
+                      <td><input data-field="omie_categoria_padrao" value="${esc(fd.omie_categoria_padrao || '')}" placeholder="Ex.: Compra de Alumínio"></td>
+                    </tr>`;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+            <div class="omieActions">
+              <button type="submit" class="btn primary">Aplicar fornecedores na sessão (somente memória)</button>
+            </div>
+          </form>
+        ` : '<p class="muted">Nenhum fornecedor encontrado para esta obra.</p>'}
+      </div>
+    `;
+  }
+
+  function renderTabEquivalencias() {
+    const cfg = state.configEmpresa || {};
+    const podeCfg = podeConfigurar();
+    const categoriasDesp = [...new Set((state.obraData?.despesas || []).map(d => d.categoria).filter(Boolean))];
+    const locais = (state.obraData?.locais || []).map(l => l.nome).filter(Boolean);
+    const tipologias = [...new Set((state.obraData?.esquadrias || []).map(e => e.codigo).filter(Boolean))].slice(0, 30);
+
+    const sugestoes = [
+      ...['fabricacao', 'instalacao'].map(ch => ({ tipo: 'categoria_faturamento', chave: ch })),
+      ...categoriasDesp.map(ch => ({ tipo: 'categoria_despesa', chave: ch })),
+      ...locais.map(ch => ({ tipo: 'local_estoque', chave: ch })),
+      ...tipologias.map(ch => ({ tipo: 'tipologia_produto', chave: ch })),
+    ];
+
+    const findEq = (tipo, chave) => (state.equivalencias || []).find(
+      e => e.tipo === tipo && state.core.normalizarTexto(e.chave_ewgest) === state.core.normalizarTexto(chave)
+    ) || {};
+
+    return `
+      <div class="panel">
+        <h3>Parâmetros técnicos padrão (não sensíveis) — Empresa ${esc(currentCompany.nome || '')}</h3>
+        <p class="hint">Armazena apenas códigos técnicos (NCM, CFOP, local de estoque, categorias e códigos de serviço). Conta corrente e CNPJ/CPF ficam fora deste cadastro.</p>
+        <form id="omieConfigEmpresaForm">
+          <div class="omieGrid2">
+            <div><label>Local de Estoque padrão OMIE *</label><input name="local_estoque_padrao" value="${esc(cfg.local_estoque_padrao || '')}" placeholder="Ex.: PADRAO"></div>
+            <div><label>Categoria de Venda / Receita OMIE *</label><input name="categoria_venda_padrao" value="${esc(cfg.categoria_venda_padrao || '')}" placeholder="Ex.: Venda de Esquadrias"></div>
+            <div><label>Categoria de Serviço OMIE (OS v1.3.2)</label><input name="categoria_servico_padrao" value="${esc(cfg.categoria_servico_padrao || '')}" placeholder="Clientes - Serviços Prestados"></div>
+            <div><label>Categoria de Remessa OMIE</label><input name="categoria_remessa_padrao" value="${esc(cfg.categoria_remessa_padrao || '')}" placeholder="Ex.: Remessa para Obra"></div>
+            <div><label>Categoria de Despesa padrão OMIE</label><input name="categoria_despesa_padrao" value="${esc(cfg.categoria_despesa_padrao || '')}" placeholder="Ex.: Materiais de Obra"></div>
+            <div><label>Tributação padrão do Serviço (OS)</label><input name="tributacao_servico_padrao" value="${esc(cfg.tributacao_servico_padrao || 'Exigível')}"></div>
+            <div><label>Código Serviço LC116 padrão (OS)</label><input name="codigo_servico_lc116_padrao" value="${esc(cfg.codigo_servico_lc116_padrao || '')}" placeholder="Ex.: 07.02"></div>
+            <div><label>Código Serviço Municipal padrão (OS)</label><input name="codigo_servico_municipal_padrao" value="${esc(cfg.codigo_servico_municipal_padrao || '')}"></div>
+            <div><label>NCM padrão de esquadrias (8 dígitos)</label><input name="ncm_esquadria_padrao" value="${esc(cfg.ncm_esquadria_padrao || '76101000')}"></div>
+            <div><label>CFOP venda interna</label><input name="cfop_venda_interna" value="${esc(cfg.cfop_venda_interna || '')}" placeholder="Ex.: 5101"></div>
+            <div><label>CFOP remessa</label><input name="cfop_remessa" value="${esc(cfg.cfop_remessa || '')}" placeholder="Ex.: 5949"></div>
+            <div><label>Unidade padrão</label><input name="unidade_padrao" value="${esc(cfg.unidade_padrao || 'UN')}"></div>
+            <div><label>Parcelas padrão</label><input type="number" min="1" max="60" name="parcelas_padrao" value="${esc(cfg.parcelas_padrao || 1)}"></div>
+            <div><label>Prazo de vencimento (dias)</label><input type="number" min="0" max="365" name="prazo_vencimento_dias" value="${esc(cfg.prazo_vencimento_dias ?? 30)}"></div>
+          </div>
+          <div class="omieActions">
+            <button type="submit" class="btn primary" ${!podeCfg ? 'disabled' : ''}>Aplicar parâmetros técnicos${state.backendDisponivel ? ' (e salvar no Supabase)' : ' (em memória)'}</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="panel">
+        <h3>Equivalências técnicas EWGEST ↔ OMIE</h3>
+        <form id="omieEquivForm">
+          <div class="omiePreviewWrap">
+            <table class="omieTable">
+              <thead>
+                <tr><th>Tipo</th><th>Chave EWGEST</th><th>Descrição / Categoria OMIE</th><th>Código OMIE</th><th>NCM</th></tr>
+              </thead>
+              <tbody>
+                ${sugestoes.map(s => {
+                  const eq = findEq(s.tipo, s.chave);
+                  return `<tr data-eq-tipo="${esc(s.tipo)}" data-eq-chave="${esc(s.chave)}">
+                    <td><code>${esc(s.tipo)}</code></td>
+                    <td><strong>${esc(s.chave)}</strong></td>
+                    <td><input data-field="valor_omie" value="${esc(eq.valor_omie || '')}" placeholder="Descrição exata no OMIE"></td>
+                    <td><input data-field="codigo_omie" value="${esc(eq.codigo_omie || '')}" placeholder="Código OMIE"></td>
+                    <td><input data-field="ncm" value="${esc(eq.ncm || '')}" placeholder="76101000"></td>
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+          <div class="omieActions">
+            <button type="submit" class="btn primary" ${!podeCfg ? 'disabled' : ''}>Salvar equivalências técnicas</button>
+          </div>
+        </form>
+      </div>
+    `;
+  }
+
+  function renderTabDiagnostico(diag) {
+    const pends = diag?.pendencias || [];
+    const logs = state.exportacoes || [];
+    return `
+      <div class="panel">
+        <h3>Diagnóstico de pendências para importação no OMIE</h3>
+        ${pends.length ? `
+          <div class="omiePreviewWrap">
+            <table class="omieTable">
+              <thead><tr><th>Severidade</th><th>Origem</th><th>Campo</th><th>Ação recomendada</th></tr></thead>
+              <tbody>
+                ${pends.map(p => `<tr>
+                  <td><span class="omieBadge ${p.severidade === 'CRITICA' ? 'err' : 'warn'}">${esc(p.severidade)}</span></td>
+                  <td>${esc(p.origem)}</td>
+                  <td><strong>${esc(p.campo)}</strong></td>
+                  <td>${esc(p.acao)}</td>
+                </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : '<p class="feedback ok">Nenhuma pendência encontrada para os modelos configurados.</p>'}
+      </div>
+      <div class="panel">
+        <h3>Histórico técnico de exportações</h3>
+        ${logs.length ? `
+          <div class="omiePreviewWrap">
+            <table class="omieTable">
+              <thead><tr><th>Data</th><th>Modelo</th><th>Modo</th><th>Arquivo</th><th>Linhas</th><th>Hash</th></tr></thead>
+              <tbody>
+                ${logs.map(l => `<tr>
+                  <td>${esc(new Date(l.exportado_em).toLocaleString('pt-BR'))}</td>
+                  <td>${esc(l.tipo_planilha)}</td>
+                  <td>${esc(l.modo_geracao)}</td>
+                  <td>${esc(l.arquivo_nome)}</td>
+                  <td>${esc(l.linhas_geradas)}</td>
+                  <td><code>${esc(String(l.hash_lote || '').slice(0, 12))}</code></td>
+                </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : '<p class="muted">Nenhuma exportação registrada no servidor para esta obra.</p>'}
+      </div>
+    `;
+  }
+
+  async function registrarLogExportacao(modoGeracao, nomeArquivo, rows) {
+    if (!state.backendDisponivel || !state.companyId || !state.obraId) return;
+    try {
+      const hash = await state.core.calcularHashLote(state.tipoId, state.obraId, rows);
+      const opId = globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : '00000000-0000-4000-8000-' + String(Date.now()).padStart(12, '0').slice(-12);
+      await ensureSession();
+      await request('/rest/v1/rpc/ew_omie_registrar_exportacao', {
+        method: 'POST',
+        token: session.access_token,
+        body: {
+          p_empresa_id: state.companyId,
+          p_obra_id: state.obraId,
+          p_operacao_id: opId,
+          p_tipo_planilha: state.tipoId,
+          p_modo_geracao: modoGeracao,
+          p_arquivo_nome: nomeArquivo,
+          p_linhas_geradas: rows.length,
+          p_hash_lote: hash,
+          p_resumo: { linhas: rows.length },
+        },
+      });
+    } catch {
+      // Não bloqueia o download se o log técnico falhar
+    }
+  }
+
+  async function executarAcaoApi(acao, extra = {}) {
+    if (!podeSincronizar() || state.syncBusy || !state.apiCore) return;
+    state.syncBusy = true;
+    render();
+    try {
+      const conn = state.apiEstado?.conexao || defaultApiEstado().conexao;
+      const usarSimulacao = !OMIE_API_REAL_LIBERADA || !state.edgeDisponivel || conn.modo_operacao === 'simulado';
+      const obraAtual = obrasDisponiveis().find(w => w.id === state.obraId) || {};
+      const ctx = {
+        obra: obraAtual,
+        obraDados: state.obraDados,
+        configEmpresa: state.configEmpresa,
+        fornecedores: state.obraData?.fornecedores || [],
+        fornecedoresDados: state.fornecedoresDados,
+        osDados: extra.osDados,
+      };
+
+      if (usarSimulacao) {
+        const res = state.apiCore.executarSimulacaoOmie(acao, ctx, state.apiEstado);
+        state.apiEstado = res.estado;
+        writeSimStateMem(state.companyId, state.apiEstado);
+        state.syncBusy = false;
+        render();
+        setFeedback(res.mensagem);
+        return;
+      }
+
+      const opId = globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
+      const body = { acao, empresa_id: state.companyId, obra_id: state.obraId, operacao_id: opId };
+
+      if (acao === 'cadastrar_cliente_obra') {
+        const req = state.apiCore.buildPayloadClienteOmie(ctx.obra, ctx.obraDados);
+        body.payload = req.param;
+      } else if (acao === 'cadastrar_obra_projeto') {
+        const ja = state.apiEstado.vinculos.find(v => v.entidade === 'projeto' && v.ewgest_id === state.obraId);
+        const req = state.apiCore.buildPayloadProjetoOmie(ctx.obra, ctx.obraDados, ja || null);
+        body.call = req.call;
+        body.payload = req.param;
+      } else if (acao === 'enviar_ordem_servico') {
+        const cliVinc = state.apiEstado.vinculos.find(v => v.entidade === 'cliente' && v.ewgest_id === state.obraId);
+        const projVinc = state.apiEstado.vinculos.find(v => v.entidade === 'projeto' && v.ewgest_id === state.obraId);
+        const ref = extra.osDados?.referencia || `OS-${ctx.obra.codigo || String(ctx.obra.id || '').slice(0, 6)}-01`;
+        const codInt = state.apiCore.codigoIntegracao('ordem_servico', `${String(ctx.obra.id || '').slice(0, 8)}-${ref}`);
+        const ja = state.apiEstado.vinculos.find(v => v.entidade === 'ordem_servico' && v.codigo_integracao === codInt);
+        const req = state.apiCore.buildPayloadOrdemServicoOmie({
+          obra: ctx.obra,
+          obraDados: ctx.obraDados,
+          configEmpresa: ctx.configEmpresa,
+          clienteOmieId: cliVinc?.omie_id,
+          projetoOmieId: projVinc?.omie_id,
+          osDados: extra.osDados,
+          vinculoExistente: ja || null,
+        });
+        body.call = req.call;
+        body.payload = req.param;
+      }
+
+      const res = await omieEdgeCall(body);
+      await carregarStatusApi(state.companyId, state.obraId);
+      state.syncBusy = false;
+      render();
+      setFeedback(res?.mensagem || 'Sincronização OMIE concluída.');
+    } catch (err) {
+      state.syncBusy = false;
+      render();
+      const friendly = state.apiCore ? state.apiCore.traduzirErroOmie(err) : (err.message || String(err));
+      setFeedback(friendly, true);
+    }
+  }
+
+  function bindTabEvents() {
+    el('omieBtnTestarConexao')?.addEventListener('click', () => void executarAcaoApi('testar_conexao'));
+    el('omieBtnSyncClientes')?.addEventListener('click', () => void executarAcaoApi('sincronizar_clientes_fornecedores'));
+    el('omieBtnCadCliente')?.addEventListener('click', () => void executarAcaoApi('cadastrar_cliente_obra'));
+    el('omieBtnCadProjeto')?.addEventListener('click', () => void executarAcaoApi('cadastrar_obra_projeto'));
+    el('omieBtnImportarPC')?.addEventListener('click', () => void executarAcaoApi('importar_pedidos_compra'));
+
+    el('omieOsForm')?.addEventListener('submit', e => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const osDados = Object.fromEntries([...fd.entries()].map(([k, v]) => [k, String(v).trim()]));
+      void executarAcaoApi('enviar_ordem_servico', { osDados });
+    });
+
+    el('omieConexaoForm')?.addEventListener('submit', async e => {
+      e.preventDefault();
+      if (!OMIE_API_REAL_LIBERADA || !podeConfigurarCredenciais()) return;
+      const fd = new FormData(e.target);
+      const modo = String(fd.get('modo_operacao') || 'simulado');
+      const authTipo = String(fd.get('auth_tipo') || 'supabase_secret');
+      const secretRef = String(fd.get('secret_ref') || '').trim();
+      const appKey = String(fd.get('app_key') || '').trim();
+      const appSecret = String(fd.get('app_secret') || '').trim();
+      const permitirEscrita = fd.get('permitir_escrita_omie') === 'on';
+
+      e.target.querySelectorAll('input[type="password"]').forEach(i => { i.value = ''; });
+
+      if (!state.edgeDisponivel) {
+        if (modo !== 'simulado' || appKey || appSecret) {
+          setFeedback('Credenciais reais só são gravadas quando a Edge Function ewgest-omie estiver publicada no Supabase. Mantendo modo simulado seguro para demonstração.', true);
+          return;
+        }
+        state.apiEstado.conexao = {
+          ...state.apiEstado.conexao,
+          modo_operacao: 'simulado',
+          auth_tipo: authTipo,
+          secret_ref: secretRef,
+          permitir_escrita_omie: false,
+        };
+        writeSimStateMem(state.companyId, state.apiEstado);
+        render();
+        setFeedback('Configuração salva em modo simulado seguro (zero credenciais armazenadas no navegador).');
+        return;
+      }
+
+      try {
+        const payload = {
+          acao: 'salvar_conexao',
+          empresa_id: state.companyId,
+          modo_operacao: modo,
+          auth_tipo: authTipo,
+          secret_ref: secretRef,
+          permitir_escrita_omie: permitirEscrita,
+        };
+        if (authTipo === 'bearer_token' && appSecret) payload.bearer_token = appSecret;
+        if (authTipo === 'app_key_secret' && (appKey || appSecret)) {
+          payload.app_key = appKey;
+          payload.app_secret = appSecret;
+        }
+        const res = await omieEdgeCall(payload);
+        await carregarStatusApi(state.companyId, state.obraId);
+        render();
+        setFeedback(res?.mensagem || 'Configuração de conexão OMIE salva no backend.');
+      } catch (err) {
+        setFeedback('Erro ao salvar conexão OMIE: ' + (err.message || err), true);
+      }
+    });
+
+    el('omieBtnBaixarComplementar')?.addEventListener('click', () => {
+      try {
+        const obra = obrasDisponiveis().find(w => w.id === state.obraId) || {};
+        const forns = (state.obraData?.fornecedores || []).map(f => f.nome);
+        const blob = state.core.gerarPlanilhaComplementarSimplificada({
+          empresa: currentCompany?.nome || '',
+          obra,
+          fornecedores: forns,
+        });
+        const slug = String(obra.codigo || obra.nome || 'obra').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 32);
+        baixarBlob(blob, `EWGEST_OMIE_Complementar_${slug}.xlsx`);
+        setFeedback('Planilha Complementar Simplificada (.xlsx) gerada. Preencha no seu computador e importe aqui em memória.');
+      } catch (err) {
+        setFeedback(err.message || String(err), true);
+      }
+    });
+
+    el('omieComplementarInput')?.addEventListener('change', async e => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const lido = await state.core.lerPlanilhaComplementarSimplificada(bytes);
+        const mem = getMemEmpresa(state.companyId);
+        mem.obras[state.obraId] = { ...(mem.obras[state.obraId] || {}), ...lido.obraDados };
+        for (const f of lido.fornecedoresDados) {
+          mem.fornecedores[state.core.normalizarTexto(f.fornecedor_nome)] = f;
+        }
+        mem.itensOsManuais[state.obraId] = lido.itensOsManuais || [];
+        state.obraDados = { ...mem.obras[state.obraId] };
+        state.fornecedoresDados = Object.values(mem.fornecedores);
+        state.itensOsManuais = [...mem.itensOsManuais[state.obraId]];
+        recalcularAnalise();
+        render();
+        setFeedback(`Planilha complementar carregada somente em memória (${lido.resumo.camposClientePreenchidos} campo(s) de cliente/parâmetros, ${lido.resumo.fornecedoresPreenchidos} fornecedor(es), ${lido.resumo.itensOsManuais} item(ns) de OS).`);
+      } catch (err) {
+        setFeedback(err.message || String(err), true);
+      } finally {
+        e.target.value = '';
+      }
+    });
+
+    el('omieBtnLimparMemoria')?.addEventListener('click', limparDadosSensiveisMemoria);
+
+    el('omieExportManualForm')?.addEventListener('submit', e => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const patch = {};
+      for (const [k, v] of fd.entries()) patch[k] = String(v || '').trim();
+      atualizarDadosSessaoEmMemoria(patch);
+      render();
+      setFeedback('Preenchimento manual aplicado somente na memória desta sessão (não salvo em banco nem no navegador).');
+    });
+
+    el('omieTemplateInput')?.addEventListener('change', async e => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const info = await state.core.inspecionarModeloOmie(bytes, state.tipoId);
+        const rec = { fileName: file.name, bytes, info, loadedAt: new Date().toISOString() };
+        saveTemplateMem(state.companyId, state.tipoId, rec);
+        state.templateAtual = rec;
+        render();
+        setFeedback(`Modelo oficial "${file.name}" carregado em memória (${Object.keys(info.mapaCampos || {}).length} colunas mapeadas, estrutura original preservada).`);
+      } catch (err) {
+        setFeedback(err.message || String(err), true);
+      } finally {
+        e.target.value = '';
+      }
+    });
+
+    el('omieRemoveTemplateBtn')?.addEventListener('click', () => {
+      deleteTemplateMem(state.companyId, state.tipoId);
+      state.templateAtual = null;
+      render();
+      setFeedback('Modelo removido da memória.');
+    });
+
+    el('omieBtnGerarOficial')?.addEventListener('click', async () => {
+      try {
+        if (!podeExportar()) throw Error('Sem permissão para exportar planilhas OMIE.');
+        if (!state.templateAtual?.bytes) throw Error('Carregue primeiro a planilha modelo oficial baixada do OMIE.');
+        const obra = obrasDisponiveis().find(w => w.id === state.obraId) || {};
+        const linhasSnapshot = [...state.linhasPrevias];
+        const out = await state.core.injetarNoModeloOmie(state.templateAtual.bytes, state.tipoId, linhasSnapshot);
+        const baseName = state.tipoId === 'ordem_servico'
+          ? `Omie_Ordens_Servico_v1_3_2_${String(obra.codigo || obra.nome || 'obra').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 32)}.xlsx`
+          : `OMIE_${state.tipoId}_${String(obra.codigo || obra.nome || 'obra').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 32)}.xlsx`;
+        baixarBlob(out.blob, baseName);
+        await registrarLogExportacao('modelo_oficial', baseName, linhasSnapshot);
+        descartarDadosSensiveisMemoria();
+        render();
+        setFeedback(`Planilha "${baseName}" gerada com ${out.report.linhasInjetadas} linha(s) preservando 100% da estrutura original do OMIE. Dados sensíveis descartados automaticamente da memória.`);
+      } catch (err) {
+        setFeedback(err.message || String(err), true);
+      }
+    });
+
+    el('omieBtnGerarConferencia')?.addEventListener('click', async () => {
+      try {
+        if (!podeExportar()) throw Error('Sem permissão para exportar planilhas OMIE.');
+        const obra = obrasDisponiveis().find(w => w.id === state.obraId) || {};
+        const linhasSnapshot = [...state.linhasPrevias];
+        const blob = state.core.gerarPlanilhaConferenciaOmie(
+          state.tipoId,
+          { empresa: currentCompany?.nome || '', obra: obra.nome || '' },
+          linhasSnapshot,
+          state.diagnostico?.pendencias || [],
+          state.equivalencias || []
+        );
+        const nome = `EWGEST_OMIE_Conferencia_${state.tipoId}_${String(obra.codigo || obra.nome || 'obra').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 32)}.xlsx`;
+        baixarBlob(blob, nome);
+        await registrarLogExportacao('conferencia', nome, linhasSnapshot);
+        descartarDadosSensiveisMemoria();
+        render();
+        setFeedback(`Planilha de conferência "${nome}" gerada. Dados sensíveis descartados automaticamente da memória.`);
+      } catch (err) {
+        setFeedback(err.message || String(err), true);
+      }
+    });
+
+    el('omieObraDadosForm')?.addEventListener('submit', e => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const patch = {};
+      for (const [k, v] of fd.entries()) patch[k] = String(v || '').trim();
+      atualizarDadosSessaoEmMemoria(patch);
+      render();
+      setFeedback('Dados do cliente aplicados somente na memória desta sessão (zero persistência).');
+    });
+
+    el('omieFornecedoresForm')?.addEventListener('submit', e => {
+      e.preventDefault();
+      const mem = getMemEmpresa(state.companyId);
+      e.target.querySelectorAll('tbody tr').forEach(tr => {
+        const fid = tr.getAttribute('data-forn-id');
+        const fname = tr.getAttribute('data-forn-nome') || '';
+        const rec = {
+          fornecedor_id: fid,
+          fornecedor_nome: fname,
+          cnpj_cpf: tr.querySelector('[data-field="cnpj_cpf"]')?.value.trim() || '',
+          razao_social: tr.querySelector('[data-field="razao_social"]')?.value.trim() || '',
+          omie_categoria_padrao: tr.querySelector('[data-field="omie_categoria_padrao"]')?.value.trim() || '',
+        };
+        mem.fornecedores[state.core.normalizarTexto(fname)] = rec;
+      });
+      state.fornecedoresDados = Object.values(mem.fornecedores);
+      recalcularAnalise();
+      render();
+      setFeedback('Dados dos fornecedores aplicados somente na memória desta sessão (zero persistência).');
+    });
+
+    el('omieConfigEmpresaForm')?.addEventListener('submit', async e => {
+      e.preventDefault();
+      if (!podeConfigurar()) return;
+      const fd = new FormData(e.target);
+      const cfg = {};
+      for (const [k, v] of fd.entries()) cfg[k] = String(v || '').trim();
+      delete cfg.conta_corrente_padrao;
+      state.configEmpresa = { ...state.configEmpresa, ...cfg };
+      try {
+        if (state.backendDisponivel) {
+          await ensureSession();
+          const saved = await request('/rest/v1/rpc/ew_omie_salvar_config_empresa', {
+            method: 'POST',
+            token: session.access_token,
+            body: { p_empresa_id: state.companyId, p_config: cfg },
+          });
+          if (saved) state.configEmpresa = saved;
+        }
+        recalcularAnalise();
+        render();
+        setFeedback(state.backendDisponivel ? 'Parâmetros técnicos não sensíveis salvos no servidor.' : 'Parâmetros técnicos aplicados em memória nesta sessão.');
+      } catch (err) {
+        setFeedback(err.message || String(err), true);
+      }
+    });
+
+    el('omieEquivForm')?.addEventListener('submit', async e => {
+      e.preventDefault();
+      if (!podeConfigurar()) return;
+      const eqs = [];
+      e.target.querySelectorAll('tbody tr').forEach(tr => {
+        const tipo = tr.getAttribute('data-eq-tipo');
+        const chave = tr.getAttribute('data-eq-chave');
+        const valor_omie = tr.querySelector('[data-field="valor_omie"]')?.value.trim() || '';
+        const codigo_omie = tr.querySelector('[data-field="codigo_omie"]')?.value.trim() || '';
+        const ncm = tr.querySelector('[data-field="ncm"]')?.value.trim() || '';
+        if (valor_omie || codigo_omie || ncm) {
+          eqs.push({ tipo, chave_ewgest: chave, valor_omie, codigo_omie, ncm });
+        }
+      });
+      state.equivalencias = eqs;
+      try {
+        if (state.backendDisponivel) {
+          await ensureSession();
+          const res = await request('/rest/v1/rpc/ew_omie_salvar_equivalencias', {
+            method: 'POST',
+            token: session.access_token,
+            body: { p_empresa_id: state.companyId, p_equivalencias: eqs },
+          });
+          if (Array.isArray(res?.equivalencias)) state.equivalencias = res.equivalencias;
+        }
+        recalcularAnalise();
+        render();
+        setFeedback(state.backendDisponivel ? 'Equivalências técnicas salvas no servidor.' : 'Equivalências técnicas aplicadas em memória.');
+      } catch (err) {
+        setFeedback(err.message || String(err), true);
+      }
+    });
+  }
+
+  async function carregarObraSelecionada() {
+    const seq = ++state.seq;
+    if (!state.companyId || !state.obraId) {
+      state.obraData = null;
+      state.diagnostico = null;
+      state.linhasPrevias = [];
+      render();
+      return;
+    }
+    state.carregando = true;
+    render();
+    try {
+      await Promise.all([
+        carregarConfigTecnica(state.companyId, state.obraId),
+        carregarStatusApi(state.companyId, state.obraId),
+      ]);
+      const data = await carregarDadosObra(state.companyId, state.obraId);
+      if (seq !== state.seq) return;
+      state.obraData = data;
+      state.templateAtual = loadTemplateMem(state.companyId, state.tipoId);
+      recalcularAnalise();
+    } catch (err) {
+      setFeedback(err.message || String(err), true);
+    } finally {
+      if (seq === state.seq) {
+        state.carregando = false;
+        render();
+      }
+    }
+  }
+
+  async function loadOmieView() {
+    if (!state.core) state.core = await loadCore();
+    if (!state.apiCore) {
+      try { state.apiCore = await loadApiCore(); } catch { state.apiCore = null; }
+    }
+    const compId = currentCompany?.id || null;
+    if (state.companyId !== compId) {
+      state.companyId = compId;
+      state.obraId = '';
+      state.obraData = null;
+      state.templateAtual = null;
+      state.configEmpresa = {};
+      state.obraDados = {};
+      state.fornecedoresDados = [];
+      state.itensOsManuais = [];
+      state.equivalencias = [];
+      state.exportacoes = [];
+      state.apiEstado = compId ? readSimStateMem(compId) : defaultApiEstado();
+    }
+    const obras = obrasDisponiveis();
+    if (!state.obraId && obras.length) state.obraId = obras[0].id;
+    render();
+    if (state.companyId && state.obraId) await carregarObraSelecionada();
+  }
+
+  function encerrarSessaoOmie() {
+    descartarDadosSensiveisMemoria({ limparTodasEmpresas: true });
+    memSimApi.clear();
+    state.apiEstado = defaultApiEstado();
+    state.companyId = null;
+    state.obraId = '';
+    state.obraData = null;
+    const root = el('omieContent');
+    if (root) root.innerHTML = '';
+  }
+
+  function limparOmieView() {
+    descartarDadosSensiveisMemoria();
+    const root = el('omieContent');
+    if (root) root.innerHTML = '';
+  }
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pagehide', () => descartarDadosSensiveisMemoria({ limparTodasEmpresas: true }));
+    window.addEventListener('beforeunload', () => descartarDadosSensiveisMemoria({ limparTodasEmpresas: true }));
+  }
+
+  window.loadOmieView = loadOmieView;
+  window.ewOmieIntegracao = {
+    abrir: loadOmieView,
+    limpar: limparOmieView,
+    encerrarSessao: encerrarSessaoOmie,
+  };
+})();

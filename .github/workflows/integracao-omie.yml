@@ -1,0 +1,76 @@
+name: Integração OMIE — Planilhas, API Direta, Chromium e PostgreSQL 17
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'gemini/**']
+    paths:
+      - 'app.html'
+      - 'assets/omie-*.mjs'
+      - 'assets/omie-*.js'
+      - 'assets/omie-*.css'
+      - 'supabase/functions/ewgest-omie/**'
+      - 'database/proposals/*omie*.sql'
+      - 'scripts/test-omie-*'
+      - '.github/workflows/integracao-omie.yml'
+  pull_request:
+    branches: [main, 'gemini/**']
+    paths:
+      - 'app.html'
+      - 'assets/omie-*.mjs'
+      - 'assets/omie-*.js'
+      - 'assets/omie-*.css'
+      - 'supabase/functions/ewgest-omie/**'
+      - 'database/proposals/*omie*.sql'
+      - 'scripts/test-omie-*'
+      - '.github/workflows/integracao-omie.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  omie-xlsx-browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Instalar Playwright Chromium
+        run: npm install --no-save playwright && npx playwright install chromium
+      - name: Validar integridade de assets e segredos
+        run: node scripts/test-assets-integridade.mjs
+      - name: Executar testes unitários OpenXML OMIE (Planilhas)
+        run: node scripts/test-omie-xlsx.mjs
+      - name: Executar testes unitários API Direta OMIE e Edge Function
+        run: node scripts/test-omie-api-core.mjs
+      - name: Executar teste E2E Chromium — Planilhas OMIE
+        run: node scripts/test-omie-integracao-browser.mjs
+      - name: Executar teste E2E Chromium — API Direta OMIE
+        run: node scripts/test-omie-api-browser.mjs
+
+  omie-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: ewgest_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validar propostas SQL OMIE (Planilhas + API Bidirecional) no PostgreSQL 17
+        env:
+          PGPASSWORD: test
+        run: psql -h 127.0.0.1 -U postgres -d ewgest_test -v ON_ERROR_STOP=1 -f scripts/test-omie-api-postgres.sql
