@@ -447,8 +447,48 @@ async function historico_romaneios(ctx){
  el('reportTable').innerHTML=tabela(headers,rows);
  return {contagem:rows.length};
 }
+let snapshot=null,revision=0;
+function scope(tipo,onPage=true){
+ if(!session||!currentCompany?.id||!currentUser?.id||!podeVerRelatorios()||onPage&&el('relatorios').classList.contains('hidden'))return false;
+ if(tipo==='faturamento')return temPermissao('relatorios.financeiros');
+ if(tipo==='custos_empresa')return temPermissao('relatorios.financeiros')&&temPermissao('financeiro.consultar')&&temPermissao('compras.consultar_valores');
+ if(tipo==='precos_fornecedores')return temPermissao('compras.historico_precos')&&temPermissao('compras.consultar_valores');
+ return temPermissao('relatorios.operacionais')&&(tipo!=='historico_romaneios'||temPermissao('romaneios.historico_numeracao'));
+}
+function filtros(tipo){
+ const label=id=>el(id).selectedOptions[0]?.text||'Todos';
+ let obra=label('reportWork');
+ if(tipo==='faturamento')obra=el('reportWorkScope').value==='all'?'Todas as obras':[...el('reportWorkChecks').querySelectorAll('input:checked')].map(x=>x.parentElement.textContent.trim()).join(' | ');
+ if(['custos_empresa','precos_fornecedores'].includes(tipo))obra='Empresa';
+ const info=[['Empresa',currentCompany.nome||currentCompany.id],['Obras',obra],['Período',el('reportFullPeriod').checked?'Todo o histórico':(el('reportStart').value||'Início')+' até '+(el('reportEnd').value||'Hoje / sem limite final')]];
+ if(tipo==='estoque')info.push(['Movimentos',[...document.querySelectorAll('[data-report-stock]:checked')].map(x=>x.parentElement.textContent.trim()).join(', ')]);
+ if(['custos_empresa','precos_fornecedores'].includes(tipo))info.push(['Fornecedor',label('reportCompanySupplier')]);
+ if(tipo==='custos_empresa')info.push(['Local',label('reportCompanyLocal')]);
+ if(tipo==='precos_fornecedores')info.push(['Somente recentes',el('reportPriceLatest').checked?'Sim':'Não']);
+ if(['faturamento','custos_empresa','liberacoes','expedicao'].includes(tipo))info.push(['Incluir cancelados',el('reportCancelled').checked?'Sim':'Não']);
+ return info;
+}
+function clearSnapshot(){
+ revision++;snapshot=null;
+ for(const k of ['reportExcel','reportCsv','reportPrint'])el(k).disabled=true;
+}
+function valid(s){
+ return !!s&&s.rev===revision&&scope(s.tipo)&&s.uid===currentUser.id&&s.company===currentCompany.id&&s.tipo===el('reportType').value&&s.filters===JSON.stringify(filtros(s.tipo));
+}
+el('relatorios').addEventListener('change',()=>{
+ clearSnapshot();el('reportStatus').textContent='Filtros alterados. Gere novamente para exportar.';
+});
+el('reportExcel').addEventListener('click',async()=>{
+ const s=snapshot;
+ try{
+  const mod=await import('./espelho.mjs?v=20261220a');
+  if(valid(s))mod.baixar({...s,headers,rows,summaryHeaders,summaryCsv});
+  else throw Error('Gere novamente o relatório.');
+ }catch(e){el('reportStatus').textContent='Excel indisponível. '+e.message;}
+});
 async function gerar(){
  if(running||!podeVerRelatorios()||!currentCompany)return;
+ clearSnapshot();
  rows=[];headers=[];summaryCsv=[];summaryHeaders=[];el('reportCsv').disabled=true;el('reportPrint').disabled=true;
  el('reportTable').replaceChildren();el('reportSummary').replaceChildren();
  const tipo=el('reportType').value;
@@ -458,11 +498,14 @@ async function gerar(){
    (tipo==='custos_empresa'&&!(temPermissao('relatorios.financeiros')&&temPermissao('compras.consultar_valores')&&temPermissao('financeiro.consultar')))){
   el('reportStatus').textContent='Seu nível não permite consultar relatórios financeiros.';return;
  }
+ const s={tipo,uid:currentUser?.id,company:currentCompany.id,rev:revision,filters:JSON.stringify(filtros(tipo))};
+ if(!valid(s)){el('reportStatus').textContent='Sem acesso ao relatório.';return;}
  running=true;el('reportGenerate').disabled=true;
  el('reportStatus').textContent=tipo==='custos_empresa'?'Consultando notas do estoque da empresa…':'Consultando registros das obras em andamento…';
  try{
   await ensureSession();
   await carregarCatalogos();
+  if(!valid(s))throw Error('Consulta alterada. Gere novamente.');
   const ctx=contexto();
   if(ctx.obraId && !obras.some(o=>o.id===ctx.obraId))throw new Error('A obra não está mais disponível para consulta.');
   el('reportWork').value=ctx.obraId;
@@ -490,12 +533,15 @@ async function gerar(){
    el('reportStatus').textContent='Relatório concluído: '+res.contagem+' registro(s) consultado(s). '+
     (tipo==='faturamento'?'Totais excluem documentos cancelados.':'Consulta sem alteração dos registros.');
   }
+  if(!valid(s))throw Error('Consulta alterada. Gere novamente.');
+  s.meta=[['Relatório',reportTitle],['Consulta concluída',new Date().toISOString()],['Usuário',s.uid],['Versão',document.querySelector('.build')?.textContent||'EWGEST'],...filtros(tipo),['Resumo',el('reportSummary').innerText.slice(0,2000)]];
+  snapshot=s;el('reportExcel').disabled=!rows.length;
   el('reportCsv').disabled=!rows.length;el('reportPrint').disabled=!rows.length;
- }catch(e){el('reportStatus').textContent='Não foi possível gerar: '+e.message;}
+ }catch(e){clearSnapshot();rows=[];el('reportTable').replaceChildren();el('reportSummary').replaceChildren();el('reportStatus').textContent='Não foi possível gerar: '+e.message;}
  finally{running=false;el('reportGenerate').disabled=false;}
 }
 function csv(){
- if(!rows.length)return;
+ if(!rows.length||!valid(snapshot))return;
  const enc=v=>{
   const texto=String(v??'');
   // Impede que códigos, descrições ou observações virem fórmulas ao abrir no Excel.
@@ -515,22 +561,20 @@ function csv(){
  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function imprimir(){
- if(!rows.length)return;
+ if(!rows.length||!valid(snapshot))return;
  const w=window.open('about:blank','_blank');
  if(!w){el('reportStatus').textContent='Permita a abertura de guias para imprimir o relatório.';return;}
  const html='<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>'+
   esc(reportTitle)+' · EWGEST</title><style>body{font:11px Arial,sans-serif;color:#14243a;margin:20px}'+
   'h1{font-size:18px}table{border-collapse:collapse;width:100%}th,td{border:1px solid #cbd5e1;padding:5px;text-align:left;vertical-align:top}'+
   'th{background:#edf3fa}thead{display:table-header-group}@page{size:landscape;margin:12mm}</style></head><body>'+
-  '<h1>EWGEST · '+esc(reportTitle)+'</h1><p>Gerado em '+esc(stamp(new Date().toISOString()))+
-  (el('reportType').value==='custos_empresa'?' · Relatório de locais próprios da empresa':
-   ' · Obra: '+esc(el('reportWork').selectedOptions[0]?.text||'Todas as obras'))+'</p>'+
+  '<h1>EWGEST · '+esc(reportTitle)+'</h1>'+snapshot.meta.slice(1,-1).map(([k,v])=>'<p>'+esc(k)+' · '+esc(v)+'</p>').join('')+
   el('reportSummary').innerHTML+tabela(headers,rows)+'</body></html>';
  w.document.open();w.document.write(html);w.document.close();w.focus();w.print();
 }
 el('navRelatorios').addEventListener('click',async()=>{
  if(!podeVerRelatorios())return;
- setView('relatorios');
+ clearSnapshot();setView('relatorios');
  exibirFiltros();
  el('reportStatus').textContent='Consulta sem movimentação de estoque. Clique em Gerar relatório.';
  el('reportTable').replaceChildren();el('reportSummary').replaceChildren();
@@ -584,6 +628,66 @@ el('reportType').addEventListener('change',()=>{
   void window.ewCustosEmpresa.carregarFiltros(currentCompany.id)
    .catch(e=>{el('reportStatus').textContent='Falha ao carregar locais/fornecedores: '+e.message;});
 });
+// Atalhos opcionais. Mantêm o gerador e os filtros da central de relatórios.
+for(const [page,type,label] of [
+ ['stock','estoque','Movimentações'],['recebimento','estoque','Movimentações'],
+ ['financeiro','faturamento','Faturamento'],['financeiroEmpresa','custos_empresa','Custos do estoque'],
+ ['worksPage','liberacoes','Liberações'],['romaneiosPage','expedicao','Expedição'],
+ ['compras','precos_fornecedores','Preços de fornecedores']
+]){
+ const box=el(page);
+ if(!box)continue;
+ const button=document.createElement('button');
+ button.className='btn secondary';button.type='button';button.textContent='Relatório · '+label;
+ const update=()=>{button.hidden=box.classList.contains('hidden')||!scope(type,false);};
+ new MutationObserver(update).observe(box,{attributes:true,attributeFilter:['class']});
+ update();
+ button.onclick=()=>{
+  if(!scope(type,false)||el('navRelatorios').disabled)return;
+  el('reportType').value=type;
+  el('navRelatorios').click();
+  if(type==='precos_fornecedores')el('reportType').dispatchEvent(new Event('change',{bubbles:true}));
+ };
+ (box.querySelector('.head')||box).append(button);
+}
+// Espelho visual separado dos relatórios integrais. Apenas células já exibidas.
+for(const page of ['worksPage','detail','stock','recebimento','compras','financeiro','financeiroEmpresa','romaneiosPage','auditoriaPage','toolsPage','rhPage','workPendingPage']){
+ const box=el(page),head=box?.querySelector('.head');
+ if(!head)continue;
+ const allowed=()=>!!session&&!!currentCompany?.id&&!!currentUser?.id&&!box.classList.contains('hidden')&&
+  permissaoParaTela(page)&&temPermissao('relatorios.operacionais')&&temPermissao('relatorios.financeiros');
+ const btn=document.createElement('button');
+ btn.className='btn secondary';btn.type='button';btn.textContent='Excel da tela';
+ btn.title='Somente as linhas visíveis nesta página. Use Relatórios para a consulta completa.';
+ const update=()=>{btn.hidden=!allowed();};
+ new MutationObserver(update).observe(box,{attributes:true,attributeFilter:['class']});
+ update();head.append(btn);
+ btn.onclick=async()=>{
+  if(!allowed())return;
+  const company=currentCompany.id,uid=currentUser.id;
+  try{
+   const mod=await import('./espelho.mjs?v=20261220a');
+   if(!allowed()||company!==currentCompany.id||uid!==currentUser.id)return;
+   const visible=n=>n.getClientRects().length&&getComputedStyle(n).visibility==='visible'&&!n.closest('[aria-hidden="true"]');
+   const rows=[];
+   for(const table of box.querySelectorAll('table')){
+    if(!visible(table)||table.parentElement.closest('table'))continue;
+    const group=table.caption?.innerText||table.closest('.section')?.querySelector('h2,h3')?.innerText||'Tabela';
+    for(const tr of table.rows){
+     if(!visible(tr))continue;
+     const line=[...tr.cells].filter(visible).map(c=>c.querySelector('input,textarea,select,button')?'':c.innerText.trim());
+     if(line.some(Boolean))rows.push([group,...line]);
+    }
+   }
+   if(!rows.length){alert('Não há tabelas visíveis. Abra os detalhes ou consulte Relatórios.');return;}
+   const width=rows.reduce((v,r)=>Math.max(v,r.length),1);
+   mod.baixar({tipo:'tela',headers:['Tabela',...Array.from({length:width-1},(_,i)=>'Campo '+(i+1))],rows,
+    meta:[['Empresa',currentCompany.nome||company],['Usuário',uid],['Captura',new Date().toISOString()],
+     ['Versão',document.querySelector('.build')?.textContent||'EWGEST'],['Tela',head.querySelector('h1')?.innerText||page],
+     ['Abrangência','Apenas tabelas visíveis da página atual, incluindo cabeçalhos. Controles de edição e ações omitidos. Consulte Relatórios para totais integrais.']]});
+  }catch(e){alert('Não foi possível gerar o espelho. '+e.message);}
+ };
+}
 periodo();exibirFiltros();
 el('reportGenerate').addEventListener('click',gerar);
 el('reportCsv').addEventListener('click',csv);
