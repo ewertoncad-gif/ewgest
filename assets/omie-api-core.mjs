@@ -9,7 +9,7 @@ import {
   formatarDataBR,
   normalizarDocumento,
   normalizarTexto,
-} from './omie-xlsx.mjs?v=20261221h';
+} from './omie-xlsx.mjs?v=20261221i';
 
 export const OMIE_API_BASE = 'https://app.omie.com.br/api/v1';
 
@@ -645,7 +645,15 @@ export function buildPayloadProdutoOmie(item = {}, configEmpresa = {}, vinculoEx
   if (!codigo || !descricao) {
     throw Error('Informe código e descrição válidos para cadastrar o produto no OMIE.');
   }
-  const ncm = String(item.ncm || configEmpresa.ncm_esquadria_padrao || '76101000').replace(/\D+/g, '').slice(0, 8) || '76101000';
+  const limparNcm8 = v => {
+    const d = String(v || '').replace(/\D+/g, '');
+    return /^\d{8}$/.test(d) ? d : '';
+  };
+  const isEsquadria = String(item.grupo || '').toLowerCase() === 'esquadria';
+  const ncm = limparNcm8(item.ncm) || (isEsquadria ? limparNcm8(configEmpresa.ncm_esquadria_padrao) : '');
+  if (!ncm) {
+    throw Error(`NCM fiscal não confirmado para o produto ${codigo}. Cadastre um NCM válido de 8 dígitos antes de enviar ao OMIE.`);
+  }
   const unidade = String(item.unidade || configEmpresa.unidade_padrao || 'UN').trim().toUpperCase().slice(0, 6);
   const codInt = vinculoExistente?.codigo_integracao || codigoIntegracao('produto', codigo);
   const param = {
@@ -658,9 +666,9 @@ export function buildPayloadProdutoOmie(item = {}, configEmpresa = {}, vinculoEx
   };
   if (vinculoExistente?.omie_id) {
     param.codigo_produto = Number(vinculoExistente.omie_id);
-    return { endpoint: OMIE_ENDPOINTS.produtos, call: 'AlterarProduto', param };
+    return { endpoint: OMIE_ENDPOINTS.produtos, call: 'AlterarProduto', param, ncm_confirmado: true };
   }
-  return { endpoint: OMIE_ENDPOINTS.produtos, call: 'IncluirProduto', param };
+  return { endpoint: OMIE_ENDPOINTS.produtos, call: 'IncluirProduto', param, ncm_confirmado: true };
 }
 
 /**

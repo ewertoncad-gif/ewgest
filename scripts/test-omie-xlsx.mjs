@@ -359,6 +359,10 @@ assert.equal(formatarMoedaBR(1234.56), '1.234,56');
 
 const ctxMateriais = {
   ...ctxCompleto,
+  equivalencias: [
+    ...ctxCompleto.equivalencias,
+    { tipo: 'perfil_produto', chave_ewgest: 'SU-001', valor_omie: 'Marco Suprema Preto', codigo_omie: 'SU-001-PRETO', ncm: '76042920', unidade_omie: 'BARRA' },
+  ],
   materiaisObra: [
     { tipo: 'perfil', perfil_id: 'p1', variacao_id: 'v1', quantidade_prevista: 18, unidade_prevista: 'BARRA' },
     { tipo: 'acessorio', acessorio_id: 'a1', variacao_id: 'v2', quantidade_prevista: 40, unidade_prevista: 'UN' },
@@ -371,18 +375,29 @@ const ctxMateriais = {
   ],
 };
 const matList = montarMateriaisNecessariosObra(ctxMateriais);
+const matPerf = matList.find(m => m.grupo === 'Perfil de Alumínio' && m.codigo.includes('SU-001'));
+const matAces = matList.find(m => m.grupo === 'Acessório' && m.codigo.includes('ROLD-10'));
 assert.ok(matList.some(m => m.grupo === 'Esquadria'), 'Materiais devem incluir esquadrias');
-assert.ok(matList.some(m => m.grupo === 'Perfil de Alumínio' && m.codigo.includes('SU-001') && m.quantidade === 18), 'Materiais devem incluir perfis de alumínio');
-assert.ok(matList.some(m => m.grupo === 'Acessório' && m.codigo.includes('ROLD-10') && m.quantidade === 40), 'Materiais devem incluir acessórios');
+assert.ok(matPerf && matPerf.quantidade === 18 && matPerf.ncm === '76042920' && matPerf.ncm_confirmado === true, 'Perfil com NCM cadastrado deve priorizar o NCM efetivo (76042920)');
+assert.ok(matAces && matAces.quantidade === 40 && matAces.ncm === '' && matAces.ncm_confirmado === false && matAces.ncm_status === 'Sem NCM confirmado', 'Acessório sem NCM cadastrado não pode receber NCM genérico e deve ser sinalizado');
+
+const diagMat = analisarProntidaoObra(ctxMateriais);
+assert.equal(diagMat.resumo.itensSemNcmConfirmado, 1, 'Diagnóstico deve contabilizar exatamente 1 item sem NCM confirmado');
+assert.ok(diagMat.pendencias.some(p => p.origem === 'Classificação Fiscal (NCM)' && p.campo.includes('ROLD-10')), 'Diagnóstico deve sinalizar pendência fiscal do item sem NCM');
 
 const prodComMateriais = montarLinhasOmie('produtos', ctxMateriais);
-assert.ok(prodComMateriais.some(p => p.codigo.includes('SU-001') && p.ncm === '76042100'), 'Produtos OMIE deve incluir perfis de alumínio');
-assert.ok(prodComMateriais.some(p => p.codigo.includes('ROLD-10') && p.ncm === '83024100'), 'Produtos OMIE deve incluir acessórios');
+const prodPerf = prodComMateriais.find(p => p.codigo.includes('SU-001'));
+const prodAces = prodComMateriais.find(p => p.codigo.includes('ROLD-10'));
+assert.ok(prodPerf && prodPerf.ncm === '76042920', 'Produtos OMIE deve usar NCM confirmado do perfil');
+assert.ok(prodAces && prodAces.ncm === '' && prodAces.observacoes.includes('NCM pendente de confirmação fiscal'), 'Produto sem NCM deve sair vazio e sinalizado');
+assert.ok(!prodComMateriais.some(p => p.observacoes.includes('Qtd. necessária')), 'Cadastro de produtos não deve misturar quantidades contratadas da obra');
 
-const confComMat = gerarPlanilhaConferenciaOmie('produtos', { empresa: 'GVG', obra: 'Essence' }, prodComMateriais, [], [], matList);
+const confComMat = gerarPlanilhaConferenciaOmie('produtos', { empresa: 'GVG', obra: 'Essence' }, prodComMateriais, diagMat.pendencias, ctxMateriais.equivalencias, matList);
 const confMatFiles = await unzipAll(new Uint8Array(await confComMat.arrayBuffer()));
+const confMatXml = new TextDecoder().decode(confMatFiles.get('xl/worksheets/sheet5.xml'));
 assert.ok(new TextDecoder().decode(confMatFiles.get('xl/workbook.xml')).includes('Materiais_Necessarios'), 'Conferência deve incluir aba Materiais_Necessarios');
+assert.ok(confMatXml.includes('NCM Confirmado') && confMatXml.includes('Status Fiscal NCM') && confMatXml.includes('Sem NCM confirmado'), 'Aba Materiais_Necessarios deve diferenciar NCM confirmado de pendente');
 
 const pacote = resumirPacotePlanilhasOmie(ctxMateriais);
 assert.equal(pacote.length, 7, 'Pacote deve listar todos os 7 modelos separados oficiais OMIE');
-console.log('OK: formatadores BR, perfis/acessórios/materiais necessários, aba Materiais_Necessarios e pacote separado validados.');
+console.log('OK: formatadores BR, NCMs sem atribuição genérica, separação catálogo vs quantidades da obra, aba Materiais_Necessarios e pacote separado validados.');

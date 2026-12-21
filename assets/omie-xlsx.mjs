@@ -760,7 +760,7 @@ export function gerarPlanilhaConferenciaOmie(tipoId, meta, rows, pendencias = []
     tabs.push({
       name: 'Materiais_Necessarios',
       xml: buildSimpleSheetXml(
-        ['Grupo', 'Código', 'Descrição', 'Cor/Acabamento', 'Fabricante', 'Unidade', 'Quantidade Necessária', 'Valor Unitário (R$)', 'Valor Total (R$)', 'NCM Sugerido'],
+        ['Grupo', 'Código', 'Descrição', 'Cor/Acabamento', 'Fabricante', 'Unidade', 'Quantidade Necessária', 'Valor Unitário (R$)', 'Valor Total (R$)', 'NCM Confirmado', 'Status Fiscal NCM'],
         materiaisDetalhe.map(m => [
           m.grupo || '',
           m.codigo || '',
@@ -771,9 +771,10 @@ export function gerarPlanilhaConferenciaOmie(tipoId, meta, rows, pendencias = []
           Number(m.quantidade || 0),
           arredondar2(m.valor_unitario || 0),
           arredondar2(m.valor_total || 0),
-          m.ncm || '',
+          m.ncm_confirmado ? (m.ncm || '') : '',
+          m.ncm_status || (m.ncm_confirmado ? 'Confirmado' : 'Sem NCM confirmado'),
         ]),
-        ['texto', 'texto', 'texto', 'texto', 'texto', 'texto', 'numero', 'moeda', 'moeda', 'texto']
+        ['texto', 'texto', 'texto', 'texto', 'texto', 'texto', 'numero', 'moeda', 'moeda', 'texto', 'texto']
       ),
     });
   }
@@ -898,7 +899,20 @@ export function analisarProntidaoObra(ctx) {
     }
   }
   if (!String(configEmpresa.ncm_esquadria_padrao || '').replace(/\D+/g, '').match(/^\d{8}$/)) {
-    addPend('ALERTA', 'Parâmetros OMIE', 'NCM padrão de esquadrias (8 dígitos)', 'Informe o NCM fiscal válido (ex.: 76101000 para portas/janelas de alumínio).', ['produtos']);
+    addPend('ALERTA', 'Parâmetros OMIE', 'NCM padrão de esquadrias (8 dígitos)', 'Informe o NCM fiscal confirmado pela contabilidade para esquadrias.', ['produtos']);
+  }
+
+  const materiaisAnalise = montarMateriaisNecessariosObra(ctx);
+  const itensSemNcm = materiaisAnalise.filter(m => !m.ncm_confirmado);
+  if (itensSemNcm.length) {
+    const amostra = itensSemNcm.slice(0, 5).map(m => `${m.codigo} (${m.grupo})`).join(', ');
+    addPend(
+      'ALERTA',
+      'Classificação Fiscal (NCM)',
+      `${itensSemNcm.length} item(ns) sem NCM confirmado: ${amostra}${itensSemNcm.length > 5 ? '…' : ''}`,
+      'Cadastre o NCM fiscal efetivo no item ou nas equivalências OMIE antes de importar produtos. Nenhum NCM genérico é atribuído automaticamente.',
+      ['produtos']
+    );
   }
 
   // Checa fornecedores usados nas despesas da obra sem CNPJ/CPF
@@ -935,6 +949,7 @@ export function analisarProntidaoObra(ctx) {
       romaneiosAtivos: romaneiosAtivos.length,
       fornecedoresNaObra: fornUsados.length,
       fornecedoresSemCnpj: fornSemDoc.length,
+      itensSemNcmConfirmado: itensSemNcm.length,
       pendenciasCriticas: pendencias.filter(p => p.severidade === 'CRITICA').length,
       alertas: pendencias.filter(p => p.severidade === 'ALERTA').length,
     },
@@ -1222,19 +1237,17 @@ export function montarLinhasOmie(tipoId, ctx) {
       porCodigo.set(cod, {
         codigo: cod,
         descricao: String(item.descricao || cod).slice(0, 120),
-        ncm: (item.ncm || ncmPadrao).replace(/\D+/g, '') || ncmPadrao,
+        ncm: item.ncm_confirmado ? item.ncm : '',
         unidade: item.unidade || unidadePadrao,
         local_estoque: localEstoque,
         tipo_bloco_k: item.grupo === 'Esquadria' ? '04 - Produto Acabado' : '01 - Matéria-Prima',
         origem: origemPadrao,
         preco_unitario: arredondar2(item.valor_unitario || 0),
         observacoes: [
-          `Obra ${projeto}`,
-          `Grupo: ${item.grupo}`,
+          `Cadastro catálogo (${item.grupo})`,
           item.acabamento ? `Acabamento: ${item.acabamento}` : '',
           item.fabricante ? `Fabricante: ${item.fabricante}` : '',
-          `Qtd. necessária: ${item.quantidade} ${item.unidade}`,
-          item.valor_total > 0 ? `Valor total: R$ ${formatarMoedaBR(item.valor_total)}` : '',
+          !item.ncm_confirmado ? 'ATENÇÃO: NCM pendente de confirmação fiscal' : '',
         ].filter(Boolean).join(' · ').slice(0, 240),
       });
     }
@@ -1546,7 +1559,11 @@ export function montarMateriaisNecessariosObra(ctx = {}) {
     variacoes = [],
   } = ctx || {};
 
-  const ncmPadrao = (configEmpresa.ncm_esquadria_padrao || '76101000').replace(/\D+/g, '') || '76101000';
+  const normalizarNcm8 = v => {
+    const d = String(v || '').replace(/\D+/g, '');
+    return /^\d{8}$/.test(d) ? d : '';
+  };
+  const ncmEsquadriaCfg = normalizarNcm8(configEmpresa.ncm_esquadria_padrao);
   const unidadePadrao = (configEmpresa.unidade_padrao || 'UN').trim();
   const precByEsq = new Map(precificacaoItens.map(p => [p.esquadria_id, p]));
   const perfById = new Map(perfis.map(p => [p.id, p]));
@@ -1565,6 +1582,7 @@ export function montarMateriaisNecessariosObra(ctx = {}) {
       ? arredondar2((Number(prec.fabricacao_centavos || 0) + Number(prec.instalacao_centavos || 0)) / 100)
       : 0;
     const unit = qtd > 0 ? arredondar2(totalReais / qtd) : 0;
+    const ncmEsq = normalizarNcm8(eq?.ncm || esq.ncm || ncmEsquadriaCfg);
     itens.push({
       grupo: 'Esquadria',
       codigo: String(esq.codigo || '').trim(),
@@ -1576,7 +1594,9 @@ export function montarMateriaisNecessariosObra(ctx = {}) {
       quantidade: qtd,
       valor_unitario: unit,
       valor_total: totalReais,
-      ncm: (eq?.ncm || ncmPadrao).replace(/\D+/g, '') || ncmPadrao,
+      ncm: ncmEsq,
+      ncm_confirmado: Boolean(ncmEsq),
+      ncm_status: ncmEsq ? 'Confirmado' : 'Sem NCM confirmado',
     });
   }
 
@@ -1601,18 +1621,26 @@ export function montarMateriaisNecessariosObra(ctx = {}) {
     }
     const descBase = String(base?.descricao || m.descricao || codBase).trim();
     const compTxt = isPerfil && base?.comprimento_comercial_mm ? ` (${base.comprimento_comercial_mm}mm)` : '';
+    const tipoEq = isPerfil ? 'perfil_produto' : 'acessorio_produto';
+    const eqMat = buscarEquivalencia(equivalencias, tipoEq, codComp)
+      || buscarEquivalencia(equivalencias, tipoEq, codBase)
+      || buscarEquivalencia(equivalencias, 'tipologia_produto', codComp)
+      || buscarEquivalencia(equivalencias, 'tipologia_produto', codBase);
+    const ncmMat = normalizarNcm8(eqMat?.ncm || vari?.ncm || base?.ncm || m.ncm);
     matPorChave.set(key, {
       grupo: isPerfil ? 'Perfil de Alumínio' : 'Acessório',
       codigo: codComp,
-      codigo_omie: codComp,
-      descricao: `${codBase} - ${descBase}${acab ? ' · ' + acab : ''}${compTxt}`.slice(0, 120),
+      codigo_omie: eqMat?.codigo_omie || codComp,
+      descricao: (eqMat?.valor_omie || `${codBase} - ${descBase}${acab ? ' · ' + acab : ''}${compTxt}`).slice(0, 120),
       acabamento: acab,
       fabricante: String(base?.fabricante || '').trim(),
-      unidade: unid,
+      unidade: eqMat?.unidade_omie || unid,
       quantidade: arredondar2(qtd),
       valor_unitario: 0,
       valor_total: 0,
-      ncm: isPerfil ? '76042100' : '83024100',
+      ncm: ncmMat,
+      ncm_confirmado: Boolean(ncmMat),
+      ncm_status: ncmMat ? 'Confirmado' : 'Sem NCM confirmado',
     });
   }
   itens.push(...matPorChave.values());

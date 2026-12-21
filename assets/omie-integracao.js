@@ -18,19 +18,52 @@
   let corePromise = null;
   let apiCorePromise = null;
   const loadCore = () => {
-    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261221h');
+    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261221i');
     return corePromise;
   };
   const loadApiCore = () => {
-    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261221h');
+    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261221i');
     return apiCorePromise;
   };
 
-  function comTimeout(promise, ms, etapaLabel) {
+  let opSeq = 0;
+  const activeOps = new Map(); // chave -> { opId, controller }
+
+  function iniciarOperacaoControlada(chave) {
+    const prev = activeOps.get(chave);
+    if (prev) {
+      try { prev.controller.abort('superseded'); } catch {}
+    }
+    const controller = new AbortController();
+    const opId = ++opSeq;
+    const entry = { opId, controller };
+    activeOps.set(chave, entry);
+    return {
+      opId,
+      controller,
+      signal: controller.signal,
+      isAtual: () => activeOps.get(chave)?.opId === opId,
+      finalizar: () => {
+        if (activeOps.get(chave)?.opId === opId) activeOps.delete(chave);
+      },
+    };
+  }
+
+  function abortarTodasOperacoes(motivo = 'session_reset') {
+    for (const entry of activeOps.values()) {
+      try { entry.controller.abort(motivo); } catch {}
+    }
+    activeOps.clear();
+  }
+
+  function comTimeout(promise, ms, etapaLabel, controller = null) {
     let timer;
     const timeoutPromise = new Promise((_, reject) => {
       timer = setTimeout(() => {
-        const err = new Error(`Tempo limite excedido (${Math.round(ms / 1000)}s) na etapa: ${etapaLabel}. Clique em "Tentar novamente".`);
+        if (controller) {
+          try { controller.abort('timeout'); } catch {}
+        }
+        const err = new Error(`Tempo limite excedido (${Math.round(ms / 1000)}s) na etapa: ${etapaLabel}. A operação anterior foi interrompida; clique em "Tentar novamente".`);
         err.name = 'TimeoutError';
         reject(err);
       }, ms);
@@ -1193,22 +1226,25 @@
   async function consultarDemoReal() {
     if (!podeConsultarDemoReal() || state.syncBusy || !state.companyId) return;
     const empresa = state.companyId;
+    const op = iniciarOperacaoControlada('consulta_demo');
     state.syncBusy = true;
     state.confirmacao = null;
     state.processo = { ativo: true, etapa: 'Consultando aplicativo OMIE de demonstração (somente leitura)…', erro: null, retryFn: consultarDemoReal };
     render();
     let msg, erro = false;
     try {
-      await comTimeout(ensureSession(), 10000, 'Validação de sessão EWGEST');
-      if (!podeConsultarDemoReal() || state.companyId !== empresa || !session?.access_token) throw Error('Acesse novamente a empresa.');
+      await comTimeout(ensureSession(), 10000, 'Validação de sessão EWGEST', op.controller);
+      if (!op.isAtual() || !podeConsultarDemoReal() || state.companyId !== empresa || !session?.access_token) throw Error('Acesse novamente a empresa.');
       const resp = await comTimeout(fetch(API_BASE + '/functions/v1/ewgest-omie-consulta', {
         method: 'POST', cache: 'no-store',
         headers: {'Content-Type': 'application/json', Accept: 'application/json', apikey: PUBLIC_KEY, Authorization: 'Bearer ' + session.access_token},
         body: JSON.stringify({empresa_id: empresa}),
-        signal: AbortSignal.timeout(25000),
-      }), 26000, 'Consulta ao aplicativo OMIE de demonstração');
+        signal: op.signal,
+      }), 25000, 'Consulta ao aplicativo OMIE de demonstração', op.controller);
+      if (!op.isAtual()) return;
       let result = {};
       try { result = await resp.json(); } catch { result = {}; }
+      if (!op.isAtual()) return;
       if (!resp.ok || result.ok !== true || result.consulta_real !== true || !Number.isSafeInteger(result.total_registros) ||
           result.total_registros < 0 || !Number.isSafeInteger(result.latencia_ms)) {
         const serverMsg = typeof result?.error === 'string' && result.error.length <= 220 ? result.error : '';
@@ -1218,14 +1254,18 @@
       state.processo = null;
       state.confirmacao = { titulo: 'Consulta ao OMIE confirmada', detalhe: msg, timestamp: new Date().toISOString() };
     } catch (err) {
+      if (!op.isAtual()) return;
       erro = true;
       msg = state.apiCore ? state.apiCore.traduzirErroOmie(err) : (err?.message || 'Não foi possível consultar o OMIE de demonstração. Confira a conexão e a autorização da empresa.');
       state.processo = { ativo: false, etapa: 'Falha na consulta ao OMIE de demonstração', erro: msg, retryFn: consultarDemoReal };
     } finally {
-      state.syncBusy = false;
-      if (state.companyId === empresa) {
-        render();
-        setFeedback(msg, erro);
+      op.finalizar();
+      if (op.isAtual() || !activeOps.has('consulta_demo')) {
+        state.syncBusy = false;
+        if (state.companyId === empresa) {
+          render();
+          setFeedback(msg, erro);
+        }
       }
     }
   }
@@ -1658,6 +1698,7 @@
   }
 
   function encerrarSessaoOmie() {
+    abortarTodasOperacoes('session_end');
     state.tab = null;
     descartarDadosSensiveisMemoria({ limparTodasEmpresas: true });
     memSimApi.clear();
@@ -1670,6 +1711,7 @@
   }
 
   function limparOmieView() {
+    abortarTodasOperacoes('view_clear');
     state.tab = null;
     descartarDadosSensiveisMemoria();
     const root = el('omieContent');
