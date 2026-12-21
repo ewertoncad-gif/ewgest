@@ -18,11 +18,11 @@
   let corePromise = null;
   let apiCorePromise = null;
   const loadCore = () => {
-    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261221l');
+    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261221m');
     return corePromise;
   };
   const loadApiCore = () => {
-    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261221l');
+    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261221m');
     return apiCorePromise;
   };
 
@@ -130,6 +130,8 @@
     return memSessaoEmpresa.get(companyId);
   }
 
+  const embeddedTemplatesCache = new Map(); // tipoId -> { bytes, filename, info, origem: 'embutido_oficial' }
+
   function saveTemplateMem(companyId, tipoId, record) {
     memTemplates.set(`${companyId}:${tipoId}`, record);
   }
@@ -138,6 +140,30 @@
   }
   function deleteTemplateMem(companyId, tipoId) {
     memTemplates.delete(`${companyId}:${tipoId}`);
+  }
+
+  async function carregarModelosEmbutidos(companyId) {
+    if (!companyId || !state.core?.OMIE_MODELOS_EMBUTIDOS) return;
+    const entries = Object.entries(state.core.OMIE_MODELOS_EMBUTIDOS).filter(([, spec]) => spec && spec.url);
+    await Promise.all(entries.map(async ([tipoId, spec]) => {
+      if (loadTemplateMem(companyId, tipoId)) return;
+      try {
+        let cached = embeddedTemplatesCache.get(tipoId);
+        if (!cached) {
+          const resp = await fetch(spec.url, { cache: 'force-cache' });
+          if (!resp.ok) return;
+          const bytes = new Uint8Array(await resp.arrayBuffer());
+          const info = await state.core.inspecionarModeloOmie(bytes, tipoId);
+          cached = { bytes, filename: spec.arquivo, info, origem: 'embutido_oficial', carregadoEm: new Date().toISOString() };
+          embeddedTemplatesCache.set(tipoId, cached);
+        }
+        if (!loadTemplateMem(companyId, tipoId)) {
+          saveTemplateMem(companyId, tipoId, cached);
+        }
+      } catch {
+        // Falha silenciosa em ambiente offline; mantém fallback de carga manual ou conferência
+      }
+    }));
   }
 
   async function omieEdgeCall(payload) {
@@ -272,12 +298,14 @@
 
     const fatIds = faturamentos.map(f => f.id).filter(Boolean);
     const romIds = romaneios.map(r => r.id).filter(Boolean);
+    const pedIds = comprasPedidos.map(p => p.id).filter(Boolean);
     const revId = revisoes[0]?.id || null;
 
-    const [faturamentoItens, romaneioItens, precificacaoItens] = await Promise.all([
+    const [faturamentoItens, romaneioItens, precificacaoItens, comprasPedidosItens] = await Promise.all([
       fatIds.length ? safeGet('ew_obra_faturamentos_itens', { select: 'faturamento_id,esquadria_id,quantidade,valor_total,area_m2', empresa_id: eqEmp, faturamento_id: `in.(${fatIds.join(',')})`, limit: '5000' }) : [],
       romIds.length ? safeGet('romaneios_itens', { select: 'romaneio_id,esquadria_id,codigo,descricao,localizacao,fabrica,unidade,quantidade', romaneio_id: `in.(${romIds.join(',')})`, limit: '5000' }) : [],
       revId ? safeGet('ew_precificacao_revisoes_itens', { select: 'esquadria_id,categoria_nome_snapshot,quantidade,area_m2,fabricacao_centavos,instalacao_centavos', empresa_id: eqEmp, obra_id: eqObra, revisao_id: `eq.${revId}`, limit: '3000' }) : [],
+      pedIds.length ? safeGet('ew_compras_pedidos_itens', { select: 'id,pedido_id,codigo,descricao,unidade,quantidade,valor_unitario,valor_desconto,observacoes', empresa_id: eqEmp, pedido_id: `in.(${pedIds.join(',')})`, limit: '5000' }) : [],
     ]);
 
     return {
@@ -296,6 +324,7 @@
       variacoes,
       comprasSolicitacoes,
       comprasPedidos,
+      comprasPedidosItens,
       estoqueMovimentos,
     };
   }
@@ -349,6 +378,7 @@
       variacoes: d.variacoes || [],
       comprasSolicitacoes: d.comprasSolicitacoes || [],
       comprasPedidos: d.comprasPedidos || [],
+      comprasPedidosItens: d.comprasPedidosItens || [],
       estoqueMovimentos: d.estoqueMovimentos || [],
     };
   }
@@ -1978,7 +2008,8 @@
       await comTimeout(Promise.all([
         carregarConfigTecnica(state.companyId, state.obraId),
         carregarStatusApi(state.companyId, state.obraId),
-      ]), 15000, 'Consulta de parâmetros técnicos');
+        carregarModelosEmbutidos(state.companyId),
+      ]), 20000, 'Consulta de parâmetros técnicos e modelos oficiais OMIE');
       const data = await comTimeout(carregarDadosObra(state.companyId, state.obraId), 20000, 'Carga de dados e materiais da obra');
       if (seq !== state.seq) return;
       state.obraData = data;
@@ -2017,6 +2048,14 @@
       state.equivalencias = [];
       state.exportacoes = [];
       state.apiEstado = compId ? readSimStateMem(compId) : defaultApiEstado();
+    }
+    if (state.companyId) {
+      carregarModelosEmbutidos(state.companyId).then(() => {
+        if (state.companyId === compId) {
+          state.templateAtual = loadTemplateMem(state.companyId, state.tipoId);
+          render();
+        }
+      }).catch(() => {});
     }
     const obras = obrasDisponiveis();
     if (!state.obraId && obras.length) state.obraId = obras[0].id;

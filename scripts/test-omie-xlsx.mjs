@@ -399,5 +399,5 @@ assert.ok(new TextDecoder().decode(confMatFiles.get('xl/workbook.xml')).includes
 assert.ok(confMatXml.includes('NCM Confirmado') && confMatXml.includes('Status Fiscal NCM') && confMatXml.includes('Sem NCM confirmado'), 'Aba Materiais_Necessarios deve diferenciar NCM confirmado de pendente');
 
 const pacote = resumirPacotePlanilhasOmie(ctxMateriais);
-assert.equal(pacote.length, 7, 'Pacote deve listar todos os 7 modelos separados oficiais OMIE');
+assert.equal(pacote.length, 9, 'Pacote deve listar todos os 9 modelos separados oficiais OMIE');
 console.log('OK: formatadores BR, NCMs sem atribuição genérica, separação catálogo vs quantidades da obra, aba Materiais_Necessarios e pacote separado validados.');

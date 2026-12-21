@@ -96,6 +96,41 @@ BEGIN
     RAISE EXCEPTION 'Usuário sem omie.consultar deveria falhar com 42501';
   EXCEPTION WHEN SQLSTATE '42501' THEN NULL;
   END;
+
+  -- 6. Validação dos novos CHECKs (produto, pedido_venda, em_processamento) e lock distribuído atômico
+  v_res := public.ew_omie_adquirir_lock_distribuido(v_emp_a, 'pedido_venda', 'EWPV-TESTE-01', v_obra_a::text, '00000000-0000-0000-0000-000000000001', 45, false);
+  IF (v_res->>'adquirido')::boolean <> true OR v_res->>'status_atual' <> 'em_processamento' THEN
+    RAISE EXCEPTION 'Primeira aquisição do lock atômico deveria ter sucesso: %', v_res;
+  END IF;
+
+  -- Segunda aquisição concorrente dentro do TTL deve ser bloqueada atomicamente
+  v_res := public.ew_omie_adquirir_lock_distribuido(v_emp_a, 'pedido_venda', 'EWPV-TESTE-01', v_obra_a::text, '00000000-0000-0000-0000-000000000001', 45, false);
+  IF (v_res->>'adquirido')::boolean <> false OR v_res->>'status_atual' <> 'em_processamento' THEN
+    RAISE EXCEPTION 'Segunda aquisição concorrente deveria ser bloqueada atomicamente: %', v_res;
+  END IF;
+
+  -- Após conclusão (sincronizado com omie_id), novo envio sem permitir_atualizacao preserva sem sobrescrever
+  UPDATE public.ew_omie_vinculos
+  SET omie_id = 7701001, status = 'sincronizado'
+  WHERE empresa_id = v_emp_a AND entidade = 'pedido_venda' AND codigo_integracao = 'EWPV-TESTE-01';
+
+  v_res := public.ew_omie_adquirir_lock_distribuido(v_emp_a, 'pedido_venda', 'EWPV-TESTE-01', v_obra_a::text, '00000000-0000-0000-0000-000000000001', 45, false);
+  IF (v_res->>'adquirido')::boolean <> false OR (v_res->>'existente_omie_id')::bigint <> 7701001 THEN
+    RAISE EXCEPTION 'Reenvio sem permitir_atualizacao deve preservar omie_id existente sem sobrescrever: %', v_res;
+  END IF;
+
+  -- Entidade produto também aceita pelo CHECK e lock atômico
+  v_res := public.ew_omie_adquirir_lock_distribuido(v_emp_a, 'produto', 'EWPROD-TESTE-01', 'EA2', '00000000-0000-0000-0000-000000000001', 45, false);
+  IF (v_res->>'adquirido')::boolean <> true THEN
+    RAISE EXCEPTION 'Lock atômico para entidade produto deveria ser adquirido: %', v_res;
+  END IF;
+
+  -- 7. Validação de ausência de defaults fiscais presumidos em ew_omie_config_empresa
+  PERFORM set_config('ew.test_uid', '00000000-0000-0000-0000-000000000001', true);
+  v_res := public.ew_omie_salvar_config_empresa(v_emp_a, '{"local_estoque_padrao":"PADRAO"}'::jsonb);
+  IF COALESCE(v_res->>'ncm_esquadria_padrao', '') <> '' OR COALESCE(v_res->>'origem_mercadoria_padrao', '') <> '' THEN
+    RAISE EXCEPTION 'Defaults fiscais presumidos não devem ser gravados automaticamente: %', v_res;
+  END IF;
 END $$;
 
 \echo 'OK: test-omie-api-postgres validado com sucesso.'
