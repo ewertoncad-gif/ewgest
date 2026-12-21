@@ -247,8 +247,22 @@ const diagOs = analisarProntidaoObra(ctxOs);
 assert.equal(diagOs.prontoPorTipo.ordem_servico.pronto, true, 'ordem_servico deve estar pronto com campos obrigatórios preenchidos');
 const osRows = montarLinhasOmie('ordem_servico', ctxOs);
 assert.ok(osRows.length >= 1, 'Deve gerar ao menos 1 linha de Ordem de Serviço');
-assert.equal(osRows[0].etapa, '10', 'Etapa inicial da OS deve ser 10 (sem faturamento automático)');
+assert.equal(osRows[0].etapa, '10', 'Etapa explicitamente preenchida deve ser preservada');
 assert.equal(osRows[0].codigo_servico_lc116, '07.02');
+const ctxLonga = { ...ctxOs, itensOsManuais: [
+  { referencia: 'PREFIXO-IGUAL-POR-MAIS-DE-20-CARACTERES-A', descricao_servico: 'Teste A', quantidade: 1, valor_unitario: 10 },
+  { referencia: 'PREFIXO-IGUAL-POR-MAIS-DE-20-CARACTERES-B', descricao_servico: 'Teste B', quantidade: 1, valor_unitario: 10 },
+] };
+const osLongas = montarLinhasOmie('ordem_servico', ctxLonga);
+assert.equal(osLongas.length, 2);
+for (const linha of osLongas) {
+  assert.match(linha.codigo_integracao, /^EWOS-[A-Z0-9]{25}$/);
+  assert.match(linha.codigo_integracao_item, /^EWIT-[A-Z0-9]{25}$/);
+}
+assert.notEqual(osLongas[0].codigo_integracao, osLongas[1].codigo_integracao);
+assert.deepEqual(osLongas.map(x => x.codigo_integracao), montarLinhasOmie('ordem_servico', ctxLonga).map(x => x.codigo_integracao));
+assert.equal(montarLinhasOmie('ordem_servico', { ...ctxLonga, obraDados: { ...ctxLonga.obraDados, os_etapa: '' } })[0].etapa, '');
+
 
 // Monta XML reproduzindo fielmente o modelo oficial Omie_Ordens_Servico_v1_3_2.xlsx (A5 vazia, B5..BF5)
 const osColMap = [
@@ -313,7 +327,7 @@ const compBlob = gerarPlanilhaComplementarSimplificada({
 const compBytes = new Uint8Array(await compBlob.arrayBuffer());
 const compLido = await lerPlanilhaComplementarSimplificada(compBytes);
 assert.equal(compLido.obraDados.omie_parcelas_descricao, 'À Vista');
-assert.equal(compLido.obraDados.os_etapa, '10');
+assert.equal(compLido.obraDados.os_etapa ?? '', '', 'A etapa da planilha é opcional e requer o nome real do OMIE');
 assert.equal(compLido.obraDados.os_tributacao_servico, 'Exigível');
 
 // Rejeita planilha complementar com macro VBA
