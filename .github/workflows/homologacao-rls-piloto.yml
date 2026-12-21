@@ -1,0 +1,28 @@
+name: Verificar matriz RLS do piloto GVG
+on:
+  pull_request:
+    paths:
+      - 'scripts/test-homologacao-rls-piloto.sql'
+      - '.github/workflows/homologacao-rls-piloto.yml'
+jobs:
+  rls:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: ewgest_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ewgest_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validar políticas vigentes em amostra descartável
+        env:
+          PGPASSWORD: fixture_only
+        run: psql -X -h 127.0.0.1 -U postgres -d ewgest_fixture -v ON_ERROR_STOP=1 -f scripts/test-homologacao-rls-piloto.sql
