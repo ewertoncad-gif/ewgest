@@ -130,6 +130,9 @@
     obraId: '',
     tipoId: 'ordem_servico',
     tab: 'geracao',
+    apiAdvanced: false,
+    apiDetails: false,
+    spreadsheetAdvanced: false,
     backendDisponivel: false,
     edgeDisponivel: false,
     carregando: false,
@@ -360,22 +363,22 @@
     const osObra = (api.ordens_servico || []).filter(o => o.obra_id === obraAtual.id);
     const vinculosObra = (api.vinculos || []).filter(v => !v.ewgest_id || v.ewgest_id === obraAtual.id || v.entidade === 'fornecedor');
     const totalInst = (state.obraData?.precificacaoItens || []).reduce((acc, p) => acc + Number(p.instalacao_centavos || 0), 0) / 100;
-    const valorSugeridoOs = totalInst > 0 ? totalInst : 1000;
+    const valorSugeridoOs = Number(state.obraDados.os_valor_unitario || 0) || totalInst;
+    const envioReal = OMIE_API_REAL_LIBERADA && state.edgeDisponivel && modo !== 'simulado';
 
     return `
       <div class="panel">
         <div class="omieConnStrip">
           <div>
-            <span class="omieBadge ${conn.ultimo_teste_status === 'ok' ? 'ok' : 'info'}">${esc(modoLabel)}</span>
-            <strong>${esc(conn.ultimo_teste_mensagem || 'Conexão ainda não testada.')}</strong>
-            <p class="hint" style="margin:4px 0 0">Última sincronização: ${conn.ultima_sincronizacao_em ? esc(new Date(conn.ultima_sincronizacao_em).toLocaleString('pt-BR')) : 'Nenhuma'} · Credenciais: protegidas exclusivamente no backend (Supabase Edge Function).</p>
+            <strong>${envioReal ? 'Envio direto ao OMIE' : 'Envio direto — demonstração'}</strong>
+            <p class="hint">${envioReal ? 'Revise os dados antes de enviar.' : 'Consulta real disponível. O envio de dados está em modo simulado.'}</p>
           </div>
-          <button id="omieBtnTestarConexao" type="button" class="btn primary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Testar conexão OMIE</button>
+          ${podeConsultarDemoReal() ? `<button id="omieBtnConsultaReal" type="button" class="btn secondary" ${state.syncBusy ? 'disabled' : ''}>Consultar OMIE real (demonstração)</button>` : ''}
         </div>
-        <div class="omieSafetyNote">
-          ${podeConsultarDemoReal() ? `<div style="margin-bottom:10px"><button id="omieBtnConsultaReal" type="button" class="btn primary" ${state.syncBusy ? 'disabled' : ''}>Consultar OMIE real (demonstração)</button><p class="hint">Exclusivo da GVG: consulta somente a quantidade de cadastros do OMIE de demonstração, sem importar ou modificar registros.</p></div>` : ''}
-          ${!OMIE_API_REAL_LIBERADA ? '<strong>As operações abaixo permanecem simuladas. A consulta separada de demonstração é exclusiva de administradores autorizados.</strong><br>' : ''}<strong>Bloqueios ativos:</strong> faturamento automático, emissão de NF-e/NFS-e, lançamentos financeiros e exclusões são bloqueados permanentemente. Sincronização real em produção exige liberação explícita no servidor (<code>OMIE_LIBERAR_PRODUCAO=true</code>) após resolução do alerta crítico de integridade.
-        </div>
+        <details id="omieApiAdvanced" class="omieDisclosure" ${state.apiAdvanced ? 'open' : ''}>
+          <summary>Operações avançadas e teste simulado</summary>
+          <p class="hint">${esc(modoLabel)} · ${esc(conn.ultimo_teste_mensagem || '')}. Sem emissão fiscal ou movimentação financeira.</p>
+          <button id="omieBtnTestarConexao" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Testar conexão simulada OMIE</button>
         <div class="omieApiActions">
           <div class="omieActionCard">
             <div>
@@ -406,23 +409,29 @@
             <button id="omieBtnImportarPC" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Consultar e importar pedidos de compra</button>
           </div>
         </div>
+        </details>
       </div>
 
       <form id="omieOsForm" class="panel">
-        <h3>Enviar Ordem de Serviço ao OMIE (Etapa inicial 10 — sem faturar nem emitir NFS-e)</h3>
+        <h3>Ordem de serviço da obra</h3>
+        <p class="hint">Revise o serviço e o valor. O envio não fatura nem emite nota fiscal.</p>
         <div class="omieGrid2">
+          ${!state.obraDados.cliente_cnpj_cpf ? '<div><label for="omieApiDoc">CNPJ / CPF do cliente *</label><input id="omieApiDoc" name="cliente_cnpj_cpf" required autocomplete="off" inputmode="numeric"></div>' : ''}
+          ${!String(state.obraDados.cliente_razao_social || obraAtual.cliente || '').trim() ? '<div><label for="omieApiCliente">Nome / razão social *</label><input id="omieApiCliente" name="cliente_razao_social" required></div>' : ''}
           <div><label>Referência única da OS *</label><input name="referencia" required value="${esc(`OS-${obraAtual.codigo || obraAtual.id.slice(0, 6)}-01`)}" ${canSync ? '' : 'disabled'}></div>
           <div><label>Descrição do serviço *</label><input name="descricao" required value="${esc(`Instalação técnica de esquadrias — Obra ${obraAtual.nome}`)}" ${canSync ? '' : 'disabled'}></div>
           <div><label>Quantidade *</label><input name="quantidade" type="number" step="0.01" min="0.01" required value="1" ${canSync ? '' : 'disabled'}></div>
-          <div><label>Valor unitário (R$) *</label><input name="valor_unitario" type="number" step="0.01" min="0.01" required value="${esc(valorSugeridoOs.toFixed(2))}" ${canSync ? '' : 'disabled'}></div>
+          <div><label>Valor unitário (R$) *</label><input name="valor_unitario" type="number" step="0.01" min="0.01" required value="${esc(valorSugeridoOs > 0 ? valorSugeridoOs.toFixed(2) : '')}" ${canSync ? '' : 'disabled'}></div>
           <div><label>Previsão</label><input name="data_previsao" type="date" value="${esc(obraAtual.prazo_previsto || new Date().toISOString().slice(0, 10))}" ${canSync ? '' : 'disabled'}></div>
           <div><label>Código Serviço OMIE (opcional)</label><input name="codigo_servico_omie" placeholder="nCodServico" ${canSync ? '' : 'disabled'}></div>
         </div>
         <div class="omieActions" style="margin-top:10px">
-          <button id="omieBtnEnviarOS" type="submit" class="btn primary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Enviar Ordem de Serviço ao OMIE</button>
+          <button id="omieBtnEnviarOS" type="submit" class="btn primary" ${!canSync || state.syncBusy ? 'disabled' : ''}>${envioReal ? 'Enviar ao OMIE' : 'Simular envio ao OMIE'}</button>
         </div>
       </form>
 
+      <details id="omieApiDetails" class="panel omieDisclosure" ${state.apiDetails ? 'open' : ''}>
+        <summary>Histórico, resultados e configurações</summary>
       <div class="panel">
         <h3>Pedidos de Compra importados do OMIE (${pedidosObra.length})</h3>
         ${pedidosObra.length ? `<div class="omiePreviewWrap"><table class="omieTable"><thead><tr><th>Nº Pedido</th><th>ID OMIE</th><th>Fornecedor</th><th>Previsão</th><th>Etapa</th><th>Valor</th></tr></thead><tbody>${pedidosObra.map(p => `<tr><td><strong>${esc(p.numero_pedido)}</strong></td><td>${esc(p.omie_n_cod_ped)}</td><td>${esc(p.fornecedor_nome)}</td><td>${esc(p.data_previsao || '-')}</td><td>${esc(p.etapa || '-')}</td><td>${esc(money(Number(p.valor_total_centavos || 0) / 100))}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nenhum pedido de compra importado para esta obra ainda.</p>'}
@@ -465,6 +474,7 @@
           <button type="submit" class="btn secondary" ${canCred ? '' : 'disabled'}>Salvar configuração de conexão</button>
         </div>
       </form>
+      </details>
     `;
   }
 
@@ -489,27 +499,6 @@
     const resumo = diag?.resumo || {};
     const prontoTipo = diag?.prontoPorTipo?.[state.tipoId] || { pronto: false, bloqueios: 0 };
 
-    const kpisHtml = obraAtual && diag ? `
-      <div class="omieKpis">
-        <div class="omieKpi">
-          <span>Linhas prontas (${esc(tipoDef?.titulo?.split('(')[0]?.trim() || state.tipoId)})</span>
-          <strong>${state.linhasPrevias.length}</strong>
-        </div>
-        <div class="omieKpi ${prontoTipo.bloqueios ? 'warn' : 'ok'}">
-          <span>Pendências críticas p/ este modelo</span>
-          <strong>${prontoTipo.bloqueios}</strong>
-        </div>
-        <div class="omieKpi">
-          <span>Faturamentos / Despesas / Romaneios</span>
-          <strong>${resumo.faturamentosAtivos || 0} / ${resumo.despesasAtivas || 0} / ${resumo.romaneiosAtivos || 0}</strong>
-        </div>
-        <div class="omieKpi">
-          <span>Privacidade dos dados sensíveis</span>
-          <strong>Somente memória</strong>
-        </div>
-      </div>
-    ` : '';
-
     let tabBody = '';
     if (!obraAtual) {
       tabBody = '<div class="panel"><p class="muted">Selecione uma obra ativa acima para gerar planilhas oficiais OMIE (incluindo Omie_Ordens_Servico_v1_3_2.xlsx) ou operar a API Direta OMIE.</p></div>';
@@ -529,33 +518,33 @@
 
     root.innerHTML = `
       <div class="panel">
-        <div class="omiePrivacyBanner">
-          <strong>Proteção de dados sensíveis:</strong> CNPJ/CPF, razão social, endereço, e-mail, telefone, conta corrente e modelos .xlsx
-          <strong>nunca são salvos</strong> no Supabase, localStorage, sessionStorage ou IndexedDB. Credenciais da API OMIE ficam protegidas exclusivamente no backend.
-        </div>
         <div class="omieHeaderBar">
           <div>
-            <label for="omieObraSelect">Obra (filtrada na empresa ${esc(currentCompany.nome || '')})</label>
+            <label for="omieObraSelect">Obra</label>
             <select id="omieObraSelect">
               <option value="">— Selecione uma obra —</option>
               ${obras.map(w => `<option value="${esc(w.id)}" ${w.id === state.obraId ? 'selected' : ''}>${esc(w.codigo ? `${w.codigo} · ${w.nome}` : w.nome)}${w.cliente ? ` (${esc(w.cliente)})` : ''}</option>`).join('')}
             </select>
           </div>
-          <div>
-            <label for="omieTipoSelect">Modelo oficial OMIE</label>
+          <div ${state.tab === 'api' ? 'hidden' : ''}>
+            <label for="omieTipoSelect">Tipo de planilha</label>
             <select id="omieTipoSelect">
               ${tipos.map(t => `<option value="${esc(t.id)}" ${t.id === state.tipoId ? 'selected' : ''}>${esc(t.titulo)}</option>`).join('')}
             </select>
           </div>
         </div>
-        ${kpisHtml}
-        <div class="omieTabs" role="tablist">
-          <button type="button" class="${state.tab === 'geracao' ? 'active' : ''}" data-omie-tab="geracao">1. Exportação e planilha complementar</button>
-          <button type="button" class="${state.tab === 'cadastros' ? 'active' : ''}" data-omie-tab="cadastros">2. Dados da sessão (somente memória)</button>
-          <button type="button" class="${state.tab === 'equivalencias' ? 'active' : ''}" data-omie-tab="equivalencias">3. Equivalências técnicas</button>
-          <button type="button" class="${state.tab === 'diagnostico' ? 'active' : ''}" data-omie-tab="diagnostico">4. Diagnóstico (${diag?.pendencias?.length || 0})</button>
-          <button type="button" class="${state.tab === 'api' ? 'active' : ''}" data-omie-tab="api">5. API Direta OMIE</button>
+        <div class="omieTabs omieMainTabs" role="tablist" aria-label="Tipo de integração">
+          <button type="button" class="omieTab ${state.tab === 'geracao' ? 'active' : ''}" data-omie-tab="geracao">Gerar planilha OMIE</button>
+          <button type="button" class="omieTab ${state.tab === 'api' ? 'active' : ''}" data-omie-tab="api">Enviar diretamente ao OMIE</button>
         </div>
+        <details id="omieGeneralAdvanced" class="omieDisclosure" ${['cadastros','equivalencias','diagnostico'].includes(state.tab) ? 'open' : ''}>
+          <summary>Dados da obra e opções avançadas</summary>
+          <div class="omieActions">
+            <button type="button" class="omieTab ${state.tab === 'cadastros' ? 'active' : ''}" data-omie-tab="cadastros">Dados da obra</button>
+            <button type="button" class="omieTab ${state.tab === 'equivalencias' ? 'active' : ''}" data-omie-tab="equivalencias">Parâmetros e equivalências</button>
+            <button type="button" class="omieTab ${state.tab === 'diagnostico' ? 'active' : ''}" data-omie-tab="diagnostico">Diagnóstico e histórico</button>
+          </div>
+        </details>
         <p id="omieFeedback" class="feedback" role="status" aria-live="polite"></p>
       </div>
       ${tabBody}
@@ -579,6 +568,7 @@
     });
 
     bindTabEvents();
+    organizarCamposPendentes();
   }
 
   function renderTabGeracao(obraAtual, tipoDef, prontoTipo) {
@@ -609,7 +599,7 @@
     const camposOsExtras = isOs ? `
       <div>
         <label>Tributação do Serviço *</label>
-        <input name="os_tributacao_servico" value="${esc(od.os_tributacao_servico || cfg.tributacao_servico_padrao || 'Exigível')}" placeholder="Exigível">
+        <input name="os_tributacao_servico" value="${esc(od.os_tributacao_servico || cfg.tributacao_servico_padrao || '')}" placeholder="Informe a tributação confirmada no OMIE">
       </div>
       <div>
         <label>Código Serviço Municipal *</label>
@@ -643,19 +633,19 @@
 
     return `
       <div class="panel">
-        <h3>1. Dados complementares para exportação (somente em memória)</h3>
-        <p class="hint">
-          Preencha os campos sensíveis diretamente abaixo <strong>ou</strong> baixe a <strong>Planilha Complementar Simplificada (.xlsx)</strong>,
-          preencha no seu computador e reimporte aqui em memória. Nada é gravado no banco nem no navegador.
-        </p>
-        <div class="omieActions">
-          <button type="button" class="btn secondary" id="omieBtnBaixarComplementar">Baixar planilha complementar simplificada (.xlsx)</button>
-          <label class="btn secondary" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px">
-            Importar planilha complementar (.xlsx)
-            <input type="file" id="omieComplementarInput" accept=".xlsx" style="display:none">
-          </label>
-          <button type="button" class="btn secondary" id="omieBtnLimparMemoria">Limpar dados sensíveis da memória</button>
-        </div>
+        <h3>Dados necessários</h3>
+        <p class="hint">${prontoTipo.bloqueios ? 'Complete os campos pendentes para gerar a planilha.' : 'Confira os dados da obra antes de gerar.'} CPF e dados complementares permanecem apenas nesta sessão.</p>
+        <details class="omieDisclosure" id="omiePlanilhaComplementar" ${state.spreadsheetAdvanced ? 'open' : ''}>
+          <summary>Importar ou baixar dados complementares</summary>
+          <div class="omieActions">
+            <button type="button" class="btn secondary" id="omieBtnBaixarComplementar">Baixar planilha complementar (.xlsx)</button>
+            <label class="btn secondary" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px">
+              Importar planilha complementar (.xlsx)
+              <input type="file" id="omieComplementarInput" accept=".xlsx" style="display:none">
+            </label>
+            <button type="button" class="btn secondary" id="omieBtnLimparMemoria">Limpar dados da sessão</button>
+          </div>
+        </details>
         <form id="omieExportManualForm" style="margin-top:12px">
           <div class="omieGrid2">
             <div>
@@ -685,18 +675,14 @@
             ${camposOsExtras}
           </div>
           <div class="omieActions">
-            <button type="submit" class="btn secondary">Aplicar preenchimento manual na sessão (em memória)</button>
+            <button type="submit" class="btn secondary">Conferir e aplicar dados</button>
           </div>
         </form>
       </div>
 
       <div class="panel">
-        <h3>2. Modelo oficial do OMIE (.xlsx) — ${esc(tipoDef?.titulo || '')}</h3>
-        <p class="hint">
-          Carregue o arquivo original <strong>${esc(modeloNomeEsperado)}</strong> baixado do OMIE (protegido por senha).
-          O EWGEST injeta os dados preservando 100% da estrutura original (abas ocultas, proteção, estilos e ordem das colunas)
-          e mantém o modelo apenas na memória desta sessão.
-        </p>
+        <h3>Gerar planilha</h3>
+        <p class="hint">Use o modelo oficial do OMIE para manter o formato de importação.</p>
         <div class="omieUploadBox">
           ${tpl ? `
             <div>
@@ -717,21 +703,69 @@
         </div>
 
         <div class="omieActions">
-          <button type="button" class="btn primary" id="omieBtnGerarOficial" ${(!podeExp || !tpl || !state.linhasPrevias.length) ? 'disabled' : ''}>
+          <button type="button" class="btn primary" id="omieBtnGerarOficial" ${(!podeExp || !tpl || !state.linhasPrevias.length || prontoTipo.bloqueios > 0) ? 'disabled' : ''}>
             Gerar planilha pronta para importar no OMIE
           </button>
           <button type="button" class="btn secondary" id="omieBtnGerarConferencia" ${!podeExp ? 'disabled' : ''}>
             Baixar planilha de conferência (.xlsx)
           </button>
         </div>
-        ${prontoTipo.bloqueios ? `<p class="hint">Há ${prontoTipo.bloqueios} pendência(s) crítica(s) para este modelo. Preencha acima ou importe a Planilha Complementar Simplificada para evitar recusa no OMIE.</p>` : ''}
+        ${prontoTipo.bloqueios ? `<p class="hint">Faltam ${prontoTipo.bloqueios} dados obrigatórios. Complete os campos acima ou consulte o diagnóstico.</p>` : ''}
       </div>
 
-      <div class="panel">
-        <h3>3. Prévia das linhas (${state.linhasPrevias.length}) — Obra ${esc(obraAtual.nome || '')}</h3>
+      <details class="panel omieDisclosure">
+        <summary>Conferir linhas da planilha (${state.linhasPrevias.length})</summary>
         ${previewHtml}
-      </div>
+      </details>
     `;
+  }
+
+  function organizarCamposPendentes() {
+    const form = el('omieExportManualForm');
+    const grid = form?.querySelector('.omieGrid2');
+    if (!grid) return;
+    const isOs = state.tipoId === 'ordem_servico';
+    const obrigatorios = new Set();
+    const map = {
+      'CNPJ / CPF do cliente': 'cliente_cnpj_cpf',
+      'Conta Corrente OMIE': 'omie_conta_corrente',
+      'Categoria de Serviço OMIE': 'omie_categoria_servico',
+      'Categoria de Venda / Receita OMIE': 'omie_categoria_venda',
+      'Tributação do Serviço': 'os_tributacao_servico',
+      'Código do Serviço Municipal': 'os_codigo_servico_municipal',
+      'Código do Serviço LC116': 'os_codigo_servico_lc116',
+      'Razão Social do cliente': 'cliente_razao_social',
+    };
+    for (const p of state.diagnostico?.pendencias || []) {
+      if (p.severidade === 'CRITICA' && p.tipos?.includes(state.tipoId) && map[p.campo]) obrigatorios.add(map[p.campo]);
+    }
+    if (isOs && !(state.obraData?.faturamentos || []).some(f => f.status !== 'cancelado') &&
+        !state.itensOsManuais?.length) {
+      obrigatorios.add('os_descricao_servico');
+      obrigatorios.add('os_quantidade');
+      obrigatorios.add('os_valor_unitario');
+    }
+    const details = document.createElement('details');
+    details.className = 'omieDisclosure';
+    details.id = 'omieDadosCompletos';
+    const summary = document.createElement('summary');
+    summary.textContent = 'Conferir ou editar demais dados';
+    details.appendChild(summary);
+    const extras = document.createElement('div');
+    extras.className = 'omieGrid2';
+    details.appendChild(extras);
+    for (const field of [...grid.children]) {
+      const input = field.querySelector('input,select');
+      if (!input || obrigatorios.has(input.name)) continue;
+      extras.appendChild(field);
+    }
+    if (extras.children.length) grid.after(details);
+    if (!grid.children.length) {
+      const p = document.createElement('p');
+      p.className = 'hint';
+      p.textContent = 'Nenhum campo manual obrigatório pendente.';
+      grid.appendChild(p);
+    }
   }
 
   function renderTabCadastros(obraAtual) {
@@ -1052,6 +1086,9 @@
   }
 
   function bindTabEvents() {
+    for (const [id, key] of [['omieApiAdvanced','apiAdvanced'], ['omieApiDetails','apiDetails'], ['omiePlanilhaComplementar','spreadsheetAdvanced']]) {
+      el(id)?.addEventListener('toggle', e => { state[key] = e.target.open; });
+    }
     el('omieBtnConsultaReal')?.addEventListener('click', () => void consultarDemoReal());
     el('omieBtnTestarConexao')?.addEventListener('click', () => void executarAcaoApi('testar_conexao'));
     el('omieBtnSyncClientes')?.addEventListener('click', () => void executarAcaoApi('sincronizar_clientes_fornecedores'));
@@ -1063,6 +1100,33 @@
       e.preventDefault();
       const fd = new FormData(e.target);
       const osDados = Object.fromEntries([...fd.entries()].map(([k, v]) => [k, String(v).trim()]));
+      if (!podeSincronizar() || state.syncBusy || !state.apiCore) return;
+      const patchCliente = {};
+      for (const key of ['cliente_cnpj_cpf','cliente_razao_social']) {
+        if (Object.hasOwn(osDados,key)) {
+          patchCliente[key] = osDados[key];
+          delete osDados[key];
+        }
+      }
+      if (Object.keys(patchCliente).length) atualizarDadosSessaoEmMemoria(patchCliente);
+      if (!OMIE_API_REAL_LIBERADA) {
+        if (!podeSincronizar() || state.syncBusy || !state.apiCore) return;
+        try {
+          const ctx = { ...contextoAtual(), osDados };
+          let sim = state.apiEstado;
+          for (const acao of ['cadastrar_cliente_obra', 'cadastrar_obra_projeto', 'enviar_ordem_servico']) {
+            sim = state.apiCore.executarSimulacaoOmie(acao, ctx, sim).estado;
+          }
+          state.apiEstado = sim;
+          writeSimStateMem(state.companyId, sim);
+          state.apiDetails = true;
+          render();
+          setFeedback('Simulação concluída: cliente, projeto e ordem de serviço preparados, sem faturar nem emitir NFS-e. Nenhum envio real efetuado.');
+        } catch (err) {
+          setFeedback(state.apiCore.traduzirErroOmie(err), true);
+        }
+        return;
+      }
       void executarAcaoApi('enviar_ordem_servico', { osDados });
     });
 
@@ -1203,6 +1267,7 @@
       try {
         if (!podeExportar()) throw Error('Sem permissão para exportar planilhas OMIE.');
         if (!state.templateAtual?.bytes) throw Error('Carregue primeiro a planilha modelo oficial baixada do OMIE.');
+        if (!state.diagnostico?.prontoPorTipo?.[state.tipoId]?.pronto) throw Error('Complete os dados obrigatórios antes de gerar a planilha.');
         const obra = obrasDisponiveis().find(w => w.id === state.obraId) || {};
         const linhasSnapshot = [...state.linhasPrevias];
         const out = await state.core.injetarNoModeloOmie(state.templateAtual.bytes, state.tipoId, linhasSnapshot);

@@ -62,3 +62,15 @@
 @media (max-width:640px){
   .omieHeaderBar,.omieGrid2{grid-template-columns:1fr}
 }
+
+/* Integração: dois fluxos principais, controles auxiliares sob demanda. */
+#omieContent .omieMainTabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;border:0;padding:0;margin:8px 0 12px}
+#omieContent .omieMainTabs .omieTab{min-height:48px;font-size:1rem;white-space:normal;text-align:center}
+#omieContent .omieDisclosure{margin-top:10px;min-width:0}
+#omieContent .omieDisclosure>summary{cursor:pointer;font-weight:600;color:inherit;padding:8px 0}
+#omieContent .omieDisclosure[open]>summary{margin-bottom:10px}
+#omieContent #omieFeedback:empty{display:none}
+#omieContent #omieFeedback.ok{color:#167747;background:#e6f6ec;padding:10px 12px;border-radius:8px}
+#omieContent #omieFeedback.err{color:#a12626;background:#fceaea;padding:10px 12px;border-radius:8px}
+#omieContent .omieConnStrip .hint{margin:4px 0 0}
+@media(max-width:640px){#omieContent .omieMainTabs{grid-template-columns:1fr}}
