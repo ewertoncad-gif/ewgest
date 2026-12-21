@@ -9,6 +9,8 @@
 (() => {
   'use strict';
 
+  // Publicação de demonstração: ativar conexão real exige nova revisão e homologação.
+  const OMIE_API_REAL_LIBERADA = false;
   const el = id => document.getElementById(id);
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const money = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -92,6 +94,7 @@
   }
 
   async function omieEdgeCall(payload) {
+    if (!OMIE_API_REAL_LIBERADA) throw Error('API real OMIE bloqueada nesta publicação de demonstração.');
     await ensureSession();
     if (typeof request === 'function' && typeof API_BASE === 'undefined') {
       return request('/functions/v1/ewgest-omie', { method: 'POST', token: session.access_token, body: payload, timeoutMs: 30000 });
@@ -317,6 +320,11 @@
   }
 
   async function carregarStatusApi(companyId, obraId) {
+    if (!OMIE_API_REAL_LIBERADA) {
+      state.edgeDisponivel = false;
+      state.apiEstado = readSimStateMem(companyId);
+      return;
+    }
     try {
       const res = await omieEdgeCall({ acao: 'status', empresa_id: companyId, obra_id: obraId || null });
       if (res && res.conexao) {
@@ -338,6 +346,7 @@
   }
 
   function renderTabApi(obraAtual, canSync, canCred) {
+    canCred = canCred && OMIE_API_REAL_LIBERADA;
     const api = state.apiEstado || defaultApiEstado();
     const conn = api.conexao || defaultApiEstado().conexao;
     const modo = state.edgeDisponivel ? (conn.modo_operacao || 'simulado') : 'simulado';
@@ -363,7 +372,7 @@
           <button id="omieBtnTestarConexao" type="button" class="btn primary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Testar conexão OMIE</button>
         </div>
         <div class="omieSafetyNote">
-          <strong>Bloqueios ativos:</strong> faturamento automático, emissão de NF-e/NFS-e, lançamentos financeiros e exclusões são bloqueados permanentemente. Sincronização real em produção exige liberação explícita no servidor (<code>OMIE_LIBERAR_PRODUCAO=true</code>) após resolução do alerta crítico de integridade.
+          ${!OMIE_API_REAL_LIBERADA ? '<strong>Demonstração: nenhum dado é enviado ao OMIE. A conexão real está bloqueada nesta versão.</strong><br>' : ''}<strong>Bloqueios ativos:</strong> faturamento automático, emissão de NF-e/NFS-e, lançamentos financeiros e exclusões são bloqueados permanentemente. Sincronização real em produção exige liberação explícita no servidor (<code>OMIE_LIBERAR_PRODUCAO=true</code>) após resolução do alerta crítico de integridade.
         </div>
         <div class="omieApiActions">
           <div class="omieActionCard">
@@ -429,7 +438,7 @@
 
       <form id="omieConexaoForm" class="panel">
         <h3>Configuração segura da conexão OMIE por empresa (restrito ao ADM)</h3>
-        <p class="hint">Credenciais jamais são gravadas no navegador. Prefira <strong>Supabase Secrets</strong> no backend (<code>ewgest-omie</code>).</p>
+        <p class="hint">${!OMIE_API_REAL_LIBERADA ? 'Configuração real desabilitada até homologação. Não informe credenciais. ' : ''}Credenciais jamais são gravadas no navegador. Prefira <strong>Supabase Secrets</strong> no backend (<code>ewgest-omie</code>).</p>
         <div class="omieGrid2">
           <div><label>Modo de operação</label>
             <select name="modo_operacao" ${canCred ? '' : 'disabled'}>
@@ -945,7 +954,7 @@
     render();
     try {
       const conn = state.apiEstado?.conexao || defaultApiEstado().conexao;
-      const usarSimulacao = !state.edgeDisponivel || conn.modo_operacao === 'simulado';
+      const usarSimulacao = !OMIE_API_REAL_LIBERADA || !state.edgeDisponivel || conn.modo_operacao === 'simulado';
       const obraAtual = obrasDisponiveis().find(w => w.id === state.obraId) || {};
       const ctx = {
         obra: obraAtual,
@@ -1025,7 +1034,7 @@
 
     el('omieConexaoForm')?.addEventListener('submit', async e => {
       e.preventDefault();
-      if (!podeConfigurarCredenciais()) return;
+      if (!OMIE_API_REAL_LIBERADA || !podeConfigurarCredenciais()) return;
       const fd = new FormData(e.target);
       const modo = String(fd.get('modo_operacao') || 'simulado');
       const authTipo = String(fd.get('auth_tipo') || 'supabase_secret');
