@@ -83,6 +83,8 @@ jobs:
         run: node scripts/test-composicao-browser.mjs
       - name: Validar exportação e importação XLSX no Chromium
         run: node scripts/test-compras-cotacao-xlsx-browser.mjs
+      - name: Validar painel da diretoria, galpões, mobile e espelhos XLSX no Chromium
+        run: node scripts/test-diretoria-espelhos-browser.mjs
 
   concorrencia-compras:
     if: github.event_name == 'pull_request'
