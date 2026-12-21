@@ -1,0 +1,60 @@
+\set ON_ERROR_STOP on
+BEGIN;
+CREATE ROLE anon NOLOGIN;
+CREATE ROLE authenticated NOLOGIN;
+CREATE ROLE service_role NOLOGIN;
+CREATE SCHEMA ew_financeiro_interna;
+REVOKE ALL ON SCHEMA ew_financeiro_interna FROM PUBLIC,anon,authenticated,service_role;
+CREATE SCHEMA auth;
+CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$SELECT nullif(current_setting('test.uid',true),'')::uuid$$;
+CREATE FUNCTION public.ew_exigir_sessao_atual() RETURNS void LANGUAGE plpgsql AS $$BEGIN IF current_setting('test.session',true) IS DISTINCT FROM 'yes' THEN RAISE EXCEPTION 'Sessão inválida';END IF;END;$$;
+CREATE TABLE public.test_flags(empresa_id uuid,nivel integer,chave text,permitido boolean,PRIMARY KEY(empresa_id,nivel,chave));
+CREATE FUNCTION public.ew_pode(e uuid,k text) RETURNS boolean LANGUAGE sql STABLE AS $$SELECT coalesce((SELECT permitido FROM public.test_flags WHERE empresa_id=e AND chave=k AND nivel=nullif(current_setting('test.nivel',true),'')::integer),false)$$;
+CREATE TABLE public.ew_locais_fisicos(empresa_id uuid,id uuid,nome text,ativo boolean,PRIMARY KEY(empresa_id,id));
+\ir ../database/test_support/20261128_proposta_homologacao_rh_ferramentas_base.sql
+\ir ../database/test_support/20261128_proposta_homologacao_rh_ferramentas_consultas.sql
+SET LOCAL test.uid='00000000-0000-0000-0000-000000000010';
+SET LOCAL test.session='yes';
+SET LOCAL test.nivel='1';
+DO $test$
+DECLARE e uuid:=gen_random_uuid(); outra uuid:=gen_random_uuid(); local1 uuid:=gen_random_uuid(); funcionario uuid:=gen_random_uuid(); maleta uuid:=gen_random_uuid(); furadeira uuid:=gen_random_uuid(); bateria uuid:=gen_random_uuid(); carregador uuid:=gen_random_uuid(); entrega uuid:=gen_random_uuid(); entrega2 uuid:=gen_random_uuid(); devolucao uuid:=gen_random_uuid(); a uuid:=auth.uid(); r jsonb; negado boolean; op uuid:=gen_random_uuid();
+BEGIN
+ INSERT INTO public.test_flags SELECT e,n,k,(n=1 OR (n=4 AND k LIKE 'ferramentas.%' AND k NOT IN ('ferramentas.estornar','ferramentas.ocorrencias')) OR (n=8 AND k LIKE 'rh.%')) FROM generate_series(1,8) n CROSS JOIN unnest(ARRAY['rh.consultar','rh.folha','rh.horas','rh.funcionarios','rh.estornar_folha','rh.estornar_horas','ferramentas.consultar','ferramentas.cadastrar','ferramentas.entregar','ferramentas.devolver','ferramentas.estornar','ferramentas.ocorrencias']) k;
+ INSERT INTO public.ew_locais_fisicos VALUES(e,local1,'Fábrica teste',true);
+ INSERT INTO ew_financeiro_interna.funcionarios_industriais(empresa_id,id,matricula,nome,funcao,galpao_id,admissao,criado_por) VALUES(e,funcionario,'TEST-1','Funcionário sintético','Montagem',local1,'2026-11-01',a);
+ INSERT INTO ew_financeiro_interna.horas_industriais(empresa_id,operacao_id,galpao_id,data_trabalho,minutos,motivo,criado_por) VALUES(e,op,local1,'2026-11-28',120,'Ensaio',a);
+ INSERT INTO ew_financeiro_interna.folhas_industriais(empresa_id,id,galpao_id,competencia,salarios,encargos,beneficios,referencia,criado_por) VALUES(e,gen_random_uuid(),local1,'2026-11-01',10000,3000,2000,'Sintético',a);
+ negado:=false;BEGIN INSERT INTO ew_financeiro_interna.horas_industriais(empresa_id,operacao_id,galpao_id,data_trabalho,minutos,motivo,criado_por) VALUES(e,gen_random_uuid(),local1,'2026-11-28',120,'Duplicado',a);EXCEPTION WHEN unique_violation THEN negado:=true;END;
+ IF NOT negado THEN RAISE EXCEPTION 'Horas duplicadas';END IF;
+ INSERT INTO ew_financeiro_interna.ferramentas(empresa_id,id,codigo,nome,tipo,local_id,criado_por) VALUES(e,maleta,'M','Maleta','MALETA',local1,a),(e,furadeira,'F','Furadeira','MAQUINA',local1,a),(e,bateria,'B','Bateria','BATERIA',local1,a),(e,carregador,'C','Carregador','CARREGADOR',local1,a);
+ INSERT INTO ew_financeiro_interna.maleta_itens VALUES(e,maleta,furadeira),(e,maleta,bateria),(e,maleta,carregador);
+ INSERT INTO ew_financeiro_interna.ferramentas_entregas(empresa_id,id,numero,funcionario_id,funcionario_nome,matricula,itens,motivo,criado_por) VALUES(e,entrega,1,funcionario,'Funcionário sintético','TEST-1',jsonb_build_array(furadeira,bateria),'Ensaio',a),(e,entrega2,2,funcionario,'Funcionário sintético','TEST-1','[]','Ensaio',a);
+ INSERT INTO ew_financeiro_interna.ferramentas_custodia(empresa_id,entrega_id,item_id) VALUES(e,entrega,furadeira),(e,entrega,bateria);
+ negado:=false;BEGIN INSERT INTO ew_financeiro_interna.ferramentas_custodia(empresa_id,entrega_id,item_id) VALUES(e,entrega2,bateria);EXCEPTION WHEN unique_violation THEN negado:=true;END;
+ IF NOT negado THEN RAISE EXCEPTION 'Dupla custódia';END IF;
+ INSERT INTO ew_financeiro_interna.ferramentas_devolucoes(empresa_id,id,entrega_id,numero,itens,criado_por) VALUES(e,devolucao,entrega,1,jsonb_build_array(furadeira),a);
+ UPDATE ew_financeiro_interna.ferramentas_custodia SET devolucao_id=devolucao WHERE empresa_id=e AND item_id=furadeira;
+ INSERT INTO ew_financeiro_interna.ferramentas_ocorrencias(empresa_id,id,item_id,sequencia,estado,motivo,custo_centavos,local_id,criado_por,devolucao_id) VALUES(e,gen_random_uuid(),furadeira,1,'AVARIA','Avaria sintética',500,local1,a,devolucao);
+ negado:=false;BEGIN INSERT INTO ew_financeiro_interna.ferramentas_custodia(empresa_id,entrega_id,item_id) VALUES(e,entrega2,furadeira);EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'Ferramenta bloqueada por ocorrência operacional.' THEN RAISE;END IF;negado:=true;END;
+ IF NOT negado THEN RAISE EXCEPTION 'Avaria não bloqueou custódia';END IF;
+ r:=public.ew_rh_consultar(e,'2026-11-01','2026-11-30');
+ IF (r->'funcionarios'->0->>'ferramentas_pendentes')::int IS DISTINCT FROM 1 OR (r->'horas'->0->>'minutos')::int IS DISTINCT FROM 120 OR (r->'folhas'->0->>'salarios')::int IS DISTINCT FROM 10000 THEN RAISE EXCEPTION 'Consulta integrada divergente';END IF;
+ PERFORM set_config('test.nivel','4',true);
+ r:=public.ew_ferramentas_consultar(e);
+ IF jsonb_array_length(r->'maletas')<>3 OR (SELECT count(*) FROM jsonb_array_elements(r->'itens') x WHERE x->>'entrega_id' IS NOT NULL)<>1 THEN RAISE EXCEPTION 'Custódia parcial divergente';END IF;
+ r:=public.ew_ferramentas_ocorrencias_consultar(e);
+ IF r->'historico'->0->'custo_centavos' IS DISTINCT FROM 'null'::jsonb THEN RAISE EXCEPTION 'Custo de ocorrência exposto';END IF;
+ negado:=false;BEGIN PERFORM public.ew_rh_consultar(e,'2026-11-01','2026-11-30');EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'Sem acesso ao RH.' THEN RAISE;END IF;negado:=true;END;
+ IF NOT negado THEN RAISE EXCEPTION 'RH exposto ao almoxarifado';END IF;
+ PERFORM set_config('test.nivel','8',true);
+ r:=public.ew_rh_consultar(e,'2026-11-01','2026-11-30');
+ IF jsonb_array_length(r->'folhas')<>1 THEN RAISE EXCEPTION 'Flag RH personalizada desrespeitada';END IF;
+ UPDATE public.test_flags SET permitido=false WHERE empresa_id=e AND nivel=8 AND chave='rh.folha';
+ r:=public.ew_rh_consultar(e,'2026-11-01','2026-11-30');
+ IF jsonb_array_length(r->'folhas')<>0 THEN RAISE EXCEPTION 'Folha exposta após retirada de flag';END IF;
+ negado:=false;BEGIN PERFORM public.ew_rh_consultar(outra,'2026-11-01','2026-11-30');EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'Sem acesso ao RH.' THEN RAISE;END IF;negado:=true;END;
+ IF NOT negado THEN RAISE EXCEPTION 'Empresa indevida';END IF;
+ IF EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='ew_financeiro_interna' AND c.relkind='r' AND (NOT c.relrowsecurity OR has_table_privilege('authenticated',c.oid,'SELECT,INSERT,UPDATE,DELETE') OR has_table_privilege('service_role',c.oid,'SELECT,INSERT,UPDATE,DELETE'))) THEN RAISE EXCEPTION 'ACL/RLS';END IF;
+END;$test$;
+ROLLBACK;
+SELECT 'PASS: RH e custódia parcial, horas únicas, avaria, folha protegida, flags personalizadas e empresa' resultado;
