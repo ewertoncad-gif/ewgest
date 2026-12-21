@@ -162,7 +162,10 @@ try {
   await page.fill('#omieExportManualForm input[name="cliente_cnpj_cpf"]', '12.345.678/0001-99');
   await page.fill('#omieExportManualForm input[name="omie_conta_corrente"]', 'Caixinha');
   await page.fill('#omieExportManualForm input[name="omie_categoria_servico"]', 'Clientes - Serviços Prestados');
-  await page.fill('#omieExportManualForm input[name="os_tributacao_servico"]', 'Exigível');
+  // A tributação já preenchida pela planilha complementar fica recolhida.
+  const tributacao = page.locator('#omieExportManualForm input[name="os_tributacao_servico"]');
+  if (await tributacao.isVisible()) await tributacao.fill('Exigível');
+  else assert.equal(await tributacao.inputValue(), 'Exigível');
   await page.fill('#omieExportManualForm input[name="os_codigo_servico_municipal"]', '0702');
   await page.fill('#omieExportManualForm input[name="os_codigo_servico_lc116"]', '07.02');
   await page.click('#omieExportManualForm button[type="submit"]');
