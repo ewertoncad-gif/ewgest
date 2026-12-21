@@ -888,14 +888,24 @@
       <noscript>Ative o JavaScript para acessar o EWGEST.</noscript>
     </section>
     <section id="login" class="panel login hidden">
-      <h1>Acesse o EWGEST</h1>
-      <p class="muted">Gestão de obras, estoque e produção. Informe suas credenciais para entrar.</p>
+      <div id="homologBannerLogin" style="background:#fff7ed;border:1px solid #fb923c;color:#9a3412;padding:10px 12px;border-radius:10px;margin-bottom:12px;font-size:13px;line-height:1.45">
+        <strong>AMBIENTE DE HOMOLOGAÇÃO ISOLADO</strong><br>
+        Conectado exclusivamente ao Supabase <code>ewgest-restauracao-teste</code> (<code>evvoqgkldmpesmyyivzt</code>) e OMIE Aplicativo Teste.<br>
+        Produção e emissão fiscal (NF-e/NFS-e) permanecem <strong>bloqueadas</strong>.
+      </div>
+      <h1>Acesse o EWGEST (Homologação)</h1>
+      <p class="muted">Gestão de obras, estoque e produção — ambiente de testes isolado. Informe suas credenciais da empresa fictícia.</p>
       <form id="loginForm" onsubmit="document.getElementById('status').textContent='Clique identificado. Iniciando autenticação…';if(!window.EWGEST_LOGIN){document.getElementById('error').textContent='O aplicativo ainda não iniciou. Verifique a versão exibida abaixo.';return false;}return window.EWGEST_LOGIN(event);">
+        <div id="homologKeyBox" style="background:#f8fafc;border:1px solid #cbd5e1;padding:10px;border-radius:8px;margin-bottom:10px">
+          <label for="homologPublicKeyInput" style="font-size:12px;font-weight:700;color:#334155">Chave pública (<code>anon</code> / <code>sb_publishable_...</code>) do Supabase <code>evvoqgkldmpesmyyivzt</code></label>
+          <input id="homologPublicKeyInput" type="text" autocomplete="off" placeholder="Cole a chave pública anon/publishable de ewgest-restauracao-teste (nunca service_role)">
+          <div style="font-size:11px;color:#64748b;margin-top:4px">Usada apenas nesta aba (memória/sessionStorage). Chaves <code>service_role</code> ou secretas são bloqueadas automaticamente.</div>
+        </div>
         <label for="email">Nome de usuário ou e-mail</label>
         <input id="email" type="text" required autocomplete="username" placeholder="Ex.: ewerton santos">
         <label for="password">Senha</label>
         <div class="passwordField"><input id="password" type="password" required autocomplete="current-password" placeholder="Senha de acesso à EWGEST"><button type="button" class="passwordToggle" data-show-password="password" aria-controls="password" aria-pressed="false">Mostrar</button></div>
-        <button id="loginButton" class="btn primary full" type="submit">Entrar no painel</button>
+        <button id="loginButton" class="btn primary full" type="submit">Entrar no painel (Homologação)</button>
         <button id="restoreSessionBtn" class="btn secondary full hidden" type="button" style="margin-top:10px">Tentar restaurar sessão sem informar senha</button>
         <div id="status" class="status" role="status" aria-live="polite">Página carregada. Preparando autenticação…</div>
         <div id="error" class="error" role="alert"></div>
@@ -2781,9 +2791,54 @@
 </div>
 <script>
 'use strict';
-/* EWGEST - v4.0: liberacoes para corte com historico e validacao no Supabase. */
-const API_BASE = 'https://knsmefqcdvxacvdauezu.supabase.co';
-const PUBLIC_KEY = 'sb_publishable_7wdBug6WZQvaX-TgcklgbA_zfbpty8P';
+/* EWGEST — BRANCH EXCLUSIVA DE HOMOLOGAÇÃO (NÃO INTEGRAR À MAIN).
+   Conectado EXCLUSIVAMENTE ao Supabase ewgest-restauracao-teste (evvoqgkldmpesmyyivzt). */
+const EWGEST_HOMOLOG_MODE = true;
+const API_BASE = 'https://evvoqgkldmpesmyyivzt.supabase.co';
+const HOMOLOG_KEY_STORAGE = 'ewgest_homolog_evvoqgkldmpesmyyivzt_anon_key';
+function validarChavePublicaHomolog(raw){
+ const k=String(raw||'').trim();
+ if(!k)return '';
+ if(/sb_secret_|service_role/i.test(k))throw Error('Chave secreta/service_role proibida no frontend! Informe apenas a chave pública anon ou sb_publishable_.');
+ if(k.split('.').length===3){
+  try{
+   const payload=JSON.parse(atob(k.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')));
+   if(payload.role&&payload.role!=='anon')throw Error('Apenas chave JWT com role "anon" é permitida no frontend.');
+  }catch(e){if(e&&/role "anon"/.test(e.message))throw e;}
+ }
+ return k;
+}
+let PUBLIC_KEY = '';
+try{
+ const savedKey=sessionStorage.getItem(HOMOLOG_KEY_STORAGE)||'';
+ if(savedKey)PUBLIC_KEY=validarChavePublicaHomolog(savedKey);
+}catch{}
+window.addEventListener('DOMContentLoaded',()=>{
+ const inp=document.getElementById('homologPublicKeyInput');
+ if(!inp)return;
+ if(PUBLIC_KEY)inp.value=PUBLIC_KEY;
+ const syncKey=()=>{
+  try{
+   const v=validarChavePublicaHomolog(inp.value);
+   PUBLIC_KEY=v;
+   if(v)sessionStorage.setItem(HOMOLOG_KEY_STORAGE,v); else sessionStorage.removeItem(HOMOLOG_KEY_STORAGE);
+   const errEl=document.getElementById('error'); if(errEl&&/service_role|anon/.test(errEl.textContent||''))errEl.textContent='';
+  }catch(err){
+   PUBLIC_KEY='';
+   const errEl=document.getElementById('error'); if(errEl)errEl.textContent=err.message||String(err);
+  }
+ };
+ inp.addEventListener('input',syncKey);
+ inp.addEventListener('change',syncKey);
+ const dash=document.getElementById('dashboard');
+ if(dash&&!document.getElementById('homologTopStrip')){
+  const strip=document.createElement('div');
+  strip.id='homologTopStrip';
+  strip.style.cssText='background:#fff7ed;border:1px solid #fb923c;color:#9a3412;padding:8px 12px;border-radius:10px;margin-bottom:12px;font-size:12px;font-weight:600';
+  strip.textContent='HOMOLOGAÇÃO ISOLADA · Supabase ewgest-restauracao-teste (evvoqgkldmpesmyyivzt) · OMIE Aplicativo Teste · Produção e emissão fiscal bloqueadas';
+  dash.prepend(strip);
+ }
+});
 const node = id => document.getElementById(id);
 const amount = n => Number(n||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
 const escapeHTML = v => String(v??'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -12415,6 +12470,6 @@ restaurarSessaoSalva().catch(e=>{
 <script src="/assets/cadastro-obras.js?v=20261125a"></script>
 <script defer src="/pwa-install.js?v=25"></script>
 <script src="/assets/cem-catalogo.js?v=20261220"></script>
-<script src="/assets/omie-integracao.js?v=20261221m"></script>
+<script src="/assets/omie-integracao.js?v=20261221h1"></script>
 </body>
 </html>

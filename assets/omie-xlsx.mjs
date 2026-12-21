@@ -5,7 +5,11 @@
 const NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const PKG = 'http://schemas.openxmlformats.org/package/2006/relationships';
-const MAX_XLSX_BYTES = 20 * 1024 * 1024;
+const MAX_XLSX_COMPRESSED_BYTES = 60 * 1024 * 1024;
+const MAX_XLSX_ENTRY_UNPACKED_BYTES = 200 * 1024 * 1024;
+const MAX_XLSX_TOTAL_UNPACKED_BYTES = 350 * 1024 * 1024;
+const MAX_COMPRESSION_RATIO = 120;
+const MAX_XLSX_BYTES = MAX_XLSX_ENTRY_UNPACKED_BYTES;
 
 // Modelos oficiais originais do OMIE embutidos no repositório (preservam abas ocultas, proteções e validações).
 // Omie_Produtos_v1_9_9.xlsx permanece pendente (excedeu limite de anexo; não inventar estrutura — usar carga manual).
@@ -388,15 +392,30 @@ export function zipEntries(entries) {
   const list = entries instanceof Map ? [...entries.entries()] : Object.entries(entries);
   for (const [name, value] of list) {
     const n = enc.encode(name);
-    const b = value instanceof Uint8Array ? value : enc.encode(String(value));
-    const crc = crc32(b);
+    let method = 0;
+    let crc = 0;
+    let packedBytes;
+    let unpackedLen = 0;
+    if (value && typeof value === 'object' && value.__rawZipEntry === true) {
+      method = value.method;
+      crc = value.crc >>> 0;
+      packedBytes = value.packedBytes;
+      unpackedLen = value.unpackedLength;
+    } else {
+      const b = value instanceof Uint8Array ? value : enc.encode(String(value));
+      crc = crc32(b);
+      packedBytes = b;
+      unpackedLen = b.length;
+    }
+
     const l = new Uint8Array(30 + n.length);
     const lv = new DataView(l.buffer);
     lv.setUint32(0, 0x04034b50, true);
     lv.setUint16(4, 20, true);
+    lv.setUint16(8, method, true);
     lv.setUint32(14, crc, true);
-    lv.setUint32(18, b.length, true);
-    lv.setUint32(22, b.length, true);
+    lv.setUint32(18, packedBytes.length, true);
+    lv.setUint32(22, unpackedLen, true);
     lv.setUint16(26, n.length, true);
     l.set(n, 30);
 
@@ -405,16 +424,17 @@ export function zipEntries(entries) {
     hv.setUint32(0, 0x02014b50, true);
     hv.setUint16(4, 20, true);
     hv.setUint16(6, 20, true);
+    hv.setUint16(10, method, true);
     hv.setUint32(16, crc, true);
-    hv.setUint32(20, b.length, true);
-    hv.setUint32(24, b.length, true);
+    hv.setUint32(20, packedBytes.length, true);
+    hv.setUint32(24, unpackedLen, true);
     hv.setUint16(28, n.length, true);
     hv.setUint32(42, offset, true);
     h.set(n, 46);
 
-    chunks.push(l, b);
+    chunks.push(l, packedBytes);
     central.push(h);
-    offset += l.length + b.length;
+    offset += l.length + packedBytes.length;
     size += h.length;
   }
   const e = new Uint8Array(22);
@@ -438,7 +458,7 @@ async function inflateRawBytes(data, maxLen) {
       const { done, value } = await reader.read();
       if (done) break;
       used += value.length;
-      if (used > maxLen || used > MAX_XLSX_BYTES) throw Error('Planilha compactada excede limite de segurança.');
+      if (used > maxLen || used > MAX_XLSX_ENTRY_UNPACKED_BYTES) throw Error('Planilha compactada excede limite de segurança.');
       chunks.push(value);
     }
   } catch (err) {
@@ -454,13 +474,15 @@ async function inflateRawBytes(data, maxLen) {
   return out;
 }
 
-export async function unzipAll(input) {
+async function parseZipIndex(input) {
   const buf = input instanceof Uint8Array
     ? input
     : input instanceof ArrayBuffer
       ? new Uint8Array(input)
       : new Uint8Array(await input.arrayBuffer());
-  if (!buf.length || buf.length > MAX_XLSX_BYTES) throw Error('Arquivo XLSX vazio ou acima de 20 MB.');
+  if (!buf.length || buf.length > MAX_XLSX_COMPRESSED_BYTES) {
+    throw Error(`Arquivo XLSX vazio ou acima do limite suportado (${Math.round(MAX_XLSX_COMPRESSED_BYTES / (1024 * 1024))} MB).`);
+  }
   const dec = new TextDecoder('utf-8', { fatal: false });
   const v = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   let e = -1;
@@ -476,7 +498,7 @@ export async function unzipAll(input) {
   const start = v.getUint32(e + 16, true);
   if (count < 1 || count > 500 || start + size > e) throw Error('Estrutura ZIP do XLSX inválida.');
 
-  const files = new Map();
+  const entries = new Map();
   let pos = start, total = 0;
   for (let i = 0; i < count; i++) {
     if (pos + 46 > e || v.getUint32(pos, true) !== 0x02014b50) throw Error('Diretório ZIP inválido.');
@@ -495,16 +517,47 @@ export async function unzipAll(input) {
     pos = end;
 
     if (/vbaProject|externalLinks/i.test(name)) throw Error('Arquivos com macros (VBA) ou links externos não são aceitos.');
-    if ((flag & 1) || ![0, 8].includes(method) || unpacked > MAX_XLSX_BYTES || (total += unpacked) > MAX_XLSX_BYTES) {
+    if ((flag & 1) || ![0, 8].includes(method)) {
       throw Error('Componente XLSX criptografado ou inválido: ' + name);
+    }
+    if (unpacked > MAX_XLSX_ENTRY_UNPACKED_BYTES || (total += unpacked) > MAX_XLSX_TOTAL_UNPACKED_BYTES) {
+      throw Error('Planilha excede limite de segurança ao descompactar: ' + name);
+    }
+    if (unpacked > 1024 * 1024 && (packed === 0 || (unpacked / packed) > MAX_COMPRESSION_RATIO)) {
+      throw Error('Razão de compactação suspeita (proteção anti-zip-bomb): ' + name);
     }
     if (off + 30 > start || v.getUint32(off, true) !== 0x04034b50) throw Error('Cabeçalho local ZIP inválido.');
     const dataOff = off + 30 + v.getUint16(off + 26, true) + v.getUint16(off + 28, true);
     if (dataOff + packed > start) throw Error('Componente XLSX incompleto.');
-    let data = buf.slice(dataOff, dataOff + packed);
-    if (method === 8) data = await inflateRawBytes(data, unpacked);
-    if (data.length !== unpacked || crc32(data) !== crc) throw Error('Planilha XLSX corrompida em ' + name);
-    files.set(name, data);
+    entries.set(name, {
+      __rawZipEntry: true,
+      name,
+      method,
+      crc,
+      packedBytes: buf.subarray(dataOff, dataOff + packed),
+      unpackedLength: unpacked,
+    });
+  }
+  return entries;
+}
+
+async function readZipEntry(index, name) {
+  const rec = index.get(name);
+  if (!rec) return null;
+  if (rec instanceof Uint8Array) return rec;
+  let data = rec.packedBytes.slice();
+  if (rec.method === 8) data = await inflateRawBytes(data, rec.unpackedLength);
+  if (data.length !== rec.unpackedLength || crc32(data) !== rec.crc) {
+    throw Error('Planilha XLSX corrompida em ' + name);
+  }
+  return data;
+}
+
+export async function unzipAll(input) {
+  const index = await parseZipIndex(input);
+  const files = new Map();
+  for (const name of index.keys()) {
+    files.set(name, await readZipEntry(index, name));
   }
   return files;
 }
@@ -604,23 +657,24 @@ function matchHeaderToField(headerText, campos) {
 export async function inspecionarModeloOmie(input, tipoId) {
   const def = OMIE_TIPOS[tipoId];
   if (!def) throw Error('Tipo de planilha OMIE desconhecido: ' + tipoId);
-  const files = await unzipAll(input);
-  const wbBytes = files.get('xl/workbook.xml');
-  const relsBytes = files.get('xl/_rels/workbook.xml.rels');
+  const index = await parseZipIndex(input);
+  const wbBytes = await readZipEntry(index, 'xl/workbook.xml');
+  const relsBytes = await readZipEntry(index, 'xl/_rels/workbook.xml.rels');
   if (!wbBytes || !relsBytes) throw Error('Arquivo XLSX não contém xl/workbook.xml válido.');
 
   const sheets = parseWorkbookSheets(decodeUtf8(wbBytes), decodeUtf8(relsBytes));
   const visiveis = sheets.filter(s => s.state === 'visible');
   if (!visiveis.length) throw Error('Nenhuma aba visível encontrada na planilha.');
 
-  const shared = files.has('xl/sharedStrings.xml') ? parseSharedStrings(decodeUtf8(files.get('xl/sharedStrings.xml'))) : [];
+  const sharedBytes = index.has('xl/sharedStrings.xml') ? await readZipEntry(index, 'xl/sharedStrings.xml') : null;
+  const shared = sharedBytes ? parseSharedStrings(decodeUtf8(sharedBytes)) : [];
 
   const ignorarAba = name => /^(instruc|ajuda|listas|auxiliar|dominio|leia|orientac)/i.test(normalizarTexto(name));
   let alvo = visiveis.find(s => !ignorarAba(s.name) && def.abaPreferida.some(p => normalizarTexto(s.name).includes(normalizarTexto(p))));
   if (!alvo) alvo = visiveis.find(s => !ignorarAba(s.name) && normalizarTexto(s.name).includes('omie'));
   if (!alvo) alvo = visiveis.find(s => !ignorarAba(s.name)) || visiveis[0];
 
-  const sheetBytes = files.get(alvo.path);
+  const sheetBytes = await readZipEntry(index, alvo.path);
   if (!sheetBytes) throw Error('Aba selecionada ausente no XLSX: ' + alvo.path);
   const sheetXml = decodeUtf8(sheetBytes);
   const preview = parseRowsPreview(sheetXml, shared, 30);
@@ -840,7 +894,7 @@ export async function injetarNoModeloOmie(templateInput, tipoId, rows, opcoes = 
   if (!def) throw Error('Tipo de planilha OMIE desconhecido.');
   if (!Array.isArray(rows) || !rows.length) throw Error('Nenhuma linha disponível para gerar a planilha.');
 
-  const files = await unzipAll(templateInput);
+  const files = await parseZipIndex(templateInput);
   const info = await inspecionarModeloOmie(templateInput, tipoId);
   if (info.obrigatoriosFaltandoNoModelo.length && !opcoes.permitirCabecalhoParcial) {
     throw Error(
@@ -849,7 +903,7 @@ export async function injetarNoModeloOmie(templateInput, tipoId, rows, opcoes = 
     );
   }
 
-  const sheetXml = decodeUtf8(files.get(info.abaPath));
+  const sheetXml = decodeUtf8(await readZipEntry(files, info.abaPath));
   const sdMatch = sheetXml.match(/<sheetData\b[^>]*>([\s\S]*?)<\/sheetData>/);
   if (!sdMatch) throw Error('Tag <sheetData> não localizada na aba "' + info.aba + '".');
 
@@ -965,11 +1019,11 @@ export async function injetarNoModeloOmie(templateInput, tipoId, rows, opcoes = 
   if (files.has('xl/calcChain.xml')) {
     files.delete('xl/calcChain.xml');
     if (files.has('[Content_Types].xml')) {
-      const ct = decodeUtf8(files.get('[Content_Types].xml')).replace(/<Override[^>]*PartName="\/xl\/calcChain\.xml"[^>]*\/>/g, '');
+      const ct = decodeUtf8(await readZipEntry(files, '[Content_Types].xml')).replace(/<Override[^>]*PartName="\/xl\/calcChain\.xml"[^>]*\/>/g, '');
       files.set('[Content_Types].xml', new TextEncoder().encode(ct));
     }
     if (files.has('xl/_rels/workbook.xml.rels')) {
-      const wr = decodeUtf8(files.get('xl/_rels/workbook.xml.rels')).replace(/<Relationship[^>]*Target="calcChain\.xml"[^>]*\/>/g, '');
+      const wr = decodeUtf8(await readZipEntry(files, 'xl/_rels/workbook.xml.rels')).replace(/<Relationship[^>]*Target="calcChain\.xml"[^>]*\/>/g, '');
       files.set('xl/_rels/workbook.xml.rels', new TextEncoder().encode(wr));
     }
   }

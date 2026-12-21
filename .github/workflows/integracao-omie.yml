@@ -52,6 +52,8 @@ jobs:
         run: node scripts/test-omie-xlsx.mjs
       - name: Executar testes nos 5 modelos oficiais reais do OMIE (incl. multi-seção PV/PC)
         run: node scripts/test-omie-modelos-reais.mjs
+      - name: Executar teste de modelo Omie_Produtos grande (35 MB) e proteção anti-zip-bomb
+        run: node scripts/test-omie-produtos-grande.mjs
       - name: Executar testes unitários API Direta OMIE e Edge Function
         run: node scripts/test-omie-api-core.mjs
       - name: Executar testes de guardas da Edge Function ewgest-omie

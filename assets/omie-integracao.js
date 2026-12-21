@@ -9,8 +9,9 @@
 (() => {
   'use strict';
 
-  // Publicação de demonstração: ativar conexão real exige nova revisão e homologação.
-  const OMIE_API_REAL_LIBERADA = false;
+  // BRANCH EXCLUSIVA DE HOMOLOGAÇÃO (ewgest-restauracao-teste / evvoqgkldmpesmyyivzt):
+  // Habilita comunicação real exclusivamente com o Aplicativo Teste do OMIE (produção e emissão fiscal bloqueadas).
+  const OMIE_API_REAL_LIBERADA = true;
   const el = id => document.getElementById(id);
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const money = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -18,11 +19,11 @@
   let corePromise = null;
   let apiCorePromise = null;
   const loadCore = () => {
-    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261221m');
+    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261221h1');
     return corePromise;
   };
   const loadApiCore = () => {
-    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261221m');
+    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261221h1');
     return apiCorePromise;
   };
 
@@ -618,7 +619,7 @@
             <select name="modo_operacao" ${canCred ? '' : 'disabled'}>
               <option value="simulado" ${conn.modo_operacao === 'simulado' ? 'selected' : ''}>Simulado (Demo Diretoria GVG)</option>
               <option value="homologacao" ${conn.modo_operacao === 'homologacao' ? 'selected' : ''}>Homologação OMIE (Aplicativo Teste)</option>
-              <option value="producao" ${conn.modo_operacao === 'producao' ? 'selected' : ''}>Produção OMIE (trava de integridade ativa)</option>
+              <option value="producao" disabled>Produção OMIE (BLOQUEADO neste ambiente de homologação)</option>
             </select>
           </div>
           <div><label>Método de autenticação backend</label>
@@ -628,7 +629,7 @@
               <option value="bearer_token" ${conn.auth_tipo === 'bearer_token' ? 'selected' : ''}>Bearer Token (AES-256-GCM no backend)</option>
             </select>
           </div>
-          <div><label>Referência Supabase Secret</label><input name="secret_ref" value="${esc(conn.secret_ref || '')}" placeholder="Ex.: GVG_HOMOLOG" ${canCred ? '' : 'disabled'}></div>
+          <div><label>Referência Supabase Secret</label><input name="secret_ref" value="${esc(conn.secret_ref || '')}" placeholder="Ex.: HOMOLOG_GVG ou TESTE_GVG" ${canCred ? '' : 'disabled'}></div>
           <div><label>App Key (apenas backend)</label><input name="app_key" type="password" autocomplete="off" placeholder="${conn.app_key_mascarada ? 'Atual: ' + esc(conn.app_key_mascarada) : 'Opcional em simulado'}" ${canCred ? '' : 'disabled'}></div>
           <div><label>App Secret / Bearer (nunca exibido)</label><input name="app_secret" type="password" autocomplete="off" placeholder="Deixe vazio para manter" ${canCred ? '' : 'disabled'}></div>
           <div style="display:flex;align-items:end"><label style="display:flex;gap:8px;align-items:center"><input name="permitir_escrita_omie" type="checkbox" style="width:auto" ${conn.permitir_escrita_omie ? 'checked' : ''} ${canCred ? '' : 'disabled'}> Permitir envio ao OMIE</label></div>
