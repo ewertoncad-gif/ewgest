@@ -87,3 +87,53 @@ render('sel',[{value:'a',code:'A-01',description:long},{value:'b',code:'B-02',de
  assert.ok(!simples([t],[m])({...item,descricao:'JANELA'},t,m));
  assert.ok(!simples([t],[m])({...item,quantidade_modulos:2},t,{...m,quantidade_modulos:3}));
 }
+
+// Casos específicos: SPLITNATV02, EA2 e EA5 da ESSENCE, famílias com múltiplas modulações e prevenção de duplicidade.
+{
+ const engine=new Function('typologyCatalog','modulationCatalog','elements',
+  'const classificarTipoTipologia=x=>/SPLIT/i.test(x.descricao)?"SPLIT":/GRADIL/i.test(x.descricao)?"GRADIL":"JANELA";'+
+  'const codigoVariacaoTecnica=(t,m)=>t.codigo+"-"+String(m.numero_variacao).padStart(2,"0");'+
+  extract('function normalizarReconhecimento(s){','function sugerirPorDescricao(')+
+  extract('function quantidadeModulosExpressa(descricao){','function atualizarTelaDiferenca(){')+
+  extract('function modulacoesDaTipologia(t){','function atualizarOpcoesModulacao(){')+
+  extract('function descricaoAdaptadaModulos(descricao,quantidade){','function estadoAdaptacaoReconhecimento(){')+
+  extract('function associacaoSimples(item,t,m){','function mostrarResumoAssociacao(')+
+  'return {normalizarDescricaoEquivalente,encontrarModulacaoEquivalente,identificarCorrespondenciaAutomatica,decidirAdaptacaoModulos,associacaoSimples};');
+
+ const tSplit={id:'t-split',codigo:'SPLITNATV02',descricao:'SPLIT NATURAL 2 MÓDULO(S) - VENEZIANA'};
+ const mSplit2={id:'m-split-2',tipologia_principal_id:'t-split',numero_variacao:1,descricao:'SPLIT NATURAL 2 MÓDULO(S) - VENEZIANA',quantidade_modulos:2};
+ const mSplit3={id:'m-split-3',tipologia_principal_id:'t-split',numero_variacao:2,descricao:'SPLIT NATURAL 3 MÓDULO(S) - VENEZIANA',quantidade_modulos:3};
+ const tEss={id:'t-ess',codigo:'ESS-GRD01',descricao:'GRADIL ESSENCE 2 MÓDULO(S) - LINHA GOLD'};
+ const mEss2={id:'m-ess-2',tipologia_principal_id:'t-ess',numero_variacao:1,descricao:'GRADIL ESSENCE 2 MÓDULO(S) - LINHA GOLD',quantidade_modulos:2};
+ const mEss5={id:'m-ess-5',tipologia_principal_id:'t-ess',numero_variacao:2,descricao:'GRADIL ESSENCE 5 MÓDULO(S) - LINHA GOLD',quantidade_modulos:5};
+
+ const api=engine([tSplit,tEss],[mSplit2,mSplit3,mEss2,mEss5],[]);
+
+ // SPLITNATV02: equivalência de caixa/acento/plural encontra mSplit2 mesmo com 2 variações na família
+ const splitMatch=api.identificarCorrespondenciaAutomatica({codigo:'ESQ1',rotulo_tipologia_relatorio:'splitnatv02',descricao:'Split Natural 2 Modulos - Veneziana'});
+ assert.equal(splitMatch?.tipologia.id,'t-split','SPLITNATV02 deve casar por código+descrição equivalentes');
+ assert.equal(splitMatch?.modulacao.id,'m-split-2','SPLITNATV02 deve selecionar a modulação de 2 módulos sem duplicar');
+
+ // ESSENCE EA2 e EA5: código local EA isolado NUNCA casa; com código técnico real ou tipologia_id já vinculada casa na modulação certa
+ assert.equal(api.identificarCorrespondenciaAutomatica({codigo:'EA2',rotulo_tipologia_relatorio:'EA2',descricao:'GRADIL ESSENCE 2 MODULOS - LINHA GOLD'}),null,'EA2 local nunca pode casar sozinho');
+ assert.equal(api.identificarCorrespondenciaAutomatica({codigo:'EA5',rotulo_tipologia_relatorio:'EA5',descricao:'GRADIL ESSENCE 5 MODULO(S) - LINHA GOLD'}),null,'EA5 local nunca pode casar sozinho');
+
+ const ea2Auto=api.identificarCorrespondenciaAutomatica({codigo:'EA2',rotulo_tipologia_relatorio:'ESS-GRD01',descricao:'GRADIL ESSENCE 2 MODULOS - LINHA GOLD'});
+ assert.equal(ea2Auto?.modulacao.id,'m-ess-2','EA2 ESSENCE com código técnico equivalente vincula a m-ess-2');
+
+ const ea5ComTip=api.identificarCorrespondenciaAutomatica({codigo:'EA5',tipologia_id:'t-ess',descricao:'GRADIL ESSENCE 5 MODULOS - LINHA GOLD'});
+ assert.equal(ea5ComTip?.modulacao.id,'m-ess-5','EA5 ESSENCE já ligada à tipologia vincula automaticamente a m-ess-5');
+
+ // Quantidade de módulos diferente não casa nem duplica
+ assert.equal(api.identificarCorrespondenciaAutomatica({codigo:'ESQ9',rotulo_tipologia_relatorio:'SPLITNATV02',descricao:'SPLIT NATURAL 4 MÓDULO(S) - VENEZIANA'}),null);
+
+ // Decidir adaptação reutiliza existente equivalente sem criar duplicidade
+ const adapt=api.decidirAdaptacaoModulos(tEss.descricao,5,[mEss2,mEss5],'GRADIL ESSENCE 5 MODULOS - LINHA GOLD');
+ assert.equal(adapt.existente?.id,'m-ess-5','Adaptação de modulação deve reutilizar m-ess-5 existente');
+ assert.equal(adapt.ambiguo,false);
+
+ // Ambiguidade real (duas modulações equivalentes na família) bloqueia vínculo automático
+ const apiDup=engine([tSplit],[mSplit2,{...mSplit2,id:'m-split-dup',numero_variacao:3,descricao:'SPLIT NATURAL 2 MODULOS - VENEZIANA'}],[]);
+ assert.equal(apiDup.identificarCorrespondenciaAutomatica({codigo:'ESQ1',rotulo_tipologia_relatorio:'SPLITNATV02',descricao:'SPLIT NATURAL 2 MÓDULO(S) - VENEZIANA'}),null,'Duplicidade na família deve bloquear vínculo automático');
+ console.log('OK CEM equivalência: SPLITNATV02, EA2/EA5 ESSENCE, famílias múltiplas e bloqueio de duplicidade aprovados.');
+}
