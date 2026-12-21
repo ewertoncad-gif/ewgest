@@ -129,7 +129,7 @@
     companyId: null,
     obraId: '',
     tipoId: 'ordem_servico',
-    tab: 'geracao',
+    tab: null, // Nenhum fluxo aberto até uma escolha explícita.
     apiAdvanced: false,
     apiDetails: false,
     spreadsheetAdvanced: false,
@@ -500,7 +500,10 @@
     const prontoTipo = diag?.prontoPorTipo?.[state.tipoId] || { pronto: false, bloqueios: 0 };
 
     let tabBody = '';
-    if (!obraAtual) {
+    if (!state.tab && obraAtual) {
+      // A entrada do módulo mantém somente os seletores e as duas operações.
+      tabBody = '';
+    } else if (!obraAtual) {
       tabBody = '<div class="panel"><p class="muted">Selecione uma obra ativa acima para gerar planilhas oficiais OMIE (incluindo Omie_Ordens_Servico_v1_3_2.xlsx) ou operar a API Direta OMIE.</p></div>';
     } else if (state.carregando) {
       tabBody = '<div class="panel"><p class="muted">Carregando dados técnicos da obra selecionada…</p></div>';
@@ -533,9 +536,9 @@
             </select>
           </div>
         </div>
-        <div class="omieTabs omieMainTabs" role="tablist" aria-label="Tipo de integração">
-          <button type="button" class="omieTab ${state.tab === 'geracao' ? 'active' : ''}" data-omie-tab="geracao">Gerar planilha OMIE</button>
-          <button type="button" class="omieTab ${state.tab === 'api' ? 'active' : ''}" data-omie-tab="api">Enviar diretamente ao OMIE</button>
+        <div class="omieTabs omieMainTabs" role="group" aria-label="Tipo de integração">
+          <button type="button" class="omieTab ${state.tab === 'geracao' ? 'active' : ''}" aria-pressed="${state.tab === 'geracao'}" data-omie-tab="geracao">Gerar planilha OMIE</button>
+          <button type="button" class="omieTab ${state.tab === 'api' ? 'active' : ''}" aria-pressed="${state.tab === 'api'}" data-omie-tab="api">Enviar diretamente ao OMIE</button>
         </div>
         <details id="omieGeneralAdvanced" class="omieDisclosure" ${['cadastros','equivalencias','diagnostico'].includes(state.tab) ? 'open' : ''}>
           <summary>Dados da obra e opções avançadas</summary>
@@ -552,17 +555,20 @@
 
     el('omieObraSelect')?.addEventListener('change', e => {
       state.obraId = e.target.value;
+      state.tab = null;
       void carregarObraSelecionada();
     });
     el('omieTipoSelect')?.addEventListener('change', e => {
       state.tipoId = e.target.value;
+      state.tab = null;
       state.templateAtual = state.companyId ? loadTemplateMem(state.companyId, state.tipoId) : null;
       recalcularAnalise();
       render();
     });
     root.querySelectorAll('[data-omie-tab]').forEach(btn => {
       btn.addEventListener('click', () => {
-        state.tab = btn.getAttribute('data-omie-tab');
+        const tab = btn.getAttribute('data-omie-tab');
+        state.tab = state.tab === tab ? null : tab;
         render();
       });
     });
@@ -1401,6 +1407,7 @@
   async function carregarObraSelecionada() {
     const seq = ++state.seq;
     if (!state.companyId || !state.obraId) {
+      state.carregando = false;
       state.obraData = null;
       state.diagnostico = null;
       state.linhasPrevias = [];
@@ -1430,6 +1437,7 @@
   }
 
   async function loadOmieView() {
+    state.tab = null;
     if (!state.core) state.core = await loadCore();
     if (!state.apiCore) {
       try { state.apiCore = await loadApiCore(); } catch { state.apiCore = null; }
@@ -1455,6 +1463,7 @@
   }
 
   function encerrarSessaoOmie() {
+    state.tab = null;
     descartarDadosSensiveisMemoria({ limparTodasEmpresas: true });
     memSimApi.clear();
     state.apiEstado = defaultApiEstado();
@@ -1466,6 +1475,7 @@
   }
 
   function limparOmieView() {
+    state.tab = null;
     descartarDadosSensiveisMemoria();
     const root = el('omieContent');
     if (root) root.innerHTML = '';
