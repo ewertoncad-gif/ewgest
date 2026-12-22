@@ -8891,6 +8891,11 @@ async function cemImportarSelecionados(){
 
 /* Financeiro: separar limites de custo de receitas, com vinculação explícita a documentos. */
 let finState=null,finXmlDoc=null,finCostOpId=null,finBillingOpId=null;
+function avisoTetoDaObra(saldo,teto){
+ const centavos=Math.round(saldo*100);
+ if(!Number.isFinite(centavos)||centavos>0||(!centavos&&!teto))return '';
+ return centavos===0?'Teto atingido.':'Teto ultrapassado em '+finMoney(-centavos/100)+'.';
+}
 const finCategories=[
  ['aluminio','Alumínio','custo'],['acessorios','Acessórios','custo'],
  ['vidros','Vidros','custo'],['outros','Outros insumos','custo'],
@@ -9162,7 +9167,8 @@ function finRenderResumo(){
    const custoPendente=tipo==='custo'&&(transferenciasPendentes.get(k)||0)>0;
    const ajuste=tipo==='custo'?(ajustesTransferencias.get(k)||0):0;
    const resto=Math.round((total-real-ajuste-comprometidoCategoria)*100)/100;
-   return '<tr><td>'+label+'</td><td>'+(tipo==='custo'?'Gasto':'Faturamento')+
+   const avisoLimite=tipo==='custo'&&!custoPendente&&!pendente?avisoTetoDaObra(resto,total):'';
+   return '<tr><td>'+label+(avisoLimite?'<div role="status" style="color:'+(resto<0?'#992a23':'#895000')+';font-weight:700">'+avisoLimite+'</div>':'')+'</td><td>'+(tipo==='custo'?'Gasto':'Faturamento')+
    '</td><td align="right">'+finMoney(total)+'</td><td align="right">'+finMoney(real)+
    '</td><td align="right">'+(tipo==='custo'&&temApropriacao?finMoney(ajuste):'—')+'</td><td align="right">'+(tipo==='custo'?finMoney(comprometidoCategoria):'—')+'</td><td align="right">'+(tipo==='custo'?finMoney(pendente):'—')+'</td><td align="right"'+(!pendente&&!custoPendente&&resto<0?' class="finNegative"':'')+'>'+(custoPendente?'Custo de transferência pendente':pendente?'Em conferência':finMoney(resto))+'</td></tr>';
  }).join('')+'</tbody></table></div>'+
@@ -9247,7 +9253,7 @@ async function finRevisarNota(id,acao){
   const custoAtual=Number(custo?.realizado_centavos||0)/100+Number(custo?.comprometido_pendente_centavos||0)/100;
   const sobra=Number(finState.orcamento[d.categoria])-custoAtual-Number(d.valor);
   if(!window.confirm('Aprovar a nota '+d.numero_documento+' no valor de '+finMoney(d.valor)+
-    ' para esta obra?'+(Number(custo?.transferencias_custo_pendentes||0)>0?'\nAtenção: existem transferências com custo pendente; o saldo definitivo não está disponível.':sobra<0?'\nAtenção: ultrapassará o teto em '+finMoney(-sobra)+'.':'')+
+    ' para esta obra?'+(Number(custo?.transferencias_custo_pendentes||0)>0?'\nAtenção: existem transferências com custo pendente; o saldo definitivo não está disponível.':'\n'+avisoTetoDaObra(sobra,Number(finState.orcamento[d.categoria])))+
     '\n\nSe a nota puder pertencer a um pedido, o saldo ficará em conferência até a conciliação. Os preços dos itens vinculados serão registrados no histórico real dos materiais.'))return;
  }
  const btn=panel.querySelector('[data-fin-'+(acao==='aprovar'?'approve':'reject')+']');
@@ -9914,10 +9920,9 @@ async function finRegistrarCusto(event){
  const custo=finState.compromissos.find(x=>x.categoria===cat);
  const diff=Number(finState.orcamento[cat])-Number(custo?.realizado_centavos||0)/100-Number(custo?.comprometido_pendente_centavos||0)/100-val;
  if(Number(custo?.transferencias_custo_pendentes||0)>0&&!window.confirm('Há transferências com custo pendente nesta categoria. O saldo definitivo não está disponível. Deseja registrar a despesa?'))return;
- if(!Number(custo?.transferencias_custo_pendentes||0)&&diff<0&&!window.confirm('Esta despesa ultrapassará o teto previsto de '+finMoney(finState.orcamento[cat])+
-  '. A nota será conferida com os pedidos e, se avulsa, poderá deixar o saldo negativo. Deseja registrar mesmo assim?'))return;
+ const avisoTeto=Number(custo?.transferencias_custo_pendentes||0)>0?'':avisoTetoDaObra(diff,Number(finState.orcamento[cat]));
  if(!window.confirm('Registrar '+finMoney(val)+' de gastos em '+finCategories.find(x=>x[0]===cat)?.[1]+
-   ' para esta obra? O saldo físico do estoque não será alterado.'))return;
+   ' para esta obra? O saldo físico do estoque não será alterado.'+(avisoTeto?'\n'+avisoTeto:'')))return;
  finCostOpId ||= crypto.randomUUID();btn.disabled=true;
  node('finCostMessage').textContent='Registrando despesa e histórico de preços…';
  try{
