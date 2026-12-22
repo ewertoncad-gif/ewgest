@@ -1468,6 +1468,7 @@ export function montarLinhasOmie(tipoId, ctx) {
           numero_parcelas: parcelasTextoPv,
           produto: resolverProduto(esq.codigo, 'fabricacao'),
           local_estoque: localEstoque,
+          ...(ctx.detalharQuantidadesApi ? {pecasApi:qtd, totalCentavosApi:fabCent, descricaoApi:[esq.codigo,esq.descricao,esq.largura_mm && esq.altura_mm ? esq.largura_mm+'x'+esq.altura_mm+' mm' : ''].filter(Boolean).join(' · ')} : {}),
           quantidade: qtdLinha,
           preco_unitario: unit,
           valor_desconto: 0,
