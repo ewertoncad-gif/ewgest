@@ -25,7 +25,7 @@
     return corePromise;
   };
   const loadApiCore = () => {
-    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261221m');
+    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261222b');
     return apiCorePromise;
   };
 
