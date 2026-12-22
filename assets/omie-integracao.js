@@ -399,9 +399,25 @@
     state.linhasPrevias = state.core.montarLinhasOmie(state.tipoId, ctx);
   }
 
+  function avisoEnvio() {
+    const aviso = el('omieAvisoEnvio');
+    if (!aviso) return;
+    const ocupado = state.syncBusy || state.processo?.ativo;
+    const etapa = state.syncProgresso?.etapas?.find(x=>x.status==='executando');
+    const titulo = ocupado ? (state.etapaEnvio || etapa?.label?.split(' (/')[0] || state.processo?.etapa || 'Aguardando resposta do OMIE…') : state.feedback?.msg;
+    aviso.hidden = !titulo;
+    aviso.style.borderLeftColor = ocupado ? '#1571bb' : state.feedback?.isError ? '#bc322b' : '#087655';
+    aviso.innerHTML = ocupado
+      ? '<div style="display:flex;align-items:center;gap:12px"><progress aria-label="Em andamento" style="width:60px;flex:none;accent-color:#1571bb"></progress><div><strong>'+esc(titulo)+'</strong><div style="font-size:13px;color:#526678">Aguarde a resposta. Não precisa clicar novamente.</div></div></div>'
+      : '<button type="button" class="btn secondary" style="float:right;margin-left:10px" aria-label="Fechar aviso">×</button><strong>'+(state.feedback?.isError?'Atenção':'Resultado')+'</strong><div>'+esc(titulo||'')+'</div>';
+    aviso.querySelector('button')?.addEventListener('click',()=>{aviso.hidden=true;state.feedback=null;const box=el('omieFeedback');if(box)box.textContent='';});
+  }
+
   function setFeedback(msg, isError = false) {
     state.feedback = {msg, isError};
+    avisoEnvio();
     const box = el('omieFeedback');
+
     if (!box) return;
     box.textContent = msg || '';
     box.className = 'feedback ' + (msg ? (isError ? 'err' : 'ok') : '');
@@ -526,12 +542,13 @@
       <div class="panel" id="omieApiFluxoObraPanel">
         <div class="omieConnStrip">
           <div>
-            <strong>${envioReal ? 'Envio real ao OMIE de demonstração (sem emissão fiscal)' : 'Envio direto — demonstração / homologação simulada'}</strong>
-            <p class="hint">${envioReal ? 'Sincroniza a obra etapa por etapa com prevenção de duplicidade no servidor (sem emitir NF-e/NFS-e).' : 'Consulta real disponível. O envio permanece simulado até ativar expressamente a conexão de demonstração.'}</p>
+            <strong>${envioReal ? 'Envio ativo · OMIE de demonstração' : 'Envio simulado · Nenhum dado será enviado'}</strong>
+            <p class="hint">${envioReal ? 'Sem emissão fiscal' : 'Ative a conexão para enviar dados ao OMIE de demonstração.'}</p>
+            ${envioReal ? ['projeto','cliente'].map(tipo => {const v=vinculosObra.find(x=>x.entidade===tipo && x.ewgest_id===obraAtual.id && Number(x.omie_id)>0);return '<span class="omieBadge '+(v?'ok':'warn')+'" style="margin:4px 6px 0 0">'+(tipo==='projeto'?'Projeto':'Cliente')+(v?' · '+esc(String(v.omie_id)):' pendente')+'</span>';}).join('') : ''}
           </div>
           ${demoDisponivel && !envioReal ? `<button id="omieBtnAtivarDemo" type="button" class="btn primary" ${state.syncBusy ? 'disabled' : ''}>Ativar envio real ao OMIE de demonstração</button>` : ''}
           ${envioReal && demoDisponivel ? `<button id="omieBtnDesativarDemo" type="button" class="btn secondary" ${state.syncBusy ? 'disabled' : ''}>Desativar envio real</button>` : ''}
-          ${podeConsultarDemoReal() ? `<button id="omieBtnConsultaReal" type="button" class="btn secondary" ${state.syncBusy ? 'disabled' : ''}>Consultar OMIE real (demonstração)</button>` : ''}
+
         </div>
         <div class="omieActions" style="margin-top:10px">
           <button id="omieBtnSyncObraCompleta" type="button" class="btn primary" ${!canSync || state.syncBusy ? 'disabled' : ''}>
@@ -542,53 +559,59 @@
         </div>
         ${progHtml}
         <details id="omieApiAdvanced" class="omieDisclosure" ${state.apiAdvanced ? 'open' : ''}>
-          <summary>${envioReal ? 'Operações individuais (envio real à demonstração)' : 'Operações individuais e teste simulado'}</summary>
-          <p class="hint">${esc(modoLabel)} · ${esc(conn.ultimo_teste_mensagem || '')}. Sem emissão fiscal ou movimentação financeira.</p>
-          <button id="omieBtnTestarConexao" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>${envioReal ? 'Testar conexão real OMIE' : 'Testar conexão simulada OMIE'}</button>
+          <summary>Operações individuais${envioReal ? '' : ' · Simulação'}</summary>
+
+          ${!envioReal ? `<p class="hint">Simulação sem envio ao OMIE</p>          <button id="omieBtnTestarConexao" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Testar conexão simulada OMIE</button>` : ''}
         <div class="omieApiActions">
           <div class="omieActionCard">
             <div>
-              <strong>1. Cadastrar / atualizar cliente da obra</strong>
-              <p>Usa os dados preenchidos em memória na sessão (<code>UpsertClienteCpfCnpj</code>) sem gravar CNPJ/CPF no navegador.</p>
+              <strong>Cliente</strong>
+              <p>Utiliza os dados preenchidos nesta sessão.</p>
             </div>
             <button id="omieBtnCadCliente" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Cadastrar / atualizar cliente no OMIE</button>
           </div>
           <div class="omieActionCard">
             <div>
-              <strong>2. Cadastrar obra como Projeto no OMIE</strong>
-              <p>Vincula a obra ativa como Projeto (<code>EWGEST-OBRA-...</code>) com controle anti-duplicidade no servidor.</p>
+              <strong>Projeto</strong>
+              <p>Vincula a obra ao projeto correspondente no OMIE.</p>
             </div>
             <button id="omieBtnCadProjeto" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Cadastrar / atualizar projeto no OMIE</button>
           </div>
           <div class="omieActionCard">
             <div>
-              <strong>3. Cadastrar produtos (Esquadrias, Perfis e Acessórios)</strong>
-              <p>Envia itens com NCM fiscal confirmado (<code>/geral/produtos/</code>). Itens sem NCM confirmado são retidos.</p>
+              <strong>Esquadrias, perfis e acessórios</strong>
+              <p>Envia somente produtos com NCM confirmado.</p>
             </div>
             <button id="omieBtnCadProdutos" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Cadastrar / atualizar produtos no OMIE</button>
           </div>
           <div class="omieActionCard">
             <div>
-              <strong>4. Enviar Pedido de Venda (Fabricação — NF-e)</strong>
-              <p>Envia esquadrias contratadas de fabricação em etapa inicial <code>10</code> (<code>/produtos/pedido/</code>, sem emitir NF-e).</p>
+              <strong>Pedido de venda</strong>
+              <p>Envia a fabricação sem emitir nota fiscal.</p>
             </div>
             <button id="omieBtnEnviarPV" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Enviar Pedido de Venda (Fabricação)</button>
           </div>
           <div class="omieActionCard">
             <div>
-              <strong>5. Consultar e sincronizar clientes/fornecedores</strong>
-              <p>Concilia cadastros via <code>ListarClientes</code> com controle de equivalências e duplicidades.</p>
+              <strong>Clientes e fornecedores</strong>
+              <p>Confere os vínculos antes de importar os cadastros.</p>
             </div>
             <button id="omieBtnSyncClientes" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Sincronizar clientes e fornecedores</button>
           </div>
           <div class="omieActionCard">
             <div>
-              <strong>6. Consultar e importar pedidos de compra</strong>
-              <p>Consulta <code>PesquisarPedCompra</code> por obra em espelho isolado (sem gerar saldo físico nem despesa).</p>
+              <strong>Pedidos de compra</strong>
+              <p>Importa para consulta, sem movimentar o estoque.</p>
             </div>
             <button id="omieBtnImportarPC" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Consultar e importar pedidos de compra</button>
           </div>
         </div>
+        </details>
+
+        <details class="omieDisclosure"><summary>Diagnóstico da conexão</summary>
+          <p class="hint">${esc(modoLabel)} · ${esc(conn.ultimo_teste_mensagem || 'Sem consulta recente')}</p>
+          ${envioReal ? `<button id="omieBtnTestarConexao" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Verificar conexão</button>` : ''}
+          ${podeConsultarDemoReal() ? `<button id="omieBtnConsultaReal" type="button" class="btn secondary" ${state.syncBusy ? 'disabled' : ''}>Consultar cadastros da demonstração</button>` : ''}
         </details>
       </div>
 
@@ -739,9 +762,11 @@
       </div>
     ` : '';
 
+    const anterior = el('omieOsForm');
+    const rascunho = anterior && anterior.dataset.obra===String(state.obraId) && anterior.dataset.empresa===String(state.companyId) && anterior.dataset.real===String(usaApiReal()) ? Array.from(anterior.querySelectorAll('input[name]'),x=>[x.name,x.value]) : [];
     root.innerHTML = `
       <div class="panel">
-        ${stepperHtml}
+        ${state.tab==='api' ? '' : stepperHtml}
         <div class="omieHeaderBar">
           <div>
             <label for="omieObraSelect">Obra</label>
@@ -797,7 +822,10 @@
         <p id="omieFeedback" class="feedback" role="status" aria-live="polite"></p>
       </div>
       ${tabBody}
+      ${state.tab==='api'||state.processo?.ativo ? '<aside hidden id="omieAvisoEnvio" role="status" aria-live="polite" aria-atomic="true" style="position:fixed;right:16px;bottom:18px;width:min(420px,calc(100vw - 32px));max-height:33vh;overflow:auto;overflow-wrap:anywhere;box-sizing:border-box;z-index:1000;background:white;color:#16344a;border:1px solid #d5e2eb;border-left:5px solid #1571bb;border-radius:12px;padding:16px;box-shadow:0 8px 32px #102f4930"></aside>' : ''}
     `;
+    avisoEnvio();
+    if (state.syncBusy) root.querySelectorAll('[data-omie-tab],#omieOsForm input,#omieOsForm select,#omieBtnRetry').forEach(x=>x.disabled=true);
 
     el('omieBtnRetry')?.addEventListener('click', () => {
       const fn = state.processo?.retryFn;
@@ -832,6 +860,13 @@
       });
     });
 
+    const atual=el('omieOsForm');
+    if(atual){
+      atual.dataset.obra=String(state.obraId);
+      atual.dataset.empresa=String(state.companyId);
+      atual.dataset.real=String(usaApiReal());
+      for(const [nome,valor] of rascunho){const campo=atual.elements.namedItem(nome);if(campo)campo.value=valor;}
+    }
     bindTabEvents();
     if (state.feedback) setFeedback(state.feedback.msg,state.feedback.isError);
     bindFormatadoresBR();
@@ -1341,7 +1376,8 @@
   async function ativarEnvioDemo(ativar = true) {
     if (!state.demoAutorizada || !obraTreinamento() || !podeConfigurarCredenciais() || state.syncBusy) return;
     const empresa = state.companyId, obra = state.obraId;
-    state.syncBusy = true;
+    state.feedback=null; state.syncBusy = true;
+    state.etapaEnvio=ativar?'Ativando conexão com o OMIE…':'Desativando envio…';
     state.syncProgresso = null;
     render();
     try {
@@ -1360,7 +1396,7 @@
       await carregarStatusApi(empresa, obra);
       setFeedback(err.message || String(err), true);
     } finally {
-      state.syncBusy = false;
+      state.etapaEnvio=null; state.syncBusy = false;
       render();
     }
   }
@@ -1371,6 +1407,10 @@
     }
     if (acao !== 'testar_conexao' && state.apiEstado.conexao.ultimo_teste_ok !== true) throw Error('Valide a conexão OMIE antes de enviar.');
     const core = state.apiCore;
+    if (!state.syncProgresso?.ativo) {
+      state.etapaEnvio=({cadastrar_cliente_obra:'Sincronizando cliente…',cadastrar_obra_projeto:'Vinculando projeto…',enviar_ordem_servico:'Enviando ordem de serviço…',enviar_pedido_venda:'Enviando pedido de venda…',cadastrar_produtos_obra:'Enviando produtos…',testar_conexao:'Verificando conexão…',importar_pedidos_compra:'Consultando compras…',sincronizar_clientes_fornecedores:'Sincronizando cadastros…',consultar_situacao_faturamentos:'Consultando faturamentos…'})[acao] || 'Consultando OMIE…';
+      avisoEnvio();
+    }
     const base = {acao, empresa_id: empresa, obra_id: obra};
     const enviar = async (dados = {}) => {
       if (empresa !== state.companyId || obra !== state.obraId || currentCompany?.id !== empresa) throw Error('Empresa/obra alterada. Operação interrompida.');
@@ -1393,7 +1433,10 @@
       let total = 0;
       for (let i=0; i<lote.prontos.length; i+=5) {
         const itens = lote.prontos.slice(i,i+5).map(p=>p.payload.param);
+        state.etapaEnvio='Enviando produtos '+(i+1)+' a '+(i+itens.length)+' de '+lote.prontos.length+'…';
+        avisoEnvio();
         const r = await enviar({itens});
+        state.etapaEnvio=null;
         if (r.resultados?.length !== itens.length || r.resultados.some(x=>!Number(x.omie_id))) throw Error('O OMIE não confirmou todos os produtos do lote.');
         total += itens.length;
       }
@@ -1426,7 +1469,10 @@
     const empresa=state.companyId, obra=state.obraId;
     const ctx = {...contextoAtual(), osDados:extra.osDados};
     if (usaApiReal()) ctx.obraDados = {cliente_cnpj_cpf:ctx.obraDados.cliente_cnpj_cpf,cliente_razao_social:ctx.obraDados.cliente_razao_social};
-    state.syncBusy = true;
+    state.feedback=null; state.syncBusy = true;
+    state.confirmacao=null;
+    state.processo=null;
+    state.etapaEnvio='Processando solicitação…';
     render();
     try {
       if (state.demoAtivadaNesteAcesso && !usaApiReal()) throw Error('Conexão real indisponível: nenhuma simulação executada.');
@@ -1434,7 +1480,7 @@
         const res = state.apiCore.executarSimulacaoOmie(acao, ctx, state.apiEstado);
         state.apiEstado = res.estado;
         writeSimStateMem(state.companyId, state.apiEstado);
-        state.syncBusy = false;
+        state.etapaEnvio=null; state.syncBusy = false;
         render();
         setFeedback(res.mensagem);
         return;
@@ -1454,7 +1500,7 @@
     } catch (err) {
       setFeedback(state.apiCore.traduzirErroOmie(err), true);
     } finally {
-      state.syncBusy = false;
+      state.etapaEnvio=null; state.syncBusy = false;
       render();
     }
   }
@@ -1491,7 +1537,7 @@
     if (!podeConsultarDemoReal() || state.syncBusy || !state.companyId) return;
     const empresa = state.companyId;
     const op = iniciarOperacaoControlada('consulta_demo');
-    state.syncBusy = true;
+    state.feedback=null; state.syncBusy = true;
     state.confirmacao = null;
     state.processo = { ativo: true, etapa: 'Consultando aplicativo OMIE de demonstração (somente leitura)…', erro: null, retryFn: consultarDemoReal };
     render();
@@ -1525,7 +1571,7 @@
     } finally {
       op.finalizar();
       if (op.isAtual() || !activeOps.has('consulta_demo')) {
-        state.syncBusy = false;
+        state.etapaEnvio=null; state.syncBusy = false;
         if (state.companyId === empresa) {
           render();
           setFeedback(msg, erro);
@@ -1571,7 +1617,7 @@
       status: concluidasIniciais.includes(e.id) ? 'pulada_ja_concluida' : 'aguardando',
       detalhe: concluidasIniciais.includes(e.id) ? 'Mantida de execução anterior (sem duplicar).' : '',
     }));
-    state.syncBusy = true;
+    state.feedback=null; state.syncBusy = true;
     state.confirmacao = null;
     state.syncProgresso = { ativo: true, parcial: false, etapas: etapasUi, concluidas: [...concluidasIniciais] };
     state.processo = { ativo: true, etapa: 'Sincronizando obra etapa por etapa com o OMIE…', erro: null, retryFn: () => executarSyncObraCompleta(true) };
@@ -1611,8 +1657,12 @@
         state.confirmacao = { titulo: 'Sincronização da obra confirmada', detalhe: msgOk, timestamp: new Date().toISOString() };
         setFeedback(msgOk);
       }
+    } catch(err) {
+      state.processo=null;
+      if(state.syncProgresso)state.syncProgresso.ativo=false;
+      setFeedback(state.apiCore.traduzirErroOmie(err),true);
     } finally {
-      state.syncBusy = false;
+      state.etapaEnvio=null; state.syncBusy = false;
       render();
     }
   }
