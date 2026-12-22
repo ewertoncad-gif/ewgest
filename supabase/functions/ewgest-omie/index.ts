@@ -548,7 +548,7 @@ Deno.serve(async req => {
     // Isolamento estrito por empresa: valida propriedade de obra_id ANTES de qualquer chamada externa ao OMIE
     if (obraId) {
       const obraRow = assertDbOk(
-        await admin
+        await scoped
           .from('obras')
           .select('id,empresa_id,arquivada_em')
           .eq('id', obraId)
@@ -653,10 +653,10 @@ Deno.serve(async req => {
       // Usa exclusivamente tabelas existentes do EWGEST (ew_fornecedores, obras) + dados voláteis opcionais da sessão no body.
       // Política de privacidade (PR #238): nenhuma tabela de dados pessoais/fiscais de clientes/fornecedores é consultada ou persistida.
       const fornecedores = assertDbOk(
-        await admin.from('ew_fornecedores').select('id,nome').eq('empresa_id', empresaId),
+        await scoped.from('ew_fornecedores').select('id,nome').eq('empresa_id', empresaId),
         'consultar ew_fornecedores',
       ) as Array<{ id: string; nome: string }> || [];
-      let obrasQ = admin.from('obras').select('id,cliente').eq('empresa_id', empresaId).is('arquivada_em', null);
+      let obrasQ = scoped.from('obras').select('id,cliente').eq('empresa_id', empresaId).is('arquivada_em', null);
       if (obraId) obrasQ = obrasQ.eq('id', obraId);
       const obrasLista = assertDbOk(await obrasQ, 'consultar obras da empresa') as Array<{ id: string; cliente?: string }> || [];
 
@@ -787,7 +787,7 @@ Deno.serve(async req => {
     // Envio externo de demonstração: apenas a obra de treinamento já selecionada no EWGEST oficial.
     if (['cadastrar_cliente_obra','cadastrar_obra_projeto','cadastrar_produtos_obra','enviar_pedido_venda','enviar_ordem_servico'].includes(acao)) {
       if (!obraId) return reply(400, {error: 'Selecione a obra de treinamento.'}, origin);
-      const treinamento = assertDbOk(await admin.from('obras').select('codigo').eq('id', obraId).eq('empresa_id', empresaId).maybeSingle(), 'validar obra de treinamento');
+      const treinamento = assertDbOk(await scoped.from('obras').select('codigo').eq('id', obraId).eq('empresa_id', empresaId).maybeSingle(), 'validar obra de treinamento');
       if (String(treinamento?.codigo || '').trim().toUpperCase() !== 'TESTE-TREINAMENTO') return reply(403, {error: 'O envio de demonstração está restrito à obra TESTE-TREINAMENTO. Nenhuma obra operacional será enviada.'}, origin);
     }
     // Ações de escrita no OMIE exigem flag explícita permitir_escrita_omie = true
