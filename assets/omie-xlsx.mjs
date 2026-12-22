@@ -1381,7 +1381,7 @@ export function montarLinhasOmie(tipoId, ctx) {
     const codIntPv = `EWPV-${slugArquivoOmie(obra.codigo || obra.id || 'OBRA')}`.slice(0, 20);
     const ativos = faturamentos.filter(f => String(f.status || 'emitido').toLowerCase() !== 'cancelado');
     const fabFats = ativos.filter(f => normalizarTexto(f.categoria) === 'fabricacao');
-    const basePedidoFats = fabFats.length ? fabFats : ativos.filter(f => normalizarTexto(f.categoria) !== 'instalacao');
+    const basePedidoFats = (ctx.detalharQuantidadesApi || fabFats.length) ? fabFats : ativos.filter(f => normalizarTexto(f.categoria) !== 'instalacao');
     const rows = [];
     for (const fat of basePedidoFats) {
       const catEq = buscarEquivalencia(equivalencias, 'categoria_faturamento', fat.categoria);
