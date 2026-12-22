@@ -544,7 +544,7 @@
           <tbody>
             ${prog.etapas.map(et => {
               const cls = et.status === 'concluida' || et.status === 'pulada_ja_concluida' ? 'ok' : (et.status === 'erro' ? 'err' : 'warn');
-              const lbl = et.status === 'concluida' ? 'Concluída' : (et.status === 'pulada_ja_concluida' ? 'Mantida (já concluída)' : (et.status === 'erro' ? 'Erro' : (et.status === 'executando' ? 'Processando…' : 'Aguardando')));
+              const lbl = et.status === 'pendente' ? 'Pendente' : et.status === 'concluida' ? 'Concluída' : (et.status === 'pulada_ja_concluida' ? 'Mantida (já concluída)' : (et.status === 'erro' ? 'Erro' : (et.status === 'executando' ? 'Processando…' : 'Aguardando')));
               return `<tr>
                 <td><strong>${esc(et.label)}</strong></td>
                 <td><span class="omieBadge ${cls}">${esc(lbl)}</span></td>
@@ -1605,18 +1605,37 @@
     const real = usaApiReal(), empresa=state.companyId, obra=state.obraId;
     if (state.demoAtivadaNesteAcesso && !real) { setFeedback('Conexão real indisponível.',true); return; }
     let osReal = null;
+    const pendencias = new Map();
+    let retidos = 0;
     if (real) {
       try {
         if (!obraTreinamento()) throw Error('Envio real restrito à obra de treinamento.');
         const form = el('omieOsForm');
-        if (!form?.reportValidity()) throw Error('Preencha os dados de demonstração na Ordem de Serviço abaixo.');
-        osReal = Object.fromEntries(new FormData(form).entries());
+        osReal = form ? Object.fromEntries(new FormData(form).entries()) : {};
         const patch = {cliente_cnpj_cpf:osReal.cliente_cnpj_cpf,cliente_razao_social:osReal.cliente_razao_social};
         atualizarDadosSessaoEmMemoria(patch);
         ctx.obraDados = {...patch};
-        state.apiCore.buildPayloadClienteOmie(ctx.obra,ctx.obraDados);
+        try {
+          state.apiCore.buildPayloadClienteOmie(ctx.obra,ctx.obraDados);
+          if (!patch.cliente_cnpj_cpf?.trim() || !patch.cliente_razao_social?.trim()) throw Error();
+        } catch {
+          pendencias.set('cliente','Confira o CNPJ/CPF e a razão social no formulário abaixo.');
+          pendencias.set('pedido_venda','Aguardando identificação do cliente.');
+          pendencias.set('ordem_servico','Aguardando identificação do cliente.');
+        }
+        if (!form?.checkValidity() || !(Number(osReal.codigo_servico_omie)>0) || !osReal.codigo_categoria?.trim() || !(Number(osReal.codigo_conta_corrente)>0)) {
+          pendencias.set('ordem_servico','Complete os dados da OS abaixo, incluindo cliente, serviço, categoria e conta corrente.');
+        }
         const lote = state.apiCore.prepararLoteProdutosObraOmie(ctx,[]);
-        if (!lote.prontos.length || lote.pendentesNcm.length) throw Error('Produtos sem NCM confirmado: '+lote.pendentesNcm.length+'. Envie a OS separadamente ou regularize os produtos.');
+        retidos = lote.pendentesNcm.length;
+        if (!lote.prontos.length) pendencias.set('produtos',retidos ? retidos+' itens aguardam NCM confirmado.' : 'Sem produtos disponíveis.');
+        if (!lote.prontos.some(p=>p.item.grupo==='Esquadria') || lote.pendentesNcm.some(p=>p.grupo==='Esquadria')) {
+          pendencias.set('pedido_venda','Aguardando esquadrias com NCM confirmado.');
+        }
+        if (pendencias.has('pedido_venda') && pendencias.has('ordem_servico') &&
+            !state.apiEstado.vinculos.some(v=>v.ewgest_id===obra && ['ordem_servico','pedido_venda'].includes(v.entidade) && Number(v.omie_id)>0)) {
+          pendencias.set('retorno','Sem pedido ou OS vinculados para consultar.');
+        }
       } catch (err) { setFeedback(err.message || String(err), true); return; }
     }
     const etapasDef = [
@@ -1636,6 +1655,9 @@
       status: concluidasIniciais.includes(e.id) ? 'pulada_ja_concluida' : 'aguardando',
       detalhe: concluidasIniciais.includes(e.id) ? 'Mantida de execução anterior (sem duplicar).' : '',
     }));
+    for (const ui of etapasUi) {
+      if (pendencias.has(ui.id)) Object.assign(ui,{status:'pendente',detalhe:pendencias.get(ui.id)});
+    }
     state.feedback=null; state.syncBusy = true;
     state.confirmacao = null;
     state.syncProgresso = { ativo: true, parcial: false, etapas: etapasUi, concluidas: [...concluidasIniciais] };
@@ -1650,7 +1672,7 @@
         valor_unitario: totalInst > 0 ? totalInst : Number(ctx.obraDados?.os_valor_unitario || 1),
       };
       const fluxo = await state.apiCore.executarFluxoComRecuperacao(
-        etapasDef,
+        etapasDef.filter(e=>!pendencias.has(e.id)),
         async etapa => {
           const ui = etapasUi.find(x => x.id === etapa.id);
           if (ui) { ui.status = 'executando'; ui.detalhe = 'Enviando…'; }
@@ -1669,6 +1691,11 @@
         state.syncProgresso = { ativo: false, parcial: fluxo.parcial, etapas: etapasUi, concluidas: fluxo.concluidas };
         state.processo = { ativo: false, etapa: `Falha na etapa: ${fluxo.etapaFalha?.label || ''}`, erro: fluxo.erro, retryFn: () => executarSyncObraCompleta(true) };
         setFeedback(fluxo.erro, true);
+      } else if (real && (pendencias.size || retidos)) {
+        state.syncProgresso = { ativo:false, parcial:true, etapas:etapasUi, concluidas:fluxo.concluidas };
+        state.processo=null;
+        state.confirmacao=null;
+        setFeedback('Sincronização parcial. '+fluxo.concluidas.length+' de '+etapasDef.length+' etapas concluídas. '+(retidos ? retidos+' itens aguardam NCM. ' : '')+'Confira as pendências na tabela. Tetos e níveis adicionais não enviados.');
       } else {
         state.syncProgresso = { ativo: false, parcial: false, etapas: etapasUi, concluidas: fluxo.concluidas };
         state.processo = null;
