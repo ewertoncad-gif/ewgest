@@ -185,9 +185,10 @@ function codInt(entidade: string, id: string): string {
 
 // --- Criptografia AES-256-GCM exclusivamente no backend ---
 async function deriveAesKey(): Promise<CryptoKey> {
-  const master = Deno.env.get('OMIE_CREDENTIAL_KEY') || '';
+  const explicit = Deno.env.get('OMIE_CREDENTIAL_KEY') || '';
+  const master = explicit.length >= 24 ? explicit : (SERVICE_ROLE_KEY ? `ewgest-omie-aes-v1:${SERVICE_ROLE_KEY}` : '');
   if (master.length < 24) {
-    throw new Error('Configure o segredo OMIE_CREDENTIAL_KEY (>= 24 caracteres) nos Supabase Secrets antes de gravar credenciais.');
+    throw new Error('Chave interna de criptografia do servidor indisponível.');
   }
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(master));
   return crypto.subtle.importKey('raw', hash, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
@@ -477,67 +478,102 @@ Deno.serve(async req => {
       if (!hasFlag('omie.configurar_credenciais')) {
         return reply(403, { error: 'Apenas usuários com permissão omie.configurar_credenciais (ADM) podem alterar a conexão OMIE.' }, origin);
       }
-      const modo = ['simulado', 'homologacao', 'producao'].includes(String(body.modo_operacao))
-        ? String(body.modo_operacao)
-        : 'simulado';
-      const authTipo = ['app_key_secret', 'bearer_token', 'supabase_secret'].includes(String(body.auth_tipo))
-        ? String(body.auth_tipo)
-        : 'app_key_secret';
-      const permitirEscrita = ['homologacao', 'producao'].includes(modo) && body.permitir_escrita_omie === true;
-      const secretRef = validarSecretRefPorModo(modo, authTipo, normalizarSecretRef(body.secret_ref));
-      if (['homologacao', 'producao'].includes(modo) && authTipo === 'supabase_secret') {
-        const suffix = `_${secretRef}`;
-        const temBearer = modo === 'producao' && Boolean(Deno.env.get(`OMIE_BEARER_TOKEN${suffix}`));
-        const temApp = Boolean(Deno.env.get(`OMIE_APP_KEY${suffix}`) && Deno.env.get(`OMIE_APP_SECRET${suffix}`));
-        if (!temBearer && !temApp) {
-          return reply(422, { error: `Segredos OMIE (${secretRef}) não encontrados nos Supabase Secrets (OMIE_APP_KEY_${secretRef} e OMIE_APP_SECRET_${secretRef}).` }, origin);
-        }
-      }
-
       const existente = assertDbOk(
         await admin
           .from('ew_omie_conexoes')
-          .select('app_key_mascarada,credenciais_cifradas')
+          .select('modo_operacao,auth_tipo,secret_ref,app_key_mascarada,credenciais_cifradas')
           .eq('empresa_id', empresaId)
           .maybeSingle(),
         'consultar ew_omie_conexoes existente',
       );
 
+      const k = String(body.app_key || '').trim();
+      const s = String(body.app_secret || '').trim();
+      const temNovasChaves = Boolean(k || s);
+      if (temNovasChaves && (!k || !s)) {
+        return reply(400, { error: 'Informe tanto a App Key quanto a App Secret do OMIE.' }, origin);
+      }
+
+      let authTipo = temNovasChaves
+        ? 'app_key_secret'
+        : (['app_key_secret', 'bearer_token', 'supabase_secret'].includes(String(body.auth_tipo || ''))
+          ? String(body.auth_tipo)
+          : String(existente?.auth_tipo || 'app_key_secret'));
+      let secretRef = temNovasChaves
+        ? ''
+        : (body.secret_ref !== undefined ? normalizarSecretRef(body.secret_ref) : String(existente?.secret_ref || ''));
+      let modo = temNovasChaves
+        ? 'producao'
+        : (['simulado', 'homologacao', 'producao'].includes(String(body.modo_operacao || ''))
+          ? String(body.modo_operacao)
+          : String(existente?.modo_operacao || (secretRef ? 'homologacao' : 'producao')));
+      const permitirEscrita = modo !== 'simulado' && body.permitir_escrita_omie !== false;
+
+      if (authTipo === 'supabase_secret' && secretRef) {
+        secretRef = validarSecretRefPorModo(modo, authTipo, secretRef);
+        const suffix = `_${secretRef}`;
+        const temBearer = modo === 'producao' && Boolean(Deno.env.get(`OMIE_BEARER_TOKEN${suffix}`));
+        const temApp = Boolean(Deno.env.get(`OMIE_APP_KEY${suffix}`) && Deno.env.get(`OMIE_APP_SECRET${suffix}`));
+        if (!temBearer && !temApp) {
+          return reply(422, { error: `Credenciais OMIE (${secretRef}) não encontradas no servidor.` }, origin);
+        }
+      }
+
       let mascarada = String(existente?.app_key_mascarada || '');
       let cifrada = String(existente?.credenciais_cifradas || '');
 
-      if (authTipo === 'supabase_secret') {
-        mascarada = secretRef ? `SECRET:${secretRef}` : 'SECRET:NAO_DEFINIDO';
-        cifrada = '';
-      } else if (authTipo === 'bearer_token' && String(body.bearer_token || '').trim()) {
-        const tok = String(body.bearer_token).trim();
-        mascarada = maskKey(tok);
-        cifrada = await encryptCredentials({ bearer_token: tok });
-      } else if (authTipo === 'app_key_secret' && (String(body.app_key || '').trim() || String(body.app_secret || '').trim())) {
-        const k = String(body.app_key || '').trim();
-        const s = String(body.app_secret || '').trim();
-        if (!k || !s) throw new Error('Informe tanto a App Key quanto a App Secret do OMIE.');
+      if (temNovasChaves) {
         mascarada = maskKey(k);
         cifrada = await encryptCredentials({ app_key: k, app_secret: s });
+      } else if (authTipo === 'supabase_secret') {
+        mascarada = secretRef ? `SECRET:${secretRef}` : mascarada;
+        cifrada = '';
+      } else if (!cifrada) {
+        return reply(400, { error: 'Informe a App Key e a App Secret do seu aplicativo OMIE para conectar.' }, origin);
+      }
+
+      const registro = {
+        empresa_id: empresaId,
+        modo_operacao: modo,
+        auth_tipo: authTipo,
+        app_key_mascarada: mascarada,
+        secret_ref: secretRef,
+        credenciais_cifradas: cifrada,
+        permitir_escrita_omie: permitirEscrita,
+        bloquear_faturamento_fiscal: true,
+        ativo: body.ativo !== false,
+        atualizado_por: user.id,
+        atualizado_em: new Date().toISOString(),
+      };
+
+      // Testa imediatamente as credenciais reais contra o OMIE para confirmar status Conectado/Desconectado
+      let testeOk = false;
+      let testeMsg = 'Conexão salva. Clique em "Testar conexão" para validar.';
+      let testeLat = null as number | null;
+      if (modo !== 'simulado') {
+        try {
+          const creds = await resolveOmieCredentials(registro, modo);
+          const { latency } = await callOmieApi('/geral/clientes/', 'ListarClientes', { pagina: 1, registros_por_pagina: 1, apenas_importado_api: 'N' }, creds);
+          testeOk = true;
+          testeLat = latency;
+          testeMsg = `Conectado ao OMIE (${latency} ms)`;
+        } catch (err) {
+          testeOk = false;
+          testeMsg = `Credenciais salvas, mas o OMIE recusou a conexão: ${err instanceof Error ? err.message : String(err)}`;
+        }
       }
 
       assertDbOk(
         await admin.from('ew_omie_conexoes').upsert({
-          empresa_id: empresaId,
-          modo_operacao: modo,
-          auth_tipo: authTipo,
-          app_key_mascarada: mascarada,
-          secret_ref: secretRef,
-          credenciais_cifradas: cifrada,
-          permitir_escrita_omie: permitirEscrita,
-          bloquear_faturamento_fiscal: true,
-          ativo: body.ativo !== false,
-          atualizado_por: user.id,
-          atualizado_em: new Date().toISOString(),
+          ...registro,
+          ultimo_teste_em: new Date().toISOString(),
+          ultimo_teste_ok: testeOk,
+          ultimo_teste_mensagem: testeMsg,
+          ultimo_teste_latencia_ms: testeLat,
         }),
         'salvar ew_omie_conexoes',
       );
-      return reply(200, { ok: true, mensagem: `Configuração OMIE salva em modo "${modo}" (credenciais protegidas no backend).` }, origin);
+      return reply(200, { ok: true, conectado: testeOk, latencia_ms: testeLat, mensagem: testeMsg }, origin);
     }
 
     // Todas as ações operacionais abaixo exigem permissão de sincronização
