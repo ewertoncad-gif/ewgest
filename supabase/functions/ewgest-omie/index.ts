@@ -836,8 +836,28 @@ Deno.serve(async req => {
       if (!obraId) throw new Error('Informe obra_id.');
       const payload = { ...(body.payload as Record<string, unknown>) };
       if (!payload || typeof payload !== 'object') throw new Error('Payload do projeto ausente.');
-      const codIntProj = String(payload.codInt || '').trim();
-      if (!codIntProj) throw new Error('codInt obrigatório para controle anti-duplicidade.');
+      // OMIE aceita apenas 20 caracteres em codInt de projetos. O servidor deriva
+      // a chave a partir da empresa e obra autenticadas, nunca do código livre do cliente.
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`projeto:${empresaId}:${obraId}`));
+      const codigoCurto = 'EW' + Array.from(new Uint8Array(digest).slice(0, 9), b => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+      const vinculo = assertDbOk(await admin.from('ew_omie_vinculos').select('codigo_integracao,omie_id,status').eq('empresa_id', empresaId).eq('entidade', 'projeto').eq('ewgest_id', obraId).maybeSingle(), 'consultar chave do projeto da obra');
+      let codIntProj = String(vinculo?.codigo_integracao || codigoCurto);
+      if (codIntProj.length > 20) {
+        // O código legado nunca poderia ser aceito pela API. Reaproveitar somente
+        // a tentativa rejeitada, sem ID remoto; preservar os demais vínculos.
+        if (vinculo?.omie_id || vinculo?.status !== 'erro' || codIntProj !== 'EWGEST-OBRA-' + obraId) {
+          throw new Error('Vínculo de projeto legado exige conferência; nenhum projeto alterado.');
+        }
+        const anterior = codIntProj;
+        codIntProj = codigoCurto;
+        const corrigido = assertDbOk(await admin.from('ew_omie_vinculos').update({ codigo_integracao: codIntProj }).eq('empresa_id', empresaId).eq('entidade', 'projeto').eq('ewgest_id', obraId).eq('codigo_integracao', anterior).eq('status', 'erro').is('omie_id', null).select('codigo_integracao').maybeSingle(), 'corrigir chave rejeitada do projeto');
+        if (!corrigido) throw new Error('Vínculo alterado por outra operação; tente novamente.');
+      }
+      const donoChave = assertDbOk(await admin.from('ew_omie_vinculos').select('ewgest_id').eq('empresa_id', empresaId).eq('entidade', 'projeto').eq('codigo_integracao', codIntProj).maybeSingle(), 'validar titularidade da chave do projeto');
+      if (donoChave && String(donoChave.ewgest_id) !== obraId) throw new Error('Chave de integração já associada a outra obra.');
+      payload.codInt = codIntProj;
+      delete payload.codint;
+      delete payload.codigo;
       const permitirAtualizacao = body.permitir_atualizacao === true || body.call === 'AlterarProjeto';
 
       const lock = await adquirirLockDistribuido(empresaId, 'projeto', codIntProj, obraId, user.id, permitirAtualizacao);
@@ -890,7 +910,7 @@ Deno.serve(async req => {
             empresa_id: empresaId,
             entidade: 'projeto',
             ewgest_id: obraId,
-            codigo_integracao: String(data.codInt || codIntProj),
+            codigo_integracao: codIntProj,
             omie_id: omieId || null,
             nome_referencia: String(payload.nome || ''),
             status: 'sincronizado',
