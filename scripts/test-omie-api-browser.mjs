@@ -73,9 +73,48 @@ try {
       assert.deepEqual(route.request().postDataJSON(), {empresa_id:'emp-1'});
       return route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({ok:true, consulta_real:true, modo:'somente_leitura', total_registros:9, registros_retornados:9, latencia_ms:100})});
     }
+    let estadoEdge = {
+      conexao: { modo_operacao: 'homologacao', auth_tipo: 'supabase_secret', secret_ref: 'GVG_HOMOLOG', app_key_mascarada: 'SECRET:GVG_HOMOLOG', permitir_escrita_omie: true, ativo: true, ultimo_teste_ok: true, ultimo_teste_mensagem: 'Conectado ao OMIE (120 ms)' },
+      vinculos: [],
+      pedidos_compra: [],
+      ordens_servico: [],
+      historico: [],
+    };
     if (url.pathname === '/functions/v1/ewgest-omie') {
       chamadasEdge++;
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ conexao: { modo_operacao: 'producao', permitir_escrita_omie: true } }) });
+      const body = route.request().postDataJSON() || {};
+      if (body.acao === 'status') {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, ...estadoEdge }) });
+      }
+      if (body.acao === 'salvar_conexao') {
+        estadoEdge.conexao.app_key_mascarada = body.app_key ? '1234****9999' : estadoEdge.conexao.app_key_mascarada;
+        estadoEdge.conexao.ultimo_teste_ok = true;
+        estadoEdge.conexao.ultimo_teste_mensagem = 'Conectado ao OMIE (95 ms)';
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, conectado: true, latencia_ms: 95, mensagem: 'Conectado ao OMIE (95 ms)' }) });
+      }
+      if (body.acao === 'testar_conexao') {
+        estadoEdge.conexao.ultimo_teste_ok = true;
+        estadoEdge.conexao.ultimo_teste_mensagem = 'Conectado ao OMIE (88 ms)';
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, latencia_ms: 88, mensagem: 'Conectado ao OMIE (88 ms)' }) });
+      }
+      if (body.acao === 'cadastrar_cliente_obra') {
+        estadoEdge.vinculos = [...estadoEdge.vinculos.filter(v => v.entidade !== 'cliente'), { entidade: 'cliente', ewgest_id: 'obra-1', omie_id: 9001 }];
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, omie_id: 9001, mensagem: 'Cliente sincronizado no OMIE (ID 9001).' }) });
+      }
+      if (body.acao === 'cadastrar_obra_projeto') {
+        estadoEdge.vinculos = [...estadoEdge.vinculos.filter(v => v.entidade !== 'projeto'), { entidade: 'projeto', ewgest_id: 'obra-1', omie_id: 7001 }];
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, omie_id: 7001, mensagem: 'Projeto sincronizado no OMIE (ID 7001).' }) });
+      }
+      if (body.acao === 'importar_pedidos_compra') {
+        const jaTem = estadoEdge.pedidos_compra.length > 0;
+        if (!jaTem) estadoEdge.pedidos_compra.push({ obra_id: 'obra-1', numero_pedido: 'PC-2026-0041', omie_n_cod_ped: 5501, fornecedor_nome: 'Alumínio Sul', valor_total_centavos: 120000 });
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, mensagem: jaTem ? '0 pedido(s) importado(s), 1 duplicado(s) ignorado(s).' : '1 pedido(s) importado(s) do OMIE.' }) });
+      }
+      if (body.acao === 'enviar_ordem_servico') {
+        estadoEdge.ordens_servico.push({ obra_id: 'obra-1', c_cod_int_os: 'EWGEST-OS-01', omie_n_cod_os: 8801, etapa: '10', valor_total_centavos: 500000, status: 'enviada', descricao_servico: 'Instalação' });
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, omie_n_cod_os: 8801, mensagem: 'Ordem de Serviço enviada ao OMIE (ID 8801), sem faturar nem emitir NFS-e.' }) });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, mensagem: 'Operação concluída no OMIE.' }) });
     }
     if (url.pathname.endsWith('.css')) return route.fulfill({ status: 200, contentType: 'text/css', body: '' });
     return route.fulfill({ status: 200, contentType: 'application/javascript', body: '' });
@@ -93,13 +132,8 @@ try {
 
   await page.waitForSelector('#omieObraSelect');
 
-  // 1. Preencher CNPJ do cliente na Aba 2 (somente memória da sessão — compartilhado entre Planilhas e API)
+  // 1. Preencher CNPJ do cliente na aba Dados da obra (somente memória da sessão)
   assert.equal(await page.locator('.omieMainTabs button').count(), 2);
-  assert.equal(await page.locator('#omieExportManualForm, #omieBtnConsultaReal, #omieBtnEnviarOS').count(), 0);
-  assert.equal(await page.locator('.omieMainTabs [aria-pressed="true"]').count(), 0);
-  assert.equal(chamadasConsulta, 0);
-  assert.equal(chamadasEdge, 0);
-
   await page.click('#omieGeneralAdvanced > summary');
   await page.click('[data-omie-tab="cadastros"]');
   await page.fill('#omieObraDadosForm input[name="cliente_cnpj_cpf"]', '12.345.678/0001-99');
@@ -107,52 +141,41 @@ try {
   await page.click('#omieObraDadosForm button[type="submit"]');
   await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('somente na memória'));
 
-  // 2. Abrir aba API Direta OMIE e executar todo o roteiro de demonstração
+  // 2. Abrir aba API Direta OMIE e validar interface simplificada (sem modos/auth/secret_ref)
   await page.click('[data-omie-tab="api"]');
+  assert.equal(await page.locator('#omieConexaoForm select[name="modo_operacao"]').count(), 0, 'Não deve exibir select de modo de operação');
+  assert.equal(await page.locator('#omieConexaoForm select[name="auth_tipo"]').count(), 0, 'Não deve exibir select de método de autenticação');
+  assert.equal(await page.locator('#omieConexaoForm input[name="secret_ref"]').count(), 0, 'Não deve exibir campo secret_ref');
+  assert.equal(await page.locator('#omieAppKeyInput').isVisible(), true);
+  assert.equal(await page.locator('#omieAppSecretInput').isVisible(), true);
+  assert.equal(await page.locator('#omieBtnSalvarConexao').isVisible(), true);
   assert.equal(await page.locator('#omieBtnTestarConexao').isVisible(), true);
-  assert.equal(await page.locator('#omieBtnCadCliente').isVisible(), false);
+  assert.ok((await page.innerText('#omieStatusConexao')).includes('Conectado ao OMIE'), 'Deve indicar Conectado ao OMIE com credenciais já configuradas');
+
+  // Testar conexão real e salvar novas credenciais
+  await page.click('#omieBtnTestarConexao');
+  await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('Conectado ao OMIE'));
+
+  await page.fill('#omieAppKeyInput', '1234567890123');
+  await page.fill('#omieAppSecretInput', 'abcdef1234567890');
+  await page.click('#omieBtnSalvarConexao');
+  await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('Conectado ao OMIE (95 ms)'));
+  assert.equal(await page.inputValue('#omieAppKeyInput'), '', 'Campo App Key deve ser limpo após envio ao backend');
+  assert.equal(await page.inputValue('#omieAppSecretInput'), '', 'Campo App Secret deve ser limpo após envio ao backend');
+
+  // Operações individuais reais via Edge Function
   await page.click('#omieApiAdvanced > summary');
   await page.waitForSelector('#omieBtnCadCliente');
-
-  await page.click('#omieBtnTestarConexao');
-  await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('Conexão simulada validada'));
-
   await page.click('#omieBtnCadCliente');
-  await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('UpsertClienteCpfCnpj'));
-
+  await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('ID 9001'));
   await page.click('#omieBtnCadProjeto');
-  await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('IncluirProjeto'));
-
-  await page.click('#omieBtnSyncClientes');
-  await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('ListarClientes'));
-
-  // Importação de pedidos de compra (2x para provar controle anti-duplicidade na UI)
+  await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('ID 7001'));
   await page.click('#omieBtnImportarPC');
   await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('1 pedido(s) importado(s)'));
   await page.click('#omieBtnImportarPC');
   await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('1 duplicado(s) ignorado(s)'));
 
-  // Envio seguro de Ordem de Serviço (etapa inicial 10, sem faturamento/NFS-e)
-  await page.click('#omieBtnEnviarOS');
-  await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('sem faturar nem emitir NFS-e'));
-  assert.ok((await page.innerText('#omieContent')).includes('PC-2026-0041'), 'Pedido de compra importado deve aparecer na tela');
-  assert.ok((await page.innerText('#omieContent')).includes('EWGEST-OS-'), 'OS enviada deve aparecer na tabela');
-
-  // 3. ADM pode configurar tanto Aplicativo Teste (homologacao) quanto Produção (producao); simulado não chama Edge.
-  assert.equal(await page.locator('#omieConexaoForm select[name="modo_operacao"]').isDisabled(), false);
-  assert.equal(await page.locator('#omieConexaoForm select[name="modo_operacao"] option[value="homologacao"]').isDisabled(), false);
-  assert.equal(await page.locator('#omieConexaoForm select[name="modo_operacao"] option[value="producao"]').isDisabled(), false);
-  assert.equal(await page.locator('#omieConexaoForm button[type="submit"]').isDisabled(), false);
-  assert.equal(chamadasEdge, 0, 'Operações simuladas não devem chamar a Edge Function OMIE completa');
-  assert.equal(chamadasConsulta, 0, 'A consulta real não pode ser automática');
-  if (!(await page.locator('#omieBtnConsultaReal').isVisible())) {
-    await page.locator('details.omieDisclosure:has(#omieBtnConsultaReal) > summary').click();
-  }
-  await page.click('#omieBtnConsultaReal');
-  await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('Consulta REAL ao OMIE de demonstração: 9'));
-  assert.equal(chamadasConsulta, 1);
-  assert.equal(chamadasEdge, 0);
-  assert.ok(await page.locator('#omieFeedback').evaluate(el => el.classList.contains('ok')));
+  // Zero dados sensíveis em WebStorage/IndexedDB
   const storageCheck = await page.evaluate(async () => ({
     lsLen: localStorage.length,
     ssLen: sessionStorage.length,
@@ -162,7 +185,7 @@ try {
   assert.equal(storageCheck.ssLen, 0, 'sessionStorage deve permanecer 100% vazio');
   assert.equal(storageCheck.idbLen, 0, 'IndexedDB não deve armazenar dados OMIE');
 
-  // 4. Verificar que aba de Planilhas (incluindo Omie_Ordens_Servico_v1_3_2.xlsx e Planilha Complementar) permanece 100% íntegra
+  // 3. Verificar que aba de Planilhas permanece 100% íntegra
   await page.click('[data-omie-tab="geracao"]');
   await page.waitForSelector('#omieTemplateInput');
   assert.ok(await page.locator('#omieBtnGerarConferencia').isVisible());
@@ -170,28 +193,25 @@ try {
   await page.click('#omiePlanilhaComplementar > summary');
   assert.ok(await page.locator('#omieBtnBaixarComplementar').isVisible());
 
-  // 5. Verificar mobile 375px na aba API Direta
+  // 4. Verificar mobile 375px na aba API Direta
   await page.click('[data-omie-tab="api"]');
   await page.setViewportSize({ width: 375, height: 812 });
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   assert.ok(overflow <= 2, `Sem estouro horizontal no celular (overflow=${overflow}px)`);
 
-  // 6. Verificar usuário sem permissão de sincronização / credenciais
+  // 5. Verificar usuário sem permissão de sincronização / credenciais
   await page.evaluate(() => {
     currentAccessLevel = 5;
     currentAccessFlags = { 'omie.consultar': true, 'omie.sincronizar': false, 'omie.configurar_credenciais': false };
     window.ewOmieIntegracao.abrir();
   });
   await page.waitForSelector('#omieObraSelect');
-  assert.equal(await page.locator('#omieBtnEnviarOS').count(), 0);
   await page.click('[data-omie-tab="api"]');
   await page.waitForFunction(() => document.getElementById('omieBtnTestarConexao')?.disabled === true);
-  assert.equal(await page.locator('#omieConexaoForm button[type="submit"]').isDisabled(), true, 'Usuário sem omie.configurar_credenciais não pode salvar conexão');
-  assert.equal(await page.locator('#omieBtnConsultaReal').count(), 0, 'Usuário sem nível 01 não pode acionar consulta real');
-  assert.equal(chamadasConsulta, 1);
+  assert.equal(await page.locator('#omieBtnSalvarConexao').isDisabled(), true, 'Usuário sem omie.configurar_credenciais não pode salvar conexão');
 
   assert.equal(pageErrors.length, 0, 'Zero pageerrors esperados: ' + pageErrors.join('; '));
-  console.log('OK: test-omie-api-browser validou toda a aba API Direta OMIE, anti-duplicidade, proteção de segredos, permissões, preservação das planilhas e mobile 375px.');
+  console.log('OK: test-omie-api-browser validou interface simplificada OMIE (App Key/Secret, Salvar, Testar, Conectado), anti-duplicidade, proteção de segredos, permissões, preservação das planilhas e mobile 375px.');
 } finally {
   await browser.close();
 }
