@@ -16,7 +16,8 @@
   const OMIE_DEMO_ENVIO_DISPONIVEL = true;
   const obraTreinamento = () => String(contextoAtual().obra?.codigo || '').trim().toUpperCase() === 'TESTE-TREINAMENTO';
   const usaApiReal = () => state.edgeDisponivel && state.apiEstado.conexao.modo_operacao === 'homologacao' && state.apiEstado.conexao.permitir_escrita_omie === true;
-  const destinoAplicativoTesteOmie = () => (state.apiEstado?.conexao?.modo_operacao === 'homologacao') || obraTreinamento();
+  // NCMs fictícios condicionados EXCLUSIVAMENTE ao destino efetivo de teste confirmado pelo servidor (nunca apenas pelo nome da obra).
+  const destinoAplicativoTesteOmie = () => state.edgeDisponivel && state.apiEstado?.conexao?.modo_operacao === 'homologacao';
   const el = id => document.getElementById(id);
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const money = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -24,11 +25,11 @@
   let corePromise = null;
   let apiCorePromise = null;
   const loadCore = () => {
-    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261222f');
+    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261222g');
     return corePromise;
   };
   const loadApiCore = () => {
-    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261222f');
+    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261222g');
     return apiCorePromise;
   };
 
@@ -566,11 +567,11 @@
     const progHtml = prog?.etapas?.length ? `
       <div class="omiePreviewWrap" style="margin-top:10px">
         <table class="omieTable" id="omieSyncProgressTable">
-          <thead><tr><th>Etapa</th><th>Status</th><th>Resultado / Retorno OMIE</th></tr></thead>
+          <thead><tr><th>Etapa</th><th>Status</th><th>${prog.modoSimulado ? 'Resultado / Simulação (sem envio ao OMIE)' : 'Resultado / Retorno OMIE'}</th></tr></thead>
           <tbody>
             ${prog.etapas.map(et => {
-              const cls = et.status === 'concluida' || et.status === 'pulada_ja_concluida' ? 'ok' : (et.status === 'erro' ? 'err' : 'warn');
-              const lbl = et.status === 'pendente' ? 'Pendente' : et.status === 'concluida' ? 'Concluída' : (et.status === 'pulada_ja_concluida' ? 'Mantida (já concluída)' : (et.status === 'erro' ? 'Erro' : (et.status === 'executando' ? 'Processando…' : 'Aguardando')));
+              const cls = et.status === 'concluida' || et.status === 'pulada_ja_concluida' ? (prog.modoSimulado ? 'warn' : 'ok') : (et.status === 'erro' ? 'err' : 'warn');
+              const lbl = et.status === 'pendente' ? 'Pendente' : et.status === 'concluida' ? (prog.modoSimulado ? 'Simulada (não enviada)' : 'Concluída no OMIE') : (et.status === 'pulada_ja_concluida' ? 'Mantida (já concluída)' : (et.status === 'erro' ? 'Erro' : (et.status === 'executando' ? 'Processando…' : 'Aguardando')));
               return `<tr>
                 <td><strong>${esc(et.label)}</strong></td>
                 <td><span class="omieBadge ${cls}">${esc(lbl)}</span></td>
@@ -1648,21 +1649,26 @@
     if (!podeSincronizar() || state.syncBusy || !state.apiCore) return;
     const ctx = contextoAtual();
     const real = usaApiReal(), empresa=state.companyId, obra=state.obraId;
-    if (state.demoAtivadaNesteAcesso && !real) { setFeedback('Conexão real indisponível.',true); return; }
+    if (state.demoAtivadaNesteAcesso && !real) { setFeedback('Conexão real indisponível. Nenhuma simulação executada.',true); return; }
+    if (!real && state.apiEstado?.conexao?.modo_operacao === 'homologacao') {
+      setFeedback('Conexão configurada em Homologação (Aplicativo Teste OMIE), porém o envio real está desativado ou a Edge Function ewgest-omie está indisponível. Nenhuma simulação foi executada.', true);
+      return;
+    }
     let osReal = null;
     const pendencias = new Map();
     let retidos = 0;
     if (real) {
       try {
-        if (!obraTreinamento()) throw Error('Envio real restrito à obra de treinamento.');
         const form = el('omieOsForm');
         osReal = form ? Object.fromEntries(new FormData(form).entries()) : {};
-        const patch = {cliente_cnpj_cpf:osReal.cliente_cnpj_cpf,cliente_razao_social:osReal.cliente_razao_social};
-        atualizarDadosSessaoEmMemoria(patch);
-        ctx.obraDados = {...patch};
+        const patch = {};
+        if (osReal.cliente_cnpj_cpf) patch.cliente_cnpj_cpf = osReal.cliente_cnpj_cpf;
+        if (osReal.cliente_razao_social) patch.cliente_razao_social = osReal.cliente_razao_social;
+        if (Object.keys(patch).length) atualizarDadosSessaoEmMemoria(patch);
+        ctx.obraDados = { ...(state.obraDados || {}), ...patch };
         try {
           state.apiCore.buildPayloadClienteOmie(ctx.obra,ctx.obraDados);
-          if (!patch.cliente_cnpj_cpf?.trim() || !patch.cliente_razao_social?.trim()) throw Error();
+          if (!ctx.obraDados.cliente_cnpj_cpf?.trim() || !(ctx.obraDados.cliente_razao_social || ctx.obra?.cliente || '').trim()) throw Error();
         } catch {
           pendencias.set('cliente','Confira o CNPJ/CPF e a razão social no formulário abaixo.');
           pendencias.set('pedido_venda','Aguardando identificação do cliente.');
@@ -1705,8 +1711,8 @@
     }
     state.feedback=null; state.syncBusy = true;
     state.confirmacao = null;
-    state.syncProgresso = { ativo: true, parcial: false, etapas: etapasUi, concluidas: [...concluidasIniciais] };
-    state.processo = { ativo: true, etapa: 'Sincronizando obra etapa por etapa com o OMIE…', erro: null, retryFn: () => executarSyncObraCompleta(true) };
+    state.syncProgresso = { ativo: true, parcial: false, modoSimulado: !real, etapas: etapasUi, concluidas: [...concluidasIniciais] };
+    state.processo = { ativo: true, etapa: real ? 'Enviando obra etapa por etapa ao Aplicativo Teste do OMIE…' : 'Executando simulação local (nenhum dado será enviado ao OMIE)…', erro: null, retryFn: () => executarSyncObraCompleta(true) };
     render();
     try {
       const totalInst = (ctx.precificacaoItens || []).reduce((acc, p) => acc + Number(p.instalacao_centavos || 0), 0) / 100;
@@ -1720,11 +1726,11 @@
         etapasDef.filter(e=>!pendencias.has(e.id)),
         async etapa => {
           const ui = etapasUi.find(x => x.id === etapa.id);
-          if (ui) { ui.status = 'executando'; ui.detalhe = 'Enviando…'; }
+          if (ui) { ui.status = 'executando'; ui.detalhe = real ? 'Enviando ao Aplicativo Teste OMIE…' : 'Simulando localmente…'; }
           render();
           const res = real ? await executarAcaoReal(etapa.acao,{...ctx,osDados},{osDados},empresa,obra) : state.apiCore.executarSimulacaoOmie(etapa.acao, { ...ctx, osDados }, state.apiEstado);
           if (!real) { state.apiEstado = res.estado; writeSimStateMem(state.companyId, state.apiEstado); }
-          if (ui) { ui.status = 'concluida'; ui.detalhe = res.mensagem || 'Concluída.'; }
+          if (ui) { ui.status = 'concluida'; ui.detalhe = res.mensagem || (real ? 'Confirmada pelo Aplicativo Teste OMIE.' : 'Simulada (nenhum dado enviado).'); }
           render();
           return res;
         },
@@ -1733,19 +1739,19 @@
       if (!fluxo.ok) {
         const uiErr = etapasUi.find(x => x.id === fluxo.etapaFalha?.id);
         if (uiErr) { uiErr.status = 'erro'; uiErr.detalhe = fluxo.erro; }
-        state.syncProgresso = { ativo: false, parcial: fluxo.parcial, etapas: etapasUi, concluidas: fluxo.concluidas };
+        state.syncProgresso = { ativo: false, parcial: fluxo.parcial, modoSimulado: !real, etapas: etapasUi, concluidas: fluxo.concluidas };
         state.processo = { ativo: false, etapa: `Falha na etapa: ${fluxo.etapaFalha?.label || ''}`, erro: fluxo.erro, retryFn: () => executarSyncObraCompleta(true) };
         setFeedback(fluxo.erro, true);
       } else if (real && (pendencias.size || retidos)) {
-        state.syncProgresso = { ativo:false, parcial:true, etapas:etapasUi, concluidas:fluxo.concluidas };
+        state.syncProgresso = { ativo:false, parcial:true, modoSimulado: false, etapas:etapasUi, concluidas:fluxo.concluidas };
         state.processo=null;
         state.confirmacao=null;
-        setFeedback('Sincronização parcial. '+fluxo.concluidas.length+' de '+etapasDef.length+' etapas concluídas. '+(retidos ? retidos+' itens aguardam NCM. ' : '')+'Confira as pendências na tabela. Tetos e níveis adicionais não enviados.');
+        setFeedback('Sincronização parcial no Aplicativo Teste OMIE. '+fluxo.concluidas.length+' de '+etapasDef.length+' etapas concluídas. '+(retidos ? retidos+' itens aguardam NCM. ' : '')+'Confira as pendências na tabela. Tetos e níveis adicionais não enviados.');
       } else {
-        state.syncProgresso = { ativo: false, parcial: false, etapas: etapasUi, concluidas: fluxo.concluidas };
+        state.syncProgresso = { ativo: false, parcial: false, modoSimulado: !real, etapas: etapasUi, concluidas: fluxo.concluidas };
         state.processo = null;
-        const msgOk = real ? 'Etapas da integração concluídas no OMIE de demonstração. Tetos e níveis adicionais não foram enviados.' : 'Sincronização da obra concluída nas 6 etapas (modo simulado — nenhum documento fiscal emitido).';
-        state.confirmacao = { titulo: 'Sincronização da obra confirmada', detalhe: msgOk, timestamp: new Date().toISOString() };
+        const msgOk = real ? 'Etapas da integração confirmadas no Aplicativo Teste do OMIE. Tetos e níveis adicionais não foram enviados.' : 'Simulação concluída nas 6 etapas (modo simulado — nenhum dado foi enviado ao OMIE nem documento fiscal emitido).';
+        state.confirmacao = { titulo: real ? 'Envio real ao Aplicativo Teste do OMIE confirmado' : 'Simulação concluída (nenhum dado enviado ao OMIE)', detalhe: msgOk, timestamp: new Date().toISOString() };
         setFeedback(msgOk);
       }
     } catch(err) {
