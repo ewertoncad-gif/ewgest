@@ -25,7 +25,7 @@
     return corePromise;
   };
   const loadApiCore = () => {
-    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261222b');
+    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261222c');
     return apiCorePromise;
   };
 
@@ -282,9 +282,10 @@
     };
 
     const [
-      esquadrias, faturamentos, despesas, romaneios, fornecedores, locais, revisoes,
+      niveisOrcamento, esquadrias, faturamentos, despesas, romaneios, fornecedores, locais, revisoes,
       materiaisObra, perfis, acessorios, variacoes, comprasSolicitacoes, comprasPedidos, estoqueMovimentos,
     ] = await Promise.all([
+      temPermissao('financeiro.consultar') ? safeGet('ew_obra_orcamento_niveis',{select:'nivel_nome,categoria_base,faturar,valor,empresa_faturamento_nome',empresa_id:eqEmp,obra_id:eqObra,order:'linha.asc'}) : null,
       safeGet('esquadrias', { select: 'id,codigo,descricao,localizacao,largura_mm,altura_mm,quantidade,qtd_liberada,qtd_fabricada', empresa_id: eqEmp, obra_id: eqObra, limit: '2000' }),
       safeGet('ew_obra_faturamentos', { select: '*', empresa_id: eqEmp, obra_id: eqObra, order: 'criado_em.desc', limit: '1000' }),
       safeGet('ew_obra_despesas', { select: '*', empresa_id: eqEmp, obra_id: eqObra, order: 'criado_em.desc', limit: '1000' }),
@@ -314,6 +315,7 @@
     ]);
 
     return {
+      niveisOrcamento,
       esquadrias,
       faturamentos,
       faturamentoItens,
@@ -498,6 +500,22 @@
     state.apiEstado = readSimStateMem(companyId);
   }
 
+  function resumoFinanceiroOmie() {
+    const itens=state.obraData?.niveisOrcamento;
+    if (!itens || !temPermissao('financeiro.consultar')) return '';
+    if (!itens.length || itens.some(x=>typeof x.faturar!=='boolean'||x.valor==null||!Number.isFinite(Number(x.valor)))) return '<p class="hint">Orçamento por categoria indisponível. Consulte o financeiro da obra.</p>';
+    const moeda=centavos=>(centavos/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+    const total=lista=>lista.reduce((n,x)=>n+Math.round(Number(x.valor)*100),0);
+    const grupo=(faturar,titulo)=>{
+      const linhas=itens.filter(x=>x.faturar===faturar);
+      return `<section style="padding:14px;border:1px solid #dbe5ec;border-radius:12px">
+        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;color:#123c54"><b>${titulo}</b><b>${moeda(total(linhas))}</b></div>
+        ${linhas.map(x=>`<div style="display:flex;justify-content:space-between;gap:8px;align-items:start;flex-wrap:wrap;border-top:1px solid #e3ebf1;padding-top:8px;margin-top:8px"><div>${esc(x.nivel_nome)}<div class="hint">${esc(x.empresa_faturamento_nome||'Empresa a definir')}${faturar && !['fabricacao','instalacao'].includes(x.categoria_base)?' · Fora do envio automático, requer composição e vínculo próprios':''}</div></div><strong>${moeda(total([x]))}</strong></div>`).join('')}
+      </section>`;
+    };
+    return `<div style="margin:14px 0"><strong>Orçamento da obra · ${moeda(total(itens))}</strong><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:12px;margin:10px 0">${grupo(true,'Faturável')}${grupo(false,'Tetos de gastos')}</div><p class="hint">Valores previstos no EWGEST. Os tetos não geram pedidos, despesas nem cobranças no OMIE.</p></div>`;
+  }
+
   function renderTabApi(obraAtual, canSync, canCred) {
     canCred = canCred && OMIE_API_REAL_LIBERADA;
     const api = state.apiEstado || defaultApiEstado();
@@ -552,7 +570,7 @@
         </div>
         <div class="omieActions" style="margin-top:10px">
           <button id="omieBtnSyncObraCompleta" type="button" class="btn primary" ${!canSync || state.syncBusy ? 'disabled' : ''}>
-            ${envioReal ? 'Sincronizar obra completa via API' : 'Simular sincronização completa da obra (6 etapas)'}
+            ${envioReal ? 'Sincronizar etapas disponíveis' : 'Simular sincronização completa da obra (6 etapas)'}
           </button>
           ${prog?.parcial ? `<button id="omieBtnRetomarSyncObra" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Retomar etapas pendentes (sem duplicar)</button>` : ''}
           <button id="omieBtnConsultarRetorno" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Consultar retorno / faturamentos (OMIE → EWGEST)</button>
@@ -809,6 +827,7 @@
             </div>
           `;
         })() : ''}
+        ${state.tab==='api' ? resumoFinanceiroOmie() : ''}
         <details id="omieGeneralAdvanced" class="omieDisclosure" ${['cadastros','equivalencias','diagnostico'].includes(state.tab) ? 'open' : ''}>
           <summary>Dados da obra e opções avançadas</summary>
           <div class="omieActions">
@@ -1653,7 +1672,7 @@
       } else {
         state.syncProgresso = { ativo: false, parcial: false, etapas: etapasUi, concluidas: fluxo.concluidas };
         state.processo = null;
-        const msgOk = real ? 'Sincronização real confirmada pelo OMIE de demonstração nas 6 etapas (sem emissão fiscal).' : 'Sincronização da obra concluída nas 6 etapas (modo simulado — nenhum documento fiscal emitido).';
+        const msgOk = real ? 'Etapas da integração concluídas no OMIE de demonstração. Tetos e níveis adicionais não foram enviados.' : 'Sincronização da obra concluída nas 6 etapas (modo simulado — nenhum documento fiscal emitido).';
         state.confirmacao = { titulo: 'Sincronização da obra confirmada', detalhe: msgOk, timestamp: new Date().toISOString() };
         setFeedback(msgOk);
       }
