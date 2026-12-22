@@ -1,14 +1,15 @@
 # CONTINUIDADE_EWGEST.md — Estado Compartilhado do Projeto EWGEST
 
-> **Última atualização:** 21/12/2026
+> **Última atualização:** 22/12/2026
 > **Complementa** (sem substituir) `AGENTS.md`, `docs/HISTORICO_DESENVOLVIMENTO.md` e `docs/CONTINUIDADE_DESENVOLVIMENTO.md`.
 
 ---
 
 ## 1. Versão atual e identificação
 
-- **Versão da interface (`app.html`):** `v46.30.02` (branch `gemini/omie-pre-homologacao-fixes` → `main`)
-- **Base anterior na `main`:** `8bfeefa` (`v46.30.01`, PR #250)
+- **Versão da interface (`app.html`):** `v46.30.03` (branch `gemini/omie-tetos-vidros-ncm-sessao` → `main`)
+- **Base anterior na `main`:** `f12db44` (`v46.30.02`, PRs #251–#260)
+- **Homologação isolada (NÃO mesclar à `main`):** branch `homologacao/omie-teste` (`48b95c8`), publicada em `https://homologacao-omie-teste.ewgest.pages.dev/app.html` apontando exclusivamente para `ewgest-restauracao-teste` (`evvoqgkldmpesmyyivzt`).
 - **Estado consolidado dos PRs paralelos:**
   - **PR #240** (`gemini/fix-integridade-obra-reimportada`, commit `90ade80`): revisão técnica concluída, 35/35 checks aprovados, aguardando homologação SQL controlada em base de teste (sem aplicar em produção).
   - **PR #186** (`DRAFT` — bloqueio de segurança preservado) e trilha de homologação GVG (**PRs #190–#220**).
@@ -19,47 +20,43 @@
 - **Backend / Banco de Dados:** **Supabase** (PostgreSQL + Auth + RLS + RPCs `SECURITY DEFINER` + Edge Functions em `supabase/functions/`).
 - **Testes automatizados:** Node.js 22 + Playwright/Chromium (`scripts/test-*.mjs`) e PostgreSQL 17 descartável via GitHub Actions (`.github/workflows/*.yml`).
 - **Divisão de responsabilidades EWGEST × OMIE:**
-  - **EWGEST:** obras, esquadrias, tipologias, importação CEM, perfis/acessórios, necessidade de materiais, compras/recebimentos, estoque físico, transferências entre galpões, liberação/produção, expedição/romaneios, instalação, indicadores gerenciais, relatórios e custos operacionais.
+  - **EWGEST:** obras, esquadrias, tipologias, importação CEM, perfis/acessórios, vidros/insumos, necessidade de materiais, compras/recebimentos, estoque físico, transferências entre galpões, liberação/produção, expedição/romaneios, instalação, indicadores gerenciais, relatórios e tetos orçamentários operacionais.
   - **OMIE:** financeiro transacional oficial, documentos fiscais (NF-e/NFS-e), pagamentos e recebimentos financeiros.
 
-## 3. Funcionalidades e correções de pré-homologação (`v46.30.01` → `v46.30.02`)
+## 3. Evolução consolidada (`v46.30.02` → `v46.30.03`)
 
-1. **Bloqueios de pré-homologação do ChatGPT no PR #250 resolvidos (`v46.30.02`):**
-   - **Privilégio mínimo explícito para `service_role` (`database/proposals/20261221_integracao_omie_api_bidirecional.sql`):** concedidos `GRANT USAGE ON SCHEMA public` e `GRANT SELECT, INSERT, UPDATE` (sem `DELETE`/`TRUNCATE`) nas 5 tabelas OMIE usadas pela Edge Function, mantendo `REVOKE ALL` de `PUBLIC`, `anon` e `authenticated`. Validado em PostgreSQL 17 real executando como `SET LOCAL ROLE service_role`.
-   - **Rollback SQL corrigido (`database/rollback/20261221_rollback_integracao_omie_api_bidirecional.sql`):** assinatura de `ew_omie_adquirir_lock_distribuido` corrigida para 7 parâmetros (último `boolean`); testado ciclo completo de rollback + preservação de dados preexistentes + reaplicação limpa no PostgreSQL 17.
-   - **Dependências ausentes removidas (`supabase/functions/ewgest-omie/index.ts`):** removidas consultas às tabelas inexistentes `ew_omie_fornecedores_dados` e `ew_omie_obras_dados`; `sincronizar_clientes_fornecedores` usa exclusivamente `ew_fornecedores`, `obras` e dados voláteis opcionais da sessão no `body`, preservando a política de zero persistência de dados pessoais.
-   - **Isolamento, credenciais, OS integral e anti-duplicidade (`supabase/functions/ewgest-omie/index.ts` + `guards.mjs`):**
-     - Propriedade de `obra_id` validada na `empresa_id` antes de qualquer chamada externa ao OMIE (`403` em acesso cruzado).
-     - Respeita `connRow.ativo === false` (`403`).
-     - `validarSecretRefPorModo` exige `secret_ref` segregado de homologação/teste (`HOMOLOG`/`TESTE`/`HML`/`SANDBOX`) em modo `homologacao` (proibindo fallback global ou referência `PROD`), mantendo intacta a trava `OMIE_LIBERAR_PRODUCAO`.
-     - `calcularTotalCentavosOs` soma integralmente **todos** os itens de `ServicosPrestados` da OS.
-     - `ehAusenciaConfirmadaOmie` distingue ausência confirmada no OMIE de timeout/rede/HTTP 5xx/429/auth (abortando inclusão em falha transitória para evitar duplicidade).
-     - Reconciliação de OS, Projeto, Produto e Pedido de Venda preserva registros já existentes sem `Alterar*` implícito quando `permitir_atualizacao !== true`.
-     - `assertDbOk` verifica explicitamente erros de banco em todas as operações de leitura/escrita.
-2. **5 Modelos Oficiais Originais do OMIE preservados em `assets/omie-templates/` (`v46.30.01`):**
-   - `Omie_Clientes_Fornecedores_v1_5_19.xlsx`, `Omie_Servicos_v1_1_0.xlsx`, `Omie_Pedido_Venda_v1_3_9.xlsx` (multi-seção), `Omie_Ordens_Servico_v1_3_2.xlsx`, `Omie_Pedido_Compra_v1_1_3.xlsx` (multi-seção, somente pedidos aprovados).
-   - `Omie_Produtos_v1_9_9.xlsx` permanece pendente de carga manual (ou via API `/geral/produtos/`), sem inventar estrutura.
+1. **Integração de PRs #253–#260 na `main` (ChatGPT / colaborador):**
+   - Passthrough ZIP otimizado para carregamento manual de `Omie_Produtos_v1_9_9.xlsx` sem estourar memória (`test-omie-produtos-grande.mjs`).
+   - Proposta ACL de homologação (`database/proposals/20261221_omie_acl_homologacao.sql`), validação RLS da obra, preservação de rascunho de formulário na re-renderização, resumo `ew_obra_orcamento_niveis` na aba API e sincronização parcial por etapas com pendências detalhadas.
+2. **Tetos Orçamentários por Categoria, Vidros/Outros Insumos e NCM Opcional de Sessão (`v46.30.03`):**
+   - **Separação estrita Faturável × Tetos Orçamentários de Gastos (`assets/omie-xlsx.mjs` + `assets/omie-integracao.js`):**
+     - `montarTetosOrcamentariosObra(ctx)` consolida `ew_obra_orcamento_niveis` (com fallback automático para `ew_obra_orcamento`: `aluminio`, `acessorios`, `vidros`, `outros`, `fabricacao`, `instalacao`), calculando previsto, realizado e saldo disponível sem jamais misturar tetos de gastos com receitas faturáveis ou gerar Contas a Pagar.
+     - Resumo financeiro (`Faturável` vs `Tetos de gastos`) visível tanto na aba **Enviar diretamente ao OMIE** quanto na aba **Gerar planilha OMIE** (respeitando permissão `financeiro.consultar`).
+     - Planilha de apoio `10_EWGEST_Necessidades_Materiais_e_Compras.xlsx` preserva integralmente as abas `sheet1`..`sheet7` e adiciona `sheet8` (`Tetos_Orcamentarios_Obra`) e `sheet9` (`Vidros_e_Outros_Insumos`), além de documentar no `Resumo_Obra_Projeto` e no `00_LEIA_ME_ORDEM_IMPORTACAO.txt` a limitação oficial do OMIE (ausência de planilha/endpoint para tetos orçamentários por categoria).
+   - **NCM opcional em memória da sessão (`assets/omie-xlsx.mjs`, `assets/omie-integracao.js`, `docs/OMIE_NCM_E_TETOS_ORCAMENTARIOS.md`):**
+     - Sem transformar o EWGEST em sistema fiscal e sem inventar NCM genérico: adicionados os campos opcionais voláteis `ncm_esquadrias_sessao`, `ncm_perfis_sessao` e `ncm_acessorios_sessao` (8 dígitos validados pelo contador) na seção recolhível do formulário de conferência e na Planilha Complementar Simplificada.
+     - Prioridade mantida: NCM cadastrado no item/equivalência → NCM informado na sessão (`Confirmado na sessão`) → bloqueado (`Sem NCM confirmado`).
+   - **Documentação técnica oficial:** criado `docs/OMIE_NCM_E_TETOS_ORCAMENTARIOS.md` detalhando obrigatoriedade fiscal no OMIE, fluxo de NCM, prevenção de duplicidades e alternativa compatível para tetos orçamentários.
 
 ## 4. Restrições de segurança preservadas
 
-- Zero alterações em produção, zero emissão de documentos fiscais, `OMIE_API_REAL_LIBERADA = false`, `OMIE_LIBERAR_PRODUCAO` bloqueado, PR #186 e PR #240 intactos.
+- Zero alterações em produção, zero emissão de documentos fiscais, `OMIE_API_REAL_LIBERADA = false` na `main`, `OMIE_LIBERAR_PRODUCAO` bloqueado, zero persistência de dados sensíveis/NCM de sessão em banco ou WebStorage, PR #186 e PR #240 intactos.
+- CNPJ cadastral de teste da GVG (`48.284.233/0001-90`) utilizado exclusivamente em fixtures sintéticos de validação cadastral, sem emissão fiscal.
 
 ## 5. Migrações aplicadas e pendentes
 
 - **Aplicadas em produção:** nenhuma.
-- **Prontas para aplicação exclusiva em `ewgest-restauracao-teste` (após autorização):**
-  - `database/proposals/20261221_integracao_omie_equivalencias.sql` (rollback: `database/rollback/20261221_rollback_integracao_omie_equivalencias.sql`).
-  - `database/proposals/20261221_integracao_omie_api_bidirecional.sql` (rollback: `database/rollback/20261221_rollback_integracao_omie_api_bidirecional.sql`).
-  - `database/proposals/20261221_integridade_faturamento_obras_arquivadas.sql` (PR #240).
+- **Aplicadas em `ewgest-restauracao-teste` (homologação):**
+  - `20261221_integracao_omie_equivalencias.sql` e `20261221_integracao_omie_api_bidirecional.sql` + Edge Functions `ewgest-omie` e `ewgest-omie-consulta` + 3 Secrets OMIE de homologação.
+- **Pendentes de aplicação controlada em homologação (quando autorizado):**
+  - `database/proposals/20261221_omie_acl_homologacao.sql` (conforme roteiro de homologação) e `database/proposals/20261221_integridade_faturamento_obras_arquivadas.sql` (PR #240).
 
 ## 6. Testes executados e distinção Simulado/CI × OMIE Real
 
 - **Validado localmente e no GitHub Actions (Node 22 + Playwright/Chromium + PostgreSQL 17):**
-  - `scripts/test-omie-edge-guards.mjs` (segregação `secret_ref`, soma integral de OS, ausência vs timeout/5xx, `assertDbOk` e auditoria estática de `ewgest-omie/index.ts`).
-  - `scripts/test-omie-api-postgres.sql` (PostgreSQL 17 real: execução como `service_role` com `SELECT/INSERT/UPDATE/EXECUTE` aprovados e `DELETE` negado; rollback completo 7 params sem apagar dados preexistentes + reaplicação limpa).
-  - `scripts/test-omie-modelos-reais.mjs`, `scripts/test-omie-xlsx.mjs`, `scripts/test-omie-api-core.mjs`, `scripts/test-omie-pacote-browser.mjs`, `scripts/test-assets-integridade.mjs`, `scripts/test-regressoes.mjs`.
-- **Pendente no ambiente real autorizado (ChatGPT / `ewgest-restauracao-teste` + Aplicativo Teste OMIE):**
-  1. Aplicar `20261221_integracao_omie_equivalencias.sql` e `20261221_integracao_omie_api_bidirecional.sql` em `ewgest-restauracao-teste`.
-  2. Reimplantar `ewgest-omie` (incluindo `guards.mjs`) em `ewgest-restauracao-teste`.
-  3. Executar homologação real ponta a ponta contra o Aplicativo Teste do OMIE.
-
+  - `scripts/test-omie-tetos-ncm.mjs` (novo: tetos orçamentários via níveis e fallback `ew_obra_orcamento`, abas `Tetos_Orcamentarios_Obra` e `Vidros_e_Outros_Insumos`, NCM opcional de sessão vs cadastrado, CNPJ cadastral de teste `48.284.233/0001-90`).
+  - `scripts/test-omie-produtos-grande.mjs`, `scripts/test-omie-edge-guards.mjs`, `scripts/test-omie-modelos-reais.mjs`, `scripts/test-omie-xlsx.mjs`, `scripts/test-omie-api-core.mjs`, `scripts/test-omie-integracao-browser.mjs`, `scripts/test-omie-pacote-browser.mjs`, `scripts/test-omie-api-browser.mjs`, `scripts/test-omie-api-postgres.sql`, `scripts/test-assets-integridade.mjs`, `scripts/test-regressoes.mjs`.
+- **Pendente de validação real no Aplicativo Teste do OMIE (ambiente de homologação isolado):**
+  1. Atualizar a branch isolada `homologacao/omie-teste` (sem mesclar à `main`) caso deseje testar `v46.30.03` na prévia isolada `https://homologacao-omie-teste.ewgest.pages.dev/app.html`.
+  2. Executar teste real ponta a ponta com credenciais do Aplicativo Teste OMIE (cliente, projeto, produtos com NCM validado, pedido de venda e OS sem emissão fiscal) e conferir os registros no painel do OMIE.
+  3. Homologar a carga manual do arquivo oficial `Omie_Produtos_v1_9_9.xlsx` com NCMs validados pela contabilidade.

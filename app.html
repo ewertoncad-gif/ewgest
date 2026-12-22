@@ -878,7 +878,7 @@
     <div class="workspaceNavCaption workspaceNavCaptionSecond">CONFIGURAÇÕES</div>
     <button id="navCadastros" class="workspaceLink hidden" type="button"><span class="navSymbol">▤</span> Cadastros do sistema</button>
     <button id="navAccessLevels" class="workspaceLink hidden" type="button"><span class="navSymbol">⚙</span> Níveis de acesso</button>
-    <div class="workspaceNavFooter">EWGEST <strong>· v46.30.02</strong><small>Gestão em movimento</small></div>
+    <div class="workspaceNavFooter">EWGEST <strong>· v46.30.03</strong><small>Gestão em movimento</small></div>
   </aside>
   <main>
     <section id="startup" class="panel startup" role="status" aria-live="polite" aria-label="Preparando o EWGEST">
@@ -889,7 +889,7 @@
     </section>
     <section id="login" class="panel login hidden">
       <div id="homologBannerLogin" style="background:#fff7ed;border:1px solid #fb923c;color:#9a3412;padding:10px 12px;border-radius:10px;margin-bottom:12px;font-size:13px;line-height:1.45">
-        <strong>AMBIENTE DE HOMOLOGAÇÃO ISOLADO</strong><br>
+        <strong>AMBIENTE DE HOMOLOGAÇÃO ISOLADO (v46.30.03)</strong><br>
         Conectado exclusivamente ao Supabase <code>ewgest-restauracao-teste</code> (<code>evvoqgkldmpesmyyivzt</code>) e OMIE Aplicativo Teste.<br>
         Produção e emissão fiscal (NF-e/NFS-e) permanecem <strong>bloqueadas</strong>.
       </div>
@@ -909,7 +909,7 @@
         <button id="restoreSessionBtn" class="btn secondary full hidden" type="button" style="margin-top:10px">Tentar restaurar sessão sem informar senha</button>
         <div id="status" class="status" role="status" aria-live="polite">Página carregada. Preparando autenticação…</div>
         <div id="error" class="error" role="alert"></div>
-        <div class="build">EWGEST • v46.30.02</div>
+        <div class="build">EWGEST • v46.30.03</div>
       </form>
       <button id="installEwgest" class="btn secondary full" type="button">Instalar aplicativo</button>
       <p id="installHelp" class="hint" role="status" aria-live="polite" hidden></p>
@@ -2835,7 +2835,7 @@ window.addEventListener('DOMContentLoaded',()=>{
   const strip=document.createElement('div');
   strip.id='homologTopStrip';
   strip.style.cssText='background:#fff7ed;border:1px solid #fb923c;color:#9a3412;padding:8px 12px;border-radius:10px;margin-bottom:12px;font-size:12px;font-weight:600';
-  strip.textContent='HOMOLOGAÇÃO ISOLADA · Supabase ewgest-restauracao-teste (evvoqgkldmpesmyyivzt) · OMIE Aplicativo Teste · Produção e emissão fiscal bloqueadas';
+  strip.textContent='HOMOLOGAÇÃO ISOLADA (v46.30.03) · Supabase ewgest-restauracao-teste (evvoqgkldmpesmyyivzt) · OMIE Aplicativo Teste · Produção e emissão fiscal bloqueadas';
   dash.prepend(strip);
  }
 });
@@ -8946,6 +8946,11 @@ async function cemImportarSelecionados(){
 
 /* Financeiro: separar limites de custo de receitas, com vinculação explícita a documentos. */
 let finState=null,finXmlDoc=null,finCostOpId=null,finBillingOpId=null;
+function avisoTetoDaObra(saldo,teto){
+ const centavos=Math.round(saldo*100);
+ if(!Number.isFinite(centavos)||centavos>0||(!centavos&&!teto))return '';
+ return centavos===0?'Teto atingido.':'Teto ultrapassado em '+finMoney(-centavos/100)+'.';
+}
 const finCategories=[
  ['aluminio','Alumínio','custo'],['acessorios','Acessórios','custo'],
  ['vidros','Vidros','custo'],['outros','Outros insumos','custo'],
@@ -9217,7 +9222,8 @@ function finRenderResumo(){
    const custoPendente=tipo==='custo'&&(transferenciasPendentes.get(k)||0)>0;
    const ajuste=tipo==='custo'?(ajustesTransferencias.get(k)||0):0;
    const resto=Math.round((total-real-ajuste-comprometidoCategoria)*100)/100;
-   return '<tr><td>'+label+'</td><td>'+(tipo==='custo'?'Gasto':'Faturamento')+
+   const avisoLimite=tipo==='custo'&&!custoPendente&&!pendente?avisoTetoDaObra(resto,total):'';
+   return '<tr><td>'+label+(avisoLimite?'<div role="status" style="color:'+(resto<0?'#992a23':'#895000')+';font-weight:700">'+avisoLimite+'</div>':'')+'</td><td>'+(tipo==='custo'?'Gasto':'Faturamento')+
    '</td><td align="right">'+finMoney(total)+'</td><td align="right">'+finMoney(real)+
    '</td><td align="right">'+(tipo==='custo'&&temApropriacao?finMoney(ajuste):'—')+'</td><td align="right">'+(tipo==='custo'?finMoney(comprometidoCategoria):'—')+'</td><td align="right">'+(tipo==='custo'?finMoney(pendente):'—')+'</td><td align="right"'+(!pendente&&!custoPendente&&resto<0?' class="finNegative"':'')+'>'+(custoPendente?'Custo de transferência pendente':pendente?'Em conferência':finMoney(resto))+'</td></tr>';
  }).join('')+'</tbody></table></div>'+
@@ -9302,7 +9308,7 @@ async function finRevisarNota(id,acao){
   const custoAtual=Number(custo?.realizado_centavos||0)/100+Number(custo?.comprometido_pendente_centavos||0)/100;
   const sobra=Number(finState.orcamento[d.categoria])-custoAtual-Number(d.valor);
   if(!window.confirm('Aprovar a nota '+d.numero_documento+' no valor de '+finMoney(d.valor)+
-    ' para esta obra?'+(Number(custo?.transferencias_custo_pendentes||0)>0?'\nAtenção: existem transferências com custo pendente; o saldo definitivo não está disponível.':sobra<0?'\nAtenção: ultrapassará o teto em '+finMoney(-sobra)+'.':'')+
+    ' para esta obra?'+(Number(custo?.transferencias_custo_pendentes||0)>0?'\nAtenção: existem transferências com custo pendente; o saldo definitivo não está disponível.':'\n'+avisoTetoDaObra(sobra,Number(finState.orcamento[d.categoria])))+
     '\n\nSe a nota puder pertencer a um pedido, o saldo ficará em conferência até a conciliação. Os preços dos itens vinculados serão registrados no histórico real dos materiais.'))return;
  }
  const btn=panel.querySelector('[data-fin-'+(acao==='aprovar'?'approve':'reject')+']');
@@ -9969,10 +9975,9 @@ async function finRegistrarCusto(event){
  const custo=finState.compromissos.find(x=>x.categoria===cat);
  const diff=Number(finState.orcamento[cat])-Number(custo?.realizado_centavos||0)/100-Number(custo?.comprometido_pendente_centavos||0)/100-val;
  if(Number(custo?.transferencias_custo_pendentes||0)>0&&!window.confirm('Há transferências com custo pendente nesta categoria. O saldo definitivo não está disponível. Deseja registrar a despesa?'))return;
- if(!Number(custo?.transferencias_custo_pendentes||0)&&diff<0&&!window.confirm('Esta despesa ultrapassará o teto previsto de '+finMoney(finState.orcamento[cat])+
-  '. A nota será conferida com os pedidos e, se avulsa, poderá deixar o saldo negativo. Deseja registrar mesmo assim?'))return;
+ const avisoTeto=Number(custo?.transferencias_custo_pendentes||0)>0?'':avisoTetoDaObra(diff,Number(finState.orcamento[cat]));
  if(!window.confirm('Registrar '+finMoney(val)+' de gastos em '+finCategories.find(x=>x[0]===cat)?.[1]+
-   ' para esta obra? O saldo físico do estoque não será alterado.'))return;
+   ' para esta obra? O saldo físico do estoque não será alterado.'+(avisoTeto?'\n'+avisoTeto:'')))return;
  finCostOpId ||= crypto.randomUUID();btn.disabled=true;
  node('finCostMessage').textContent='Registrando despesa e histórico de preços…';
  try{
@@ -12470,6 +12475,6 @@ restaurarSessaoSalva().catch(e=>{
 <script src="/assets/cadastro-obras.js?v=20261125a"></script>
 <script defer src="/pwa-install.js?v=25"></script>
 <script src="/assets/cem-catalogo.js?v=20261220"></script>
-<script src="/assets/omie-integracao.js?v=20261221h1"></script>
+<script src="/assets/omie-integracao.js?v=20261222h2"></script>
 </body>
 </html>

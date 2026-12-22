@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../app.html',import.meta.url),'utf8');
+const avisoStart=source.indexOf('function avisoTetoDaObra(');
+const avisoEnd=source.indexOf('\nconst finCategories=',avisoStart);
 const start=source.indexOf('function finRenderResumo(){');
 const end=source.indexOf('\nfunction finRenderClassificacaoFiscal(',start);
-assert.ok(start>=0&&end>start);
-const render=new Function('finState','node','finMoney','finCategories','finRenderClassificacaoFiscal','escapeHTML',source.slice(start,end)+';finRenderResumo();');
+assert.ok(avisoStart>=0&&avisoEnd>avisoStart&&start>=0&&end>start);
+const render=new Function('finState','node','finMoney','finCategories','finRenderClassificacaoFiscal','escapeHTML',source.slice(avisoStart,avisoEnd)+'\n'+source.slice(start,end)+';finRenderResumo();');
 function verificar(d,restante,total){
  const nodes={};
  const node=id=>nodes[id]??={innerHTML:'',insertAdjacentHTML(_,html){this.innerHTML+=html}};

@@ -14,7 +14,7 @@ import {
   montarMateriaisNecessariosObra,
   normalizarDocumento,
   normalizarTexto,
-} from './omie-xlsx.mjs?v=20261221l';
+} from './omie-xlsx.mjs?v=20261222h2';
 
 export const OMIE_API_BASE = 'https://app.omie.com.br/api/v1';
 
@@ -846,7 +846,17 @@ export function buildPayloadPedidoVendaOmie(ctx = {}, vinculoCliente = null, vin
   const obra = ctx?.obra || {};
   const obraDados = ctx?.obraDados || {};
   const configEmpresa = ctx?.configEmpresa || {};
-  const linhasPv = montarLinhasOmie('pedido_venda', ctx);
+  const linhasPv = montarLinhasOmie('pedido_venda', {...ctx, detalharQuantidadesApi:true}).flatMap(row => {
+    if (row.pecasApi == null) return [row];
+    const n=row.pecasApi, total=row.totalCentavosApi;
+    if (!Number.isSafeInteger(n) || n<1 || !Number.isSafeInteger(total) || total<n) {
+      throw Error('Confira quantidade e preço de fabricação de '+row.produto+' antes do envio.');
+    }
+    // Distribui os centavos restantes sem trocar a quantidade contratada por um lote.
+    const base=Math.floor(total/n), resto=total%n;
+    const linha=(quantidade,centavos)=>({...row,quantidade,preco_unitario:centavos/100});
+    return resto ? [linha(n-resto,base),linha(resto,base+1)] : [linha(n,base)];
+  });
   if (!linhasPv.length) {
     throw Error('Nenhuma esquadria ou faturamento de fabricação encontrado para gerar Pedido de Venda.');
   }
@@ -857,7 +867,7 @@ export function buildPayloadPedidoVendaOmie(ctx = {}, vinculoCliente = null, vin
     },
     produto: {
       codigo: String(row.produto || `ESQ-${idx + 1}`).slice(0, 60),
-      descricao: String(row.observacoes || row.produto || 'Esquadria de alumínio').slice(0, 120),
+      descricao: String(row.descricaoApi || row.observacoes_item || row.observacoes || row.produto || 'Esquadria de alumínio').slice(0, 120),
       unidade: String(row.unidade || configEmpresa.unidade_padrao || 'UN').toUpperCase().slice(0, 6),
       quantidade: Number(row.quantidade || 1),
       valor_unitario: arredondar2(row.preco_unitario || 0),
