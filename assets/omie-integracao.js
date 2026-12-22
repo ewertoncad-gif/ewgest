@@ -18,7 +18,7 @@
   let corePromise = null;
   let apiCorePromise = null;
   const loadCore = () => {
-    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261221m');
+    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261221p');
     return corePromise;
   };
   const loadApiCore = () => {
