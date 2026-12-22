@@ -109,9 +109,10 @@ try {
 
   // 2. Abrir aba API Direta OMIE e executar todo o roteiro de demonstração
   await page.click('[data-omie-tab="api"]');
-  assert.equal(await page.locator('#omieBtnTestarConexao').isVisible(), false);
+  assert.equal(await page.locator('#omieBtnTestarConexao').isVisible(), true);
+  assert.equal(await page.locator('#omieBtnCadCliente').isVisible(), false);
   await page.click('#omieApiAdvanced > summary');
-  await page.waitForSelector('#omieBtnTestarConexao');
+  await page.waitForSelector('#omieBtnCadCliente');
 
   await page.click('#omieBtnTestarConexao');
   await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('Conexão simulada validada'));
