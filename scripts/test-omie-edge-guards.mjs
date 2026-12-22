@@ -96,3 +96,7 @@ assert.ok(edgeSrc.includes('ew_omie_adquirir_lock_distribuido'), 'Edge Function 
 assert.ok(edgeSrc.includes('OMIE_LIBERAR_PRODUCAO'), 'Trava OMIE_LIBERAR_PRODUCAO deve permanecer intacta');
 
 console.log('OK: test-omie-edge-guards — segregação secret_ref, soma integral de OS, ausência vs timeout, assertDbOk e auditoria estática validados!');
+
+// Acesso à obra e fornecedores usa JWT autenticado e RLS; não exige acesso administrativo global.
+assert.ok(!/admin\s*\.from\(['"](?:obras|ew_fornecedores)['"]\)/.test(edgeSrc), 'Tabelas de negócio devem usar cliente scoped, sem grants globais ao service_role');
+assert.ok(/scoped\s*\.from\('obras'\)/.test(edgeSrc), 'Validação de obra deve respeitar RLS do usuário');
