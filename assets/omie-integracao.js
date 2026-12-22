@@ -10,7 +10,10 @@
   'use strict';
 
   // Publicação de demonstração: ativar conexão real exige nova revisão e homologação.
-  const OMIE_API_REAL_LIBERADA = false;
+  const OMIE_API_REAL_LIBERADA = false; // Produção OMIE continua bloqueada.
+  const OMIE_DEMO_ENVIO_DISPONIVEL = true;
+  const obraTreinamento = () => String(contextoAtual().obra?.codigo || '').trim().toUpperCase() === 'TESTE-TREINAMENTO';
+  const usaApiReal = () => state.demoAutorizada && state.edgeDisponivel && state.apiEstado.conexao.modo_operacao === 'homologacao' && state.apiEstado.conexao.permitir_escrita_omie === true;
   const el = id => document.getElementById(id);
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const money = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -167,7 +170,7 @@
   }
 
   async function omieEdgeCall(payload) {
-    if (!OMIE_API_REAL_LIBERADA) throw Error('API real OMIE bloqueada nesta publicação de demonstração.');
+    if (!OMIE_DEMO_ENVIO_DISPONIVEL || (payload.acao !== 'status' && !state.demoAutorizada)) throw Error('Acesso ao OMIE de demonstração não autorizado.');
     await ensureSession();
     if (typeof request === 'function' && typeof API_BASE === 'undefined') {
       return request('/functions/v1/ewgest-omie', { method: 'POST', token: session.access_token, body: payload, timeoutMs: 30000 });
@@ -207,6 +210,8 @@
     spreadsheetAdvanced: false,
     backendDisponivel: false,
     edgeDisponivel: false,
+    demoAutorizada: false,
+    demoAtivadaNesteAcesso: false,
     carregando: false,
     syncBusy: false,
     exportBusy: false,
@@ -395,6 +400,7 @@
   }
 
   function setFeedback(msg, isError = false) {
+    state.feedback = {msg, isError};
     const box = el('omieFeedback');
     if (!box) return;
     box.textContent = msg || '';
@@ -445,15 +451,19 @@
   }
 
   async function carregarStatusApi(companyId, obraId) {
-    if (!OMIE_API_REAL_LIBERADA) {
+    if (!OMIE_DEMO_ENVIO_DISPONIVEL || !state.backendDisponivel) {
+      state.demoAutorizada = false;
       state.edgeDisponivel = false;
       state.apiEstado = readSimStateMem(companyId);
       return;
     }
     try {
       const res = await omieEdgeCall({ acao: 'status', empresa_id: companyId, obra_id: obraId || null });
-      if (res && res.conexao) {
+      if (companyId !== state.companyId || obraId !== state.obraId) return;
+      if (res && res.conexao && res.demo_autorizada === true) {
+        state.demoAutorizada = true;
         state.edgeDisponivel = true;
+        if (res.conexao.modo_operacao === 'homologacao' && res.conexao.permitir_escrita_omie === true) state.demoAtivadaNesteAcesso = true;
         state.apiEstado = {
           conexao: { ...defaultApiEstado().conexao, ...res.conexao },
           vinculos: Array.isArray(res.vinculos) ? res.vinculos : [],
@@ -466,6 +476,8 @@
     } catch {
       // Edge Function ainda não publicada → modo demonstração segura em memória
     }
+    if (companyId !== state.companyId || obraId !== state.obraId) return;
+    state.demoAutorizada = false;
     state.edgeDisponivel = false;
     state.apiEstado = readSimStateMem(companyId);
   }
@@ -485,7 +497,10 @@
     const vinculosObra = (api.vinculos || []).filter(v => !v.ewgest_id || v.ewgest_id === obraAtual.id || v.entidade === 'fornecedor');
     const totalInst = (state.obraData?.precificacaoItens || []).reduce((acc, p) => acc + Number(p.instalacao_centavos || 0), 0) / 100;
     const valorSugeridoOs = Number(state.obraDados.os_valor_unitario || 0) || totalInst;
-    const envioReal = OMIE_API_REAL_LIBERADA && state.edgeDisponivel && modo !== 'simulado';
+    const envioReal = usaApiReal();
+    const demoDisponivel = state.demoAutorizada && obraTreinamento();
+    if (envioReal && !obraTreinamento()) canSync = false;
+    if (state.demoAtivadaNesteAcesso && !envioReal) canSync = false;
 
     const prog = state.syncProgresso;
     const progHtml = prog?.etapas?.length ? `
@@ -511,9 +526,11 @@
       <div class="panel" id="omieApiFluxoObraPanel">
         <div class="omieConnStrip">
           <div>
-            <strong>${envioReal ? 'Envio direto ao OMIE' : 'Envio direto — demonstração / homologação simulada'}</strong>
-            <p class="hint">${envioReal ? 'Sincroniza a obra etapa por etapa com prevenção de duplicidade no servidor (sem emitir NF-e/NFS-e).' : 'Consulta real disponível. O envio de dados está em modo simulado até liberação da Edge Function em homologação.'}</p>
+            <strong>${envioReal ? 'Envio real ao OMIE de demonstração (sem emissão fiscal)' : 'Envio direto — demonstração / homologação simulada'}</strong>
+            <p class="hint">${envioReal ? 'Sincroniza a obra etapa por etapa com prevenção de duplicidade no servidor (sem emitir NF-e/NFS-e).' : 'Consulta real disponível. O envio permanece simulado até ativar expressamente a conexão de demonstração.'}</p>
           </div>
+          ${demoDisponivel && !envioReal ? `<button id="omieBtnAtivarDemo" type="button" class="btn primary" ${state.syncBusy ? 'disabled' : ''}>Ativar envio real ao OMIE de demonstração</button>` : ''}
+          ${envioReal && demoDisponivel ? `<button id="omieBtnDesativarDemo" type="button" class="btn secondary" ${state.syncBusy ? 'disabled' : ''}>Desativar envio real</button>` : ''}
           ${podeConsultarDemoReal() ? `<button id="omieBtnConsultaReal" type="button" class="btn secondary" ${state.syncBusy ? 'disabled' : ''}>Consultar OMIE real (demonstração)</button>` : ''}
         </div>
         <div class="omieActions" style="margin-top:10px">
@@ -525,9 +542,9 @@
         </div>
         ${progHtml}
         <details id="omieApiAdvanced" class="omieDisclosure" ${state.apiAdvanced ? 'open' : ''}>
-          <summary>Operações individuais e teste simulado</summary>
+          <summary>${envioReal ? 'Operações individuais (envio real à demonstração)' : 'Operações individuais e teste simulado'}</summary>
           <p class="hint">${esc(modoLabel)} · ${esc(conn.ultimo_teste_mensagem || '')}. Sem emissão fiscal ou movimentação financeira.</p>
-          <button id="omieBtnTestarConexao" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Testar conexão simulada OMIE</button>
+          <button id="omieBtnTestarConexao" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>${envioReal ? 'Testar conexão real OMIE' : 'Testar conexão simulada OMIE'}</button>
         <div class="omieApiActions">
           <div class="omieActionCard">
             <div>
@@ -577,16 +594,17 @@
 
       <form id="omieOsForm" class="panel">
         <h3>Ordem de serviço da obra</h3>
-        <p class="hint">Revise o serviço e o valor. O envio não fatura nem emite nota fiscal.</p>
+        <p class="hint">Revise o serviço e o valor. O envio não fatura nem emite nota fiscal.</p>${envioReal ? '<p class="hint">Use somente cliente fictício/de demonstração e códigos cadastrados nesse aplicativo OMIE.</p>' : ''}
         <div class="omieGrid2">
-          ${!state.obraDados.cliente_cnpj_cpf ? '<div><label for="omieApiDoc">CNPJ / CPF do cliente *</label><input id="omieApiDoc" name="cliente_cnpj_cpf" required autocomplete="off" inputmode="numeric"></div>' : ''}
-          ${!String(state.obraDados.cliente_razao_social || obraAtual.cliente || '').trim() ? '<div><label for="omieApiCliente">Nome / razão social *</label><input id="omieApiCliente" name="cliente_razao_social" required></div>' : ''}
+          ${envioReal || !state.obraDados.cliente_cnpj_cpf ? '<div><label for="omieApiDoc">CNPJ / CPF do cliente *</label><input id="omieApiDoc" name="cliente_cnpj_cpf" required autocomplete="off" inputmode="numeric"></div>' : ''}
+          ${envioReal || !String(state.obraDados.cliente_razao_social || obraAtual.cliente || '').trim() ? '<div><label for="omieApiCliente">Nome / razão social *</label><input id="omieApiCliente" name="cliente_razao_social" required></div>' : ''}
           <div><label>Referência única da OS *</label><input name="referencia" required value="${esc(`OS-${obraAtual.codigo || obraAtual.id.slice(0, 6)}-01`)}" ${canSync ? '' : 'disabled'}></div>
           <div><label>Descrição do serviço *</label><input name="descricao" required value="${esc(`Instalação técnica de esquadrias — Obra ${obraAtual.nome}`)}" ${canSync ? '' : 'disabled'}></div>
           <div><label>Quantidade *</label><input name="quantidade" type="number" step="0.01" min="0.01" required value="1" ${canSync ? '' : 'disabled'}></div>
           <div><label>Valor unitário (R$) *</label><input name="valor_unitario" type="number" step="0.01" min="0.01" required value="${esc(valorSugeridoOs > 0 ? valorSugeridoOs.toFixed(2) : '')}" ${canSync ? '' : 'disabled'}></div>
           <div><label>Previsão</label><input name="data_previsao" type="date" value="${esc(obraAtual.prazo_previsto || new Date().toISOString().slice(0, 10))}" ${canSync ? '' : 'disabled'}></div>
-          <div><label>Código Serviço OMIE (opcional)</label><input name="codigo_servico_omie" placeholder="nCodServico" ${canSync ? '' : 'disabled'}></div>
+          <div><label>Código Serviço OMIE ${envioReal ? '*' : '(opcional)'}</label><input name="codigo_servico_omie" placeholder="nCodServico" ${envioReal ? 'required inputmode="numeric"' : ''} ${canSync ? '' : 'disabled'}></div>
+          ${envioReal ? `<div><label>Categoria de serviço OMIE *</label><input name="codigo_categoria" required value="${esc(state.configEmpresa?.categoria_servico_padrao || '')}"></div><div><label>Código conta corrente OMIE *</label><input name="codigo_conta_corrente" required inputmode="numeric"></div>` : ''}
         </div>
         <div class="omieActions" style="margin-top:10px">
           <button id="omieBtnEnviarOS" type="submit" class="btn primary" ${!canSync || state.syncBusy ? 'disabled' : ''}>${envioReal ? 'Enviar ao OMIE' : 'Simular envio ao OMIE'}</button>
@@ -727,7 +745,7 @@
         <div class="omieHeaderBar">
           <div>
             <label for="omieObraSelect">Obra</label>
-            <select id="omieObraSelect">
+            <select id="omieObraSelect" ${state.syncBusy ? 'disabled' : ''}>
               <option value="">— Selecione uma obra —</option>
               ${obras.map(w => `<option value="${esc(w.id)}" ${w.id === state.obraId ? 'selected' : ''}>${esc(w.codigo ? `${w.codigo} · ${w.nome}` : w.nome)}${w.cliente ? ` (${esc(w.cliente)})` : ''}</option>`).join('')}
             </select>
@@ -786,7 +804,10 @@
       if (typeof fn === 'function') void fn();
     });
     el('omieObraSelect')?.addEventListener('change', e => {
+      if (state.syncBusy) return;
       state.obraId = e.target.value;
+      state.syncProgresso = null;
+      state.feedback = null;
       state.tab = null;
       state.etapaValidada = false;
       state.confirmacao = null;
@@ -812,6 +833,7 @@
     });
 
     bindTabEvents();
+    if (state.feedback) setFeedback(state.feedback.msg,state.feedback.isError);
     bindFormatadoresBR();
     organizarCamposPendentes();
   }
@@ -1316,24 +1338,99 @@
     }
   }
 
+  async function ativarEnvioDemo(ativar = true) {
+    if (!state.demoAutorizada || !obraTreinamento() || !podeConfigurarCredenciais() || state.syncBusy) return;
+    const empresa = state.companyId, obra = state.obraId;
+    state.syncBusy = true;
+    state.syncProgresso = null;
+    render();
+    try {
+      const base = {empresa_id: empresa, obra_id: obra};
+      const req = await omieEdgeCall({...base, acao:'salvar_conexao', modo_operacao: ativar ? 'homologacao' : 'simulado', auth_tipo:'supabase_secret', secret_ref:'GVG_HOMOLOG', permitir_escrita_omie:ativar});
+      if (req?.ok !== true) throw Error(req?.error || 'Conexão não salva.');
+      state.demoAtivadaNesteAcesso = ativar;
+      if (ativar) {
+        const teste = await omieEdgeCall({...base, acao:'testar_conexao'});
+        if (teste?.ok !== true || teste.simulado === true) throw Error(teste?.error || 'Conexão real não confirmada.');
+      }
+      await carregarStatusApi(empresa, obra);
+      if (ativar && (!usaApiReal() || !state.apiEstado.conexao.ultimo_teste_ok)) throw Error('Conexão real não confirmada pelo servidor.');
+      setFeedback(ativar ? 'Envio real ativado apenas para TESTE-TREINAMENTO no OMIE de demonstração. Nenhum documento enviado ainda.' : 'Envio real desativado.');
+    } catch (err) {
+      await carregarStatusApi(empresa, obra);
+      setFeedback(err.message || String(err), true);
+    } finally {
+      state.syncBusy = false;
+      render();
+    }
+  }
+
+  async function executarAcaoReal(acao, ctx, extra = {}, empresa = state.companyId, obra = state.obraId) {
+    if (!usaApiReal() || !obraTreinamento() || !podeSincronizar() || empresa !== state.companyId || obra !== state.obraId || ctx.obra.id !== obra || currentCompany?.id !== empresa) {
+      throw Error('Envio real interrompido: selecione a obra TESTE-TREINAMENTO na empresa autorizada.');
+    }
+    if (acao !== 'testar_conexao' && state.apiEstado.conexao.ultimo_teste_ok !== true) throw Error('Valide a conexão OMIE antes de enviar.');
+    const core = state.apiCore;
+    const base = {acao, empresa_id: empresa, obra_id: obra};
+    const enviar = async (dados = {}) => {
+      if (empresa !== state.companyId || obra !== state.obraId || currentCompany?.id !== empresa) throw Error('Empresa/obra alterada. Operação interrompida.');
+      const res = await omieEdgeCall({...base, operacao_id: crypto.randomUUID(), ...dados});
+      if (res?.ok !== true || res.simulado === true) throw Error(res?.error || 'OMIE não confirmou a operação real.');
+      return res;
+    };
+    const vinc = ent => state.apiEstado.vinculos.find(v => v.entidade === ent && v.ewgest_id === obra && Number(v.omie_id) > 0);
+    let res;
+    if (acao === 'cadastrar_cliente_obra') {
+      res = await enviar({payload: core.buildPayloadClienteOmie(ctx.obra, ctx.obraDados).param});
+      if (!Number(res.omie_id)) throw Error('O OMIE não retornou um identificador de cliente.');
+    } else if (acao === 'cadastrar_obra_projeto') {
+      const p = core.buildPayloadProjetoOmie(ctx.obra, ctx.obraDados, null);
+      res = await enviar({call:p.call,payload:p.param});
+      if (!Number(res.omie_id)) throw Error('OMIE não retornou o ID do projeto.');
+    } else if (acao === 'cadastrar_produtos_obra') {
+      const lote = core.prepararLoteProdutosObraOmie(ctx, []);
+      if (!lote.prontos.length) throw Error('Nenhum produto com NCM confirmado. Confirme o cadastro fiscal antes de enviar.');
+      let total = 0;
+      for (let i=0; i<lote.prontos.length; i+=5) {
+        const itens = lote.prontos.slice(i,i+5).map(p=>p.payload.param);
+        const r = await enviar({itens});
+        if (r.resultados?.length !== itens.length || r.resultados.some(x=>!Number(x.omie_id))) throw Error('O OMIE não confirmou todos os produtos do lote.');
+        total += itens.length;
+      }
+      res = {ok:true,mensagem: total+' produtos confirmados pelo OMIE; '+lote.pendentesNcm.length+' retidos sem NCM.'};
+    } else if (acao === 'enviar_pedido_venda') {
+      if (!vinc('cliente') || !vinc('projeto')) throw Error('Cadastre primeiro o cliente e o projeto da obra.');
+      const p = core.buildPayloadPedidoVendaOmie(ctx,vinc('cliente'),vinc('projeto'),null);
+      const lote = core.prepararLoteProdutosObraOmie(ctx, []);
+      const prontos = new Set(lote.prontos.map(x=>x.payload.param.codigo));
+      if (p.param.det.some(x=>!prontos.has(x.produto.codigo))) throw Error('Há esquadrias do pedido sem NCM confirmado. Não foi enviado.');
+      res = await enviar({call:p.call,payload:p.param});
+      if (!Number(res.omie_codigo_pedido)) throw Error('O OMIE não retornou um identificador de pedido.');
+    } else if (acao === 'enviar_ordem_servico') {
+      if (!vinc('cliente') || !vinc('projeto')) throw Error('Cadastre primeiro o cliente e o projeto da obra.');
+      const osDados = extra.osDados || ctx.osDados || {};
+      if (!(Number(osDados.codigo_servico_omie)>0) || !String(osDados.codigo_categoria || '').trim() || !(Number(osDados.codigo_conta_corrente)>0)) throw Error('Informe serviço, categoria e conta corrente do aplicativo OMIE de demonstração.');
+      const p = core.buildPayloadOrdemServicoOmie({obra:ctx.obra,obraDados:ctx.obraDados,configEmpresa:ctx.configEmpresa,clienteOmieId:vinc('cliente').omie_id,projetoOmieId:vinc('projeto').omie_id,osDados,vinculoExistente:null});
+      res = await enviar({call:p.call,payload:p.param});
+      if (!Number(res.omie_n_cod_os || res.omie_id || res.nCodOS)) throw Error('Confira o identificador da OS no retorno do OMIE.');
+    } else {
+      res = await enviar();
+    }
+    await carregarStatusApi(empresa, obra);
+    if (!state.edgeDisponivel) throw Error('OMIE respondeu, mas não foi possível conferir os vínculos no EWGEST. Confira o histórico antes de repetir.');
+    return res;
+  }
+
   async function executarAcaoApi(acao, extra = {}) {
     if (!podeSincronizar() || state.syncBusy || !state.apiCore) return;
+    const empresa=state.companyId, obra=state.obraId;
+    const ctx = {...contextoAtual(), osDados:extra.osDados};
+    if (usaApiReal()) ctx.obraDados = {cliente_cnpj_cpf:ctx.obraDados.cliente_cnpj_cpf,cliente_razao_social:ctx.obraDados.cliente_razao_social};
     state.syncBusy = true;
     render();
     try {
-      const conn = state.apiEstado?.conexao || defaultApiEstado().conexao;
-      const usarSimulacao = !OMIE_API_REAL_LIBERADA || !state.edgeDisponivel || conn.modo_operacao === 'simulado';
-      const obraAtual = obrasDisponiveis().find(w => w.id === state.obraId) || {};
-      const ctx = {
-        obra: obraAtual,
-        obraDados: state.obraDados,
-        configEmpresa: state.configEmpresa,
-        fornecedores: state.obraData?.fornecedores || [],
-        fornecedoresDados: state.fornecedoresDados,
-        osDados: extra.osDados,
-      };
-
-      if (usarSimulacao) {
+      if (state.demoAtivadaNesteAcesso && !usaApiReal()) throw Error('Conexão real indisponível: nenhuma simulação executada.');
+      if (!usaApiReal()) {
         const res = state.apiCore.executarSimulacaoOmie(acao, ctx, state.apiEstado);
         state.apiEstado = res.estado;
         writeSimStateMem(state.companyId, state.apiEstado);
@@ -1343,46 +1440,22 @@
         return;
       }
 
-      const opId = globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
-      const body = { acao, empresa_id: state.companyId, obra_id: state.obraId, operacao_id: opId };
 
-      if (acao === 'cadastrar_cliente_obra') {
-        const req = state.apiCore.buildPayloadClienteOmie(ctx.obra, ctx.obraDados);
-        body.payload = req.param;
-      } else if (acao === 'cadastrar_obra_projeto') {
-        const ja = state.apiEstado.vinculos.find(v => v.entidade === 'projeto' && v.ewgest_id === state.obraId);
-        const req = state.apiCore.buildPayloadProjetoOmie(ctx.obra, ctx.obraDados, ja || null);
-        body.call = req.call;
-        body.payload = req.param;
-      } else if (acao === 'enviar_ordem_servico') {
-        const cliVinc = state.apiEstado.vinculos.find(v => v.entidade === 'cliente' && v.ewgest_id === state.obraId);
-        const projVinc = state.apiEstado.vinculos.find(v => v.entidade === 'projeto' && v.ewgest_id === state.obraId);
-        const ref = extra.osDados?.referencia || `OS-${ctx.obra.codigo || String(ctx.obra.id || '').slice(0, 6)}-01`;
-        const codInt = state.apiCore.codigoIntegracao('ordem_servico', `${String(ctx.obra.id || '').slice(0, 8)}-${ref}`);
-        const ja = state.apiEstado.vinculos.find(v => v.entidade === 'ordem_servico' && v.codigo_integracao === codInt);
-        const req = state.apiCore.buildPayloadOrdemServicoOmie({
-          obra: ctx.obra,
-          obraDados: ctx.obraDados,
-          configEmpresa: ctx.configEmpresa,
-          clienteOmieId: cliVinc?.omie_id,
-          projetoOmieId: projVinc?.omie_id,
-          osDados: extra.osDados,
-          vinculoExistente: ja || null,
-        });
-        body.call = req.call;
-        body.payload = req.param;
+      let res;
+      if (acao === 'enviar_ordem_servico') {
+        if (!(Number(extra.osDados?.codigo_servico_omie)>0) || !String(extra.osDados?.codigo_categoria||'').trim() || !(Number(extra.osDados?.codigo_conta_corrente)>0)) throw Error('Preencha serviço, categoria e conta corrente OMIE.');
+        state.apiCore.buildPayloadClienteOmie(ctx.obra,ctx.obraDados);
+        for (const etapa of ['cadastrar_cliente_obra','cadastrar_obra_projeto','enviar_ordem_servico']) res = await executarAcaoReal(etapa,ctx,extra,empresa,obra);
+        state.apiDetails = true;
+      } else {
+        res = await executarAcaoReal(acao,ctx,extra,empresa,obra);
       }
-
-      const res = await omieEdgeCall(body);
-      await carregarStatusApi(state.companyId, state.obraId);
-      state.syncBusy = false;
-      render();
-      setFeedback(res?.mensagem || 'Sincronização OMIE concluída.');
+      setFeedback(res.mensagem || 'Operação confirmada pelo OMIE de demonstração.');
     } catch (err) {
+      setFeedback(state.apiCore.traduzirErroOmie(err), true);
+    } finally {
       state.syncBusy = false;
       render();
-      const friendly = state.apiCore ? state.apiCore.traduzirErroOmie(err) : (err.message || String(err));
-      setFeedback(friendly, true);
     }
   }
 
@@ -1464,6 +1537,23 @@
   async function executarSyncObraCompleta(retomar = false) {
     if (!podeSincronizar() || state.syncBusy || !state.apiCore) return;
     const ctx = contextoAtual();
+    const real = usaApiReal(), empresa=state.companyId, obra=state.obraId;
+    if (state.demoAtivadaNesteAcesso && !real) { setFeedback('Conexão real indisponível.',true); return; }
+    let osReal = null;
+    if (real) {
+      try {
+        if (!obraTreinamento()) throw Error('Envio real restrito à obra de treinamento.');
+        const form = el('omieOsForm');
+        if (!form?.reportValidity()) throw Error('Preencha os dados de demonstração na Ordem de Serviço abaixo.');
+        osReal = Object.fromEntries(new FormData(form).entries());
+        const patch = {cliente_cnpj_cpf:osReal.cliente_cnpj_cpf,cliente_razao_social:osReal.cliente_razao_social};
+        atualizarDadosSessaoEmMemoria(patch);
+        ctx.obraDados = {...patch};
+        state.apiCore.buildPayloadClienteOmie(ctx.obra,ctx.obraDados);
+        const lote = state.apiCore.prepararLoteProdutosObraOmie(ctx,[]);
+        if (!lote.prontos.length || lote.pendentesNcm.length) throw Error('Produtos sem NCM confirmado: '+lote.pendentesNcm.length+'. Envie a OS separadamente ou regularize os produtos.');
+      } catch (err) { setFeedback(err.message || String(err), true); return; }
+    }
     const etapasDef = [
       { id: 'cliente', label: '1. Cliente e Fornecedores (/geral/clientes/)', acao: 'cadastrar_cliente_obra' },
       { id: 'projeto', label: '2. Obra como Projeto (/geral/projetos/)', acao: 'cadastrar_obra_projeto' },
@@ -1472,7 +1562,7 @@
       { id: 'ordem_servico', label: '5. Ordem de Serviço — Instalação NFS-e (/servicos/os/)', acao: 'enviar_ordem_servico' },
       { id: 'retorno', label: '6. Retorno OMIE → EWGEST (Compras, Faturamentos e Divergências)', acao: 'consultar_situacao_faturamentos' },
     ];
-    const concluidasIniciais = retomar && Array.isArray(state.syncProgresso?.concluidas)
+    const concluidasIniciais = !real && retomar && Array.isArray(state.syncProgresso?.concluidas)
       ? [...state.syncProgresso.concluidas]
       : [];
     const etapasUi = etapasDef.map(e => ({
@@ -1488,7 +1578,7 @@
     render();
     try {
       const totalInst = (ctx.precificacaoItens || []).reduce((acc, p) => acc + Number(p.instalacao_centavos || 0), 0) / 100;
-      const osDados = {
+      const osDados = osReal || {
         referencia: `OS-${ctx.obra?.codigo || String(ctx.obra?.id || '01').slice(0, 6)}-01`,
         descricao: `Instalação técnica de esquadrias — Obra ${ctx.obra?.nome || ''}`.trim(),
         quantidade: 1,
@@ -1500,9 +1590,8 @@
           const ui = etapasUi.find(x => x.id === etapa.id);
           if (ui) { ui.status = 'executando'; ui.detalhe = 'Enviando…'; }
           render();
-          const res = state.apiCore.executarSimulacaoOmie(etapa.acao, { ...ctx, osDados }, state.apiEstado);
-          state.apiEstado = res.estado;
-          writeSimStateMem(state.companyId, state.apiEstado);
+          const res = real ? await executarAcaoReal(etapa.acao,{...ctx,osDados},{osDados},empresa,obra) : state.apiCore.executarSimulacaoOmie(etapa.acao, { ...ctx, osDados }, state.apiEstado);
+          if (!real) { state.apiEstado = res.estado; writeSimStateMem(state.companyId, state.apiEstado); }
           if (ui) { ui.status = 'concluida'; ui.detalhe = res.mensagem || 'Concluída.'; }
           render();
           return res;
@@ -1518,7 +1607,7 @@
       } else {
         state.syncProgresso = { ativo: false, parcial: false, etapas: etapasUi, concluidas: fluxo.concluidas };
         state.processo = null;
-        const msgOk = 'Sincronização da obra concluída nas 6 etapas (modo simulado — nenhum documento fiscal emitido).';
+        const msgOk = real ? 'Sincronização real confirmada pelo OMIE de demonstração nas 6 etapas (sem emissão fiscal).' : 'Sincronização da obra concluída nas 6 etapas (modo simulado — nenhum documento fiscal emitido).';
         state.confirmacao = { titulo: 'Sincronização da obra confirmada', detalhe: msgOk, timestamp: new Date().toISOString() };
         setFeedback(msgOk);
       }
@@ -1532,6 +1621,8 @@
     for (const [id, key] of [['omieApiAdvanced','apiAdvanced'], ['omieApiDetails','apiDetails'], ['omiePlanilhaComplementar','spreadsheetAdvanced']]) {
       el(id)?.addEventListener('toggle', e => { state[key] = e.target.open; });
     }
+    el('omieBtnAtivarDemo')?.addEventListener('click', () => void ativarEnvioDemo(true));
+    el('omieBtnDesativarDemo')?.addEventListener('click', () => void ativarEnvioDemo(false));
     el('omieBtnConsultaReal')?.addEventListener('click', () => void consultarDemoReal());
     el('omieBtnSyncObraCompleta')?.addEventListener('click', () => void executarSyncObraCompleta(false));
     el('omieBtnRetomarSyncObra')?.addEventListener('click', () => void executarSyncObraCompleta(true));
@@ -1557,7 +1648,8 @@
         }
       }
       if (Object.keys(patchCliente).length) atualizarDadosSessaoEmMemoria(patchCliente);
-      if (!OMIE_API_REAL_LIBERADA) {
+      if (state.demoAtivadaNesteAcesso && !usaApiReal()) { setFeedback('Conexão real indisponível. Nenhuma simulação executada.',true); return; }
+      if (!usaApiReal()) {
         if (!podeSincronizar() || state.syncBusy || !state.apiCore) return;
         try {
           const ctx = { ...contextoAtual(), osDados };
@@ -2007,9 +2099,11 @@
     try {
       await comTimeout(Promise.all([
         carregarConfigTecnica(state.companyId, state.obraId),
-        carregarStatusApi(state.companyId, state.obraId),
         carregarModelosEmbutidos(state.companyId),
       ]), 20000, 'Consulta de parâmetros técnicos e modelos oficiais OMIE');
+      if (seq !== state.seq) return;
+      await carregarStatusApi(state.companyId, state.obraId);
+      if (seq !== state.seq) return;
       const data = await comTimeout(carregarDadosObra(state.companyId, state.obraId), 20000, 'Carga de dados e materiais da obra');
       if (seq !== state.seq) return;
       state.obraData = data;
@@ -2038,6 +2132,11 @@
     const compId = currentCompany?.id || null;
     if (state.companyId !== compId) {
       state.companyId = compId;
+      state.demoAutorizada = false;
+      state.demoAtivadaNesteAcesso = false;
+      state.edgeDisponivel = false;
+      state.syncProgresso = null;
+      state.feedback = null;
       state.obraId = '';
       state.obraData = null;
       state.templateAtual = null;
@@ -2070,6 +2169,10 @@
     memSimApi.clear();
     state.apiEstado = defaultApiEstado();
     state.companyId = null;
+    state.demoAutorizada = false;
+    state.edgeDisponivel = false;
+    state.demoAtivadaNesteAcesso = false;
+    state.syncProgresso = null;
     state.obraId = '';
     state.obraData = null;
     const root = el('omieContent');
