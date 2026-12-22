@@ -137,11 +137,10 @@ try {
   assert.ok((await page.innerText('#omieContent')).includes('PC-2026-0041'), 'Pedido de compra importado deve aparecer na tela');
   assert.ok((await page.innerText('#omieContent')).includes('EWGEST-OS-'), 'OS enviada deve aparecer na tabela');
 
-  // 3. Mesmo se a Edge responder em produção: nenhuma chamada ou credencial nesta versão.
-  assert.equal(await page.locator('#omieConexaoForm input[name="app_key"]').isDisabled(), true);
-  assert.equal(await page.locator('#omieConexaoForm input[name="app_secret"]').isDisabled(), true);
-  assert.equal(await page.locator('#omieConexaoForm select[name="modo_operacao"]').isDisabled(), true);
-  assert.equal(await page.locator('#omieConexaoForm button[type="submit"]').isDisabled(), true);
+  // 3. Diretriz oficial: ADM pode configurar apenas Aplicativo Teste (homologacao); produção permanece bloqueada e simulado não chama Edge.
+  assert.equal(await page.locator('#omieConexaoForm select[name="modo_operacao"]').isDisabled(), false);
+  assert.equal(await page.locator('#omieConexaoForm select[name="modo_operacao"] option[value="producao"]').isDisabled(), true, 'Modo producao deve permanecer bloqueado');
+  assert.equal(await page.locator('#omieConexaoForm button[type="submit"]').isDisabled(), false);
   assert.equal(chamadasEdge, 0, 'Operações simuladas não devem chamar a Edge Function OMIE completa');
   assert.equal(chamadasConsulta, 0, 'A consulta real não pode ser automática');
   if (!(await page.locator('#omieBtnConsultaReal').isVisible())) {
