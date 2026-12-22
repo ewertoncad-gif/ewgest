@@ -9,11 +9,14 @@
 (() => {
   'use strict';
 
-  // Publicação de demonstração: ativar conexão real exige nova revisão e homologação.
-  const OMIE_API_REAL_LIBERADA = false; // Produção OMIE continua bloqueada.
+  // Diretriz oficial EWGEST: Aplicativo Teste do OMIE (homologação) liberado diretamente em ewgest.com.br/app.
+  // Produção OMIE e emissão fiscal (NF-e/NFS-e) permanecem estritamente BLOQUEADAS no frontend e no servidor.
+  const OMIE_HOMOLOGACAO_LIBERADA = true;
+  const OMIE_PRODUCAO_LIBERADA = false;
   const OMIE_DEMO_ENVIO_DISPONIVEL = true;
   const obraTreinamento = () => String(contextoAtual().obra?.codigo || '').trim().toUpperCase() === 'TESTE-TREINAMENTO';
-  const usaApiReal = () => state.demoAutorizada && state.edgeDisponivel && state.apiEstado.conexao.modo_operacao === 'homologacao' && state.apiEstado.conexao.permitir_escrita_omie === true;
+  const usaApiReal = () => state.edgeDisponivel && state.apiEstado.conexao.modo_operacao === 'homologacao' && state.apiEstado.conexao.permitir_escrita_omie === true;
+  const destinoAplicativoTesteOmie = () => (state.apiEstado?.conexao?.modo_operacao === 'homologacao') || obraTreinamento();
   const el = id => document.getElementById(id);
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const money = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -21,11 +24,11 @@
   let corePromise = null;
   let apiCorePromise = null;
   const loadCore = () => {
-    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261222e');
+    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261222f');
     return corePromise;
   };
   const loadApiCore = () => {
-    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261222e');
+    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261222f');
     return apiCorePromise;
   };
 
@@ -541,15 +544,15 @@
   }
 
   function renderTabApi(obraAtual, canSync, canCred) {
-    canCred = canCred && OMIE_API_REAL_LIBERADA;
+    canCred = canCred && OMIE_HOMOLOGACAO_LIBERADA;
     const api = state.apiEstado || defaultApiEstado();
     const conn = api.conexao || defaultApiEstado().conexao;
     const modo = state.edgeDisponivel ? (conn.modo_operacao || 'simulado') : 'simulado';
     const modoLabel = modo === 'simulado'
       ? 'Simulado (Demo Diretoria — somente memória)'
       : modo === 'homologacao'
-        ? 'Homologação OMIE (Aplicativo Teste)'
-        : 'Produção OMIE (trava de integridade ativa no servidor)';
+        ? 'Homologação OMIE (Aplicativo Teste — produção e emissão fiscal bloqueadas)'
+        : 'Produção OMIE (BLOQUEADO)';
     const pedidosObra = (api.pedidos_compra || []).filter(p => !p.obra_id || p.obra_id === obraAtual.id);
     const osObra = (api.ordens_servico || []).filter(o => o.obra_id === obraAtual.id);
     const vinculosObra = (api.vinculos || []).filter(v => !v.ewgest_id || v.ewgest_id === obraAtual.id || v.entidade === 'fornecedor');
@@ -557,7 +560,6 @@
     const valorSugeridoOs = Number(state.obraDados.os_valor_unitario || 0) || totalInst;
     const envioReal = usaApiReal();
     const demoDisponivel = state.demoAutorizada && obraTreinamento();
-    if (envioReal && !obraTreinamento()) canSync = false;
     if (state.demoAtivadaNesteAcesso && !envioReal) canSync = false;
 
     const prog = state.syncProgresso;
@@ -694,14 +696,14 @@
       </div>
 
       <form id="omieConexaoForm" class="panel">
-        <h3>Configuração segura da conexão OMIE por empresa (restrito ao ADM)</h3>
-        <p class="hint">${!OMIE_API_REAL_LIBERADA ? 'Configuração real desabilitada até homologação. Não informe credenciais. ' : ''}Credenciais jamais são gravadas no navegador. Prefira <strong>Supabase Secrets</strong> no backend (<code>ewgest-omie</code>).</p>
+        <h3>Configuração segura da conexão OMIE por empresa (restrito ao ADM — Aplicativo Teste)</h3>
+        <p class="hint">Envio ao OMIE de <strong>produção</strong> e emissão fiscal permanecem <strong>bloqueados</strong>. Utilize exclusivamente o <strong>Aplicativo Teste do OMIE</strong> (modo Homologação). Credenciais jamais são gravadas no navegador — prefira <strong>Supabase Secrets</strong> no backend (<code>ewgest-omie</code>).</p>
         <div class="omieGrid2">
           <div><label>Modo de operação</label>
             <select name="modo_operacao" ${canCred ? '' : 'disabled'}>
               <option value="simulado" ${conn.modo_operacao === 'simulado' ? 'selected' : ''}>Simulado (Demo Diretoria GVG)</option>
               <option value="homologacao" ${conn.modo_operacao === 'homologacao' ? 'selected' : ''}>Homologação OMIE (Aplicativo Teste)</option>
-              <option value="producao" ${conn.modo_operacao === 'producao' ? 'selected' : ''}>Produção OMIE (trava de integridade ativa)</option>
+              <option value="producao" disabled>Produção OMIE (BLOQUEADO — use apenas Aplicativo Teste)</option>
             </select>
           </div>
           <div><label>Método de autenticação backend</label>
@@ -711,7 +713,7 @@
               <option value="bearer_token" ${conn.auth_tipo === 'bearer_token' ? 'selected' : ''}>Bearer Token (AES-256-GCM no backend)</option>
             </select>
           </div>
-          <div><label>Referência Supabase Secret</label><input name="secret_ref" value="${esc(conn.secret_ref || '')}" placeholder="Ex.: GVG_HOMOLOG" ${canCred ? '' : 'disabled'}></div>
+          <div><label>Referência Supabase Secret</label><input name="secret_ref" value="${esc(conn.secret_ref || '')}" placeholder="Ex.: HOMOLOG_GVG ou TESTE_GVG" ${canCred ? '' : 'disabled'}></div>
           <div><label>App Key (apenas backend)</label><input name="app_key" type="password" autocomplete="off" placeholder="${conn.app_key_mascarada ? 'Atual: ' + esc(conn.app_key_mascarada) : 'Opcional em simulado'}" ${canCred ? '' : 'disabled'}></div>
           <div><label>App Secret / Bearer (nunca exibido)</label><input name="app_secret" type="password" autocomplete="off" placeholder="Deixe vazio para manter" ${canCred ? '' : 'disabled'}></div>
           <div style="display:flex;align-items:end"><label style="display:flex;gap:8px;align-items:center"><input name="permitir_escrita_omie" type="checkbox" style="width:auto" ${conn.permitir_escrita_omie ? 'checked' : ''} ${canCred ? '' : 'disabled'}> Permitir envio ao OMIE</label></div>
@@ -1036,6 +1038,7 @@
                 <input name="ncm_acessorios_sessao" inputmode="numeric" maxlength="8" pattern="[0-9]{8}" value="${esc(od.ncm_acessorios_sessao || '')}" placeholder="Validar com contador (ex.: 8 dígitos)">
               </div>
             </div>
+            ${destinoAplicativoTesteOmie() ? `<div class="omieActions" style="margin-top:8px"><button type="button" id="omieBtnNcmHomolog" class="btn secondary">Preencher NCMs fictícios — exclusivo Aplicativo Teste OMIE (76101000 / 76042100 / 83024100 · pendentes de validação fiscal)</button></div>` : ''}
           </details>
           <div class="omieActions">
             <button type="submit" class="btn secondary">Conferir e seguir para próxima etapa</button>
@@ -1810,9 +1813,13 @@
 
     el('omieConexaoForm')?.addEventListener('submit', async e => {
       e.preventDefault();
-      if (!OMIE_API_REAL_LIBERADA || !podeConfigurarCredenciais()) return;
+      if (!OMIE_HOMOLOGACAO_LIBERADA || !podeConfigurarCredenciais()) return;
       const fd = new FormData(e.target);
       const modo = String(fd.get('modo_operacao') || 'simulado');
+      if (modo === 'producao' && !OMIE_PRODUCAO_LIBERADA) {
+        setFeedback('Envio ao OMIE de produção está bloqueado. Utilize exclusivamente o modo Homologação (Aplicativo Teste do OMIE).', true);
+        return;
+      }
       const authTipo = String(fd.get('auth_tipo') || 'supabase_secret');
       const secretRef = String(fd.get('secret_ref') || '').trim();
       const appKey = String(fd.get('app_key') || '').trim();
@@ -1905,6 +1912,17 @@
     });
 
     el('omieBtnLimparMemoria')?.addEventListener('click', limparDadosSensiveisMemoria);
+
+    el('omieBtnNcmHomolog')?.addEventListener('click', () => {
+      if (!destinoAplicativoTesteOmie()) return;
+      atualizarDadosSessaoEmMemoria({
+        ncm_esquadrias_sessao: '76101000',
+        ncm_perfis_sessao: '76042100',
+        ncm_acessorios_sessao: '83024100',
+      });
+      render();
+      setFeedback('NCMs fictícios aplicados apenas em memória para o Aplicativo Teste do OMIE (Esquadrias 76101000, Perfis 76042100, Acessórios 83024100 — pendentes de validação fiscal para produção).');
+    });
 
     el('omieExportManualForm')?.addEventListener('submit', e => {
       e.preventDefault();
@@ -2235,14 +2253,17 @@
     state.processo = { ativo: true, etapa: 'Carregando dados técnicos, esquadrias, perfis e acessórios da obra…', erro: null, retryFn: carregarObraSelecionada };
     render();
     try {
-      await comTimeout(Promise.all([
-        carregarConfigTecnica(state.companyId, state.obraId),
-        carregarModelosEmbutidos(state.companyId),
-      ]), 20000, 'Consulta de parâmetros técnicos e modelos oficiais OMIE');
-      if (seq !== state.seq) return;
-      await carregarStatusApi(state.companyId, state.obraId);
-      if (seq !== state.seq) return;
-      const data = await comTimeout(carregarDadosObra(state.companyId, state.obraId), 20000, 'Carga de dados e materiais da obra');
+      const [,, , data] = await Promise.all([
+        comTimeout(carregarConfigTecnica(state.companyId, state.obraId), 15000, 'Consulta de parâmetros técnicos OMIE').catch(() => {}),
+        comTimeout(carregarModelosEmbutidos(state.companyId), 15000, 'Carga de modelos oficiais OMIE').catch(() => {}),
+        comTimeout(carregarStatusApi(state.companyId, state.obraId), 10000, 'Status da conexão API OMIE').catch(() => {
+          if (seq === state.seq) {
+            state.edgeDisponivel = false;
+            state.apiEstado = readSimStateMem(state.companyId);
+          }
+        }),
+        comTimeout(carregarDadosObra(state.companyId, state.obraId), 20000, 'Carga de dados técnicos, esquadrias, perfis e acessórios da obra'),
+      ]);
       if (seq !== state.seq) return;
       state.obraData = data;
       state.templateAtual = loadTemplateMem(state.companyId, state.tipoId);
