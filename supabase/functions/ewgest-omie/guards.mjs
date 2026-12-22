@@ -29,6 +29,9 @@ export function validarSecretRefPorModo(modo, authTipo, secretRefRaw) {
     if (!ref) {
       throw new Error('Modo produção com Supabase Secrets exige secret_ref explícito por empresa.');
     }
+    if (/(HOMOLOG|TESTE|SANDBOX|HML)/i.test(ref)) {
+      throw new Error('secret_ref de teste/homologação não pode ser utilizado em modo produção.');
+    }
   }
   return ref;
 }

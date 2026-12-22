@@ -474,7 +474,6 @@ Deno.serve(async req => {
     }
 
     if (acao === 'salvar_conexao') {
-      if (!demoPermitida) return reply(403, {error:'Configuração de envio restrita ao ADM autorizado.'}, origin);
       if (!hasFlag('omie.configurar_credenciais')) {
         return reply(403, { error: 'Apenas usuários com permissão omie.configurar_credenciais (ADM) podem alterar a conexão OMIE.' }, origin);
       }
@@ -484,14 +483,15 @@ Deno.serve(async req => {
       const authTipo = ['app_key_secret', 'bearer_token', 'supabase_secret'].includes(String(body.auth_tipo))
         ? String(body.auth_tipo)
         : 'app_key_secret';
-      const permitirEscrita = modo === 'homologacao' && body.permitir_escrita_omie === true;
+      const permitirEscrita = ['homologacao', 'producao'].includes(modo) && body.permitir_escrita_omie === true;
       const secretRef = validarSecretRefPorModo(modo, authTipo, normalizarSecretRef(body.secret_ref));
-      if (modo === 'producao') return reply(423, {error: 'Envio OMIE de produção permanece bloqueado.'}, origin);
-      if (modo === 'homologacao' && (!demoPermitida || authTipo !== 'supabase_secret' || secretRef !== DEMO_SECRET_REF)) {
-        return reply(403, {error: 'Apenas o ADM da empresa autorizada pode usar a credencial fixa de demonstração.'}, origin);
-      }
-      if (modo === 'homologacao' && (!Deno.env.get('OMIE_APP_KEY_GVG_HOMOLOG') || !Deno.env.get('OMIE_APP_SECRET_GVG_HOMOLOG'))) {
-        return reply(503, {error: 'Credenciais de demonstração não configuradas.'}, origin);
+      if (['homologacao', 'producao'].includes(modo) && authTipo === 'supabase_secret') {
+        const suffix = `_${secretRef}`;
+        const temBearer = modo === 'producao' && Boolean(Deno.env.get(`OMIE_BEARER_TOKEN${suffix}`));
+        const temApp = Boolean(Deno.env.get(`OMIE_APP_KEY${suffix}`) && Deno.env.get(`OMIE_APP_SECRET${suffix}`));
+        if (!temBearer && !temApp) {
+          return reply(422, { error: `Segredos OMIE (${secretRef}) não encontrados nos Supabase Secrets (OMIE_APP_KEY_${secretRef} e OMIE_APP_SECRET_${secretRef}).` }, origin);
+        }
       }
 
       const existente = assertDbOk(
@@ -584,27 +584,22 @@ Deno.serve(async req => {
       }, origin);
     }
 
-    // Trava de integridade (gate operacional): nenhuma operação real em modo 'producao'
-    // até o proprietário resolver o alerta crítico de integridade (obra excluída e reimportada
-    // com registros de faturamento residual) e definir no servidor OMIE_LIBERAR_PRODUCAO=true.
-    if (modo === 'producao') {
-      return reply(423, {
-        ok: false,
-        bloqueado_integridade: true,
-        modo_operacao: 'producao',
-        error: 'Sincronização real com o OMIE bloqueada: aguardando resolução do alerta crítico de integridade (obra excluída/reimportada com faturamento residual) e liberação explícita do proprietário (OMIE_LIBERAR_PRODUCAO).',
-      }, origin);
+    // Operação real autorizada tanto em modo 'homologacao' (Aplicativo Teste) quanto 'producao' (Aplicativo Real),
+    // conforme credenciais segregadas configuradas pelo ADM de cada empresa.
+    // Travas permanentes de emissão fiscal (BLOCKED_FISCAL_CALLS) permanecem 100% ativas em todos os modos.
+    if (!['homologacao', 'producao'].includes(modo)) {
+      return reply(400, { error: 'Modo de operação OMIE inválido.' }, origin);
     }
-
-    if (modo !== 'homologacao' || !demoPermitida || connRow?.auth_tipo !== 'supabase_secret' || connRow?.secret_ref !== DEMO_SECRET_REF) {
-      return reply(403, {error: 'A operação real está restrita à credencial de demonstração e ao ADM autorizado.'}, origin);
+    const acoesEscrita = new Set(['cadastrar_cliente_obra', 'cadastrar_obra_projeto', 'cadastrar_produtos_obra', 'enviar_pedido_venda', 'enviar_ordem_servico']);
+    if (acoesEscrita.has(acao) && connRow?.permitir_escrita_omie !== true) {
+      return reply(403, { error: 'Envio de cadastros/pedidos ao OMIE está desativado para esta empresa. Habilite "Permitir envio ao OMIE" na configuração da conexão.' }, origin);
     }
     const creds = await resolveOmieCredentials(connRow || {}, modo);
 
     if (acao === 'testar_conexao') {
       try {
         const { latency } = await callOmieApi('/geral/clientes/', 'ListarClientes', { pagina: 1, registros_por_pagina: 1, apenas_importado_api: 'N' }, creds);
-        const nomeEmp = 'OMIE de demonstração';
+        const nomeEmp = modo === 'producao' ? 'OMIE Produção (sem emissão fiscal)' : 'OMIE Aplicativo Teste (Homologação)';
         const cnpjEmp = '';
         const msg = `Conexão OMIE validada (${latency} ms) — ${nomeEmp}`;
         assertDbOk(
