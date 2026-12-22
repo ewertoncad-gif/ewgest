@@ -8,10 +8,10 @@
 ## 1. Diretriz oficial de ambiente e versão atual
 
 - **Diretriz oficial (22/12/2026):** **não utilizar ambiente separado do EWGEST.** Todas as funcionalidades e melhorias são entregues diretamente na branch `main` e publicadas em **`https://ewgest.com.br/app`**, utilizando o banco Supabase oficialmente vinculado ao sistema.
-- **Ambiente de testes da integração:** exclusivamente o **Aplicativo Teste do OMIE** (`modo_operacao = 'homologacao'`), recebendo os envios a partir do EWGEST oficial.
+- **Integração OMIE oficial:** preparada para operar tanto com **Aplicativo Teste (`homologacao`)** quanto com **Aplicativo Produção (`producao`)** por empresa, conforme as credenciais configuradas pelo ADM (mantendo o modo `simulado` como opção e preservando o bloqueio de faturamento/emissão fiscal automática).
 - **Branch `homologacao/omie-teste`:** desenvolvimento interrompido por diretriz do responsável (não excluir ambientes nem bancos antigos; apenas deixar de utilizá-los).
-- **Versão da interface (`app.html`):** `v46.30.05` (branch `gemini/omie-seguranca-destino-real` → `main`).
-- **Base anterior na `main`:** `492a186` (`v46.30.04`, PR #262).
+- **Versão da interface (`app.html`):** `v46.30.06` (branch `gemini/omie-producao-e-teste-real` → `main`).
+- **Base anterior na `main`:** `d9194ee` (`v46.30.05`, PR #263).
 - **PRs paralelos preservados:** PR #186 (`DRAFT` — bloqueio de segurança), PR #240 (`gemini/fix-integridade-obra-reimportada`), trilha GVG (PRs #190–#220).
 
 ## 2. Arquitetura do sistema

@@ -9,15 +9,16 @@
 (() => {
   'use strict';
 
-  // Diretriz oficial EWGEST: Aplicativo Teste do OMIE (homologação) liberado diretamente em ewgest.com.br/app.
-  // Produção OMIE e emissão fiscal (NF-e/NFS-e) permanecem estritamente BLOQUEADAS no frontend e no servidor.
-  const OMIE_HOMOLOGACAO_LIBERADA = true;
-  const OMIE_PRODUCAO_LIBERADA = false;
+  // Integração OMIE oficial: suporta Aplicativo Teste (homologacao) e Aplicativo Produção (producao) por empresa,
+  // mantendo o modo simulado como opção e preservando o bloqueio de faturamento/emissão fiscal automática (NF-e/NFS-e).
+  const OMIE_CONEXAO_REAL_LIBERADA = true;
   const OMIE_DEMO_ENVIO_DISPONIVEL = true;
   const obraTreinamento = () => String(contextoAtual().obra?.codigo || '').trim().toUpperCase() === 'TESTE-TREINAMENTO';
-  const usaApiReal = () => state.edgeDisponivel && state.apiEstado.conexao.modo_operacao === 'homologacao' && state.apiEstado.conexao.permitir_escrita_omie === true;
-  // NCMs fictícios condicionados EXCLUSIVAMENTE ao destino efetivo de teste confirmado pelo servidor (nunca apenas pelo nome da obra).
-  const destinoAplicativoTesteOmie = () => state.edgeDisponivel && state.apiEstado?.conexao?.modo_operacao === 'homologacao';
+  const modoConexaoAtual = () => String(state.apiEstado?.conexao?.modo_operacao || 'simulado');
+  const usaConexaoRealLeitura = () => state.edgeDisponivel && ['homologacao', 'producao'].includes(modoConexaoAtual());
+  const usaApiReal = () => usaConexaoRealLeitura() && state.apiEstado?.conexao?.permitir_escrita_omie === true;
+  // NCMs fictícios condicionados EXCLUSIVAMENTE ao destino efetivo de teste confirmado pelo servidor (nunca em produção).
+  const destinoAplicativoTesteOmie = () => state.edgeDisponivel && modoConexaoAtual() === 'homologacao';
   const el = id => document.getElementById(id);
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const money = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -25,11 +26,11 @@
   let corePromise = null;
   let apiCorePromise = null;
   const loadCore = () => {
-    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261222g');
+    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261222h');
     return corePromise;
   };
   const loadApiCore = () => {
-    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261222g');
+    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261222h');
     return apiCorePromise;
   };
 
@@ -545,21 +546,24 @@
   }
 
   function renderTabApi(obraAtual, canSync, canCred) {
-    canCred = canCred && OMIE_HOMOLOGACAO_LIBERADA;
+    canCred = canCred && OMIE_CONEXAO_REAL_LIBERADA;
     const api = state.apiEstado || defaultApiEstado();
     const conn = api.conexao || defaultApiEstado().conexao;
     const modo = state.edgeDisponivel ? (conn.modo_operacao || 'simulado') : 'simulado';
+    const isProducao = modo === 'producao';
+    const isHomolog = modo === 'homologacao';
     const modoLabel = modo === 'simulado'
-      ? 'Simulado (Demo Diretoria — somente memória)'
-      : modo === 'homologacao'
-        ? 'Homologação OMIE (Aplicativo Teste — produção e emissão fiscal bloqueadas)'
-        : 'Produção OMIE (BLOQUEADO)';
+      ? 'Simulado (opção local — nenhum dado enviado ao OMIE)'
+      : isProducao
+        ? 'Produção OMIE (Aplicativo Real — sem faturamento nem emissão fiscal automática)'
+        : 'Homologação OMIE (Aplicativo Teste — sem faturamento nem emissão fiscal automática)';
     const pedidosObra = (api.pedidos_compra || []).filter(p => !p.obra_id || p.obra_id === obraAtual.id);
     const osObra = (api.ordens_servico || []).filter(o => o.obra_id === obraAtual.id);
     const vinculosObra = (api.vinculos || []).filter(v => !v.ewgest_id || v.ewgest_id === obraAtual.id || v.entidade === 'fornecedor');
     const totalInst = (state.obraData?.precificacaoItens || []).reduce((acc, p) => acc + Number(p.instalacao_centavos || 0), 0) / 100;
     const valorSugeridoOs = Number(state.obraDados.os_valor_unitario || 0) || totalInst;
     const envioReal = usaApiReal();
+    const conexaoRealLeitura = usaConexaoRealLeitura();
     const demoDisponivel = state.demoAutorizada && obraTreinamento();
     if (state.demoAtivadaNesteAcesso && !envioReal) canSync = false;
 
@@ -583,21 +587,36 @@
       </div>
     ` : '';
 
+    const tituloConexao = envioReal
+      ? (isProducao ? 'Envio ativo · OMIE Produção' : 'Envio ativo · OMIE Aplicativo Teste (Homologação)')
+      : conexaoRealLeitura
+        ? (isProducao ? 'Conectado (somente leitura) · OMIE Produção' : 'Conectado (somente leitura) · OMIE Aplicativo Teste')
+        : 'Modo simulado · Nenhum dado será enviado ao OMIE';
+    const subConexao = envioReal
+      ? `Credencial ativa: ${conn.secret_ref ? 'Secret ' + conn.secret_ref : (conn.app_key_mascarada || 'Backend')} · Cadastros e pedidos sem faturamento nem emissão fiscal automática.`
+      : conexaoRealLeitura
+        ? 'Marque "Permitir envio ao OMIE" na configuração abaixo para enviar cadastros e pedidos.'
+        : 'Configure a conexão OMIE abaixo (Teste ou Produção) para operar com a API real.';
+
     return `
       <div class="panel" id="omieApiFluxoObraPanel">
         <div class="omieConnStrip">
           <div>
-            <strong>${envioReal ? 'Envio ativo · OMIE de demonstração' : 'Envio simulado · Nenhum dado será enviado'}</strong>
-            <p class="hint">${envioReal ? 'Sem emissão fiscal' : 'Ative a conexão para enviar dados ao OMIE de demonstração.'}</p>
+            <strong>${esc(tituloConexao)}</strong>
+            <p class="hint">${esc(subConexao)}${conn.ultimo_teste_mensagem ? ' · Último teste: ' + esc(conn.ultimo_teste_mensagem) : ''}</p>
             ${envioReal ? ['projeto','cliente'].map(tipo => {const v=vinculosObra.find(x=>x.entidade===tipo && x.ewgest_id===obraAtual.id && Number(x.omie_id)>0);return '<span class="omieBadge '+(v?'ok':'warn')+'" style="margin:4px 6px 0 0">'+(tipo==='projeto'?'Projeto':'Cliente')+(v?' · '+esc(String(v.omie_id)):' pendente')+'</span>';}).join('') : ''}
           </div>
-          ${demoDisponivel && !envioReal ? `<button id="omieBtnAtivarDemo" type="button" class="btn primary" ${state.syncBusy ? 'disabled' : ''}>Ativar envio real ao OMIE de demonstração</button>` : ''}
-          ${envioReal && demoDisponivel ? `<button id="omieBtnDesativarDemo" type="button" class="btn secondary" ${state.syncBusy ? 'disabled' : ''}>Desativar envio real</button>` : ''}
-
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <button id="omieBtnTestarConexao" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>
+              ${conexaoRealLeitura ? 'Testar conexão real OMIE' : 'Testar conexão simulada OMIE'}
+            </button>
+            ${demoDisponivel && !envioReal ? `<button id="omieBtnAtivarDemo" type="button" class="btn primary" ${state.syncBusy ? 'disabled' : ''}>Ativar envio ao Aplicativo Teste OMIE</button>` : ''}
+            ${envioReal && isHomolog && demoDisponivel ? `<button id="omieBtnDesativarDemo" type="button" class="btn secondary" ${state.syncBusy ? 'disabled' : ''}>Voltar ao simulado</button>` : ''}
+          </div>
         </div>
         <div class="omieActions" style="margin-top:10px">
           <button id="omieBtnSyncObraCompleta" type="button" class="btn primary" ${!canSync || state.syncBusy ? 'disabled' : ''}>
-            ${envioReal ? 'Sincronizar etapas disponíveis' : 'Simular sincronização completa da obra (6 etapas)'}
+            ${envioReal ? (isProducao ? 'Sincronizar obra no OMIE (Produção)' : 'Sincronizar etapas no Aplicativo Teste OMIE') : 'Simular sincronização completa da obra (6 etapas)'}
           </button>
           ${prog?.parcial ? `<button id="omieBtnRetomarSyncObra" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Retomar etapas pendentes (sem duplicar)</button>` : ''}
           <button id="omieBtnConsultarRetorno" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Consultar retorno / faturamentos (OMIE → EWGEST)</button>
@@ -606,7 +625,7 @@
         <details id="omieApiAdvanced" class="omieDisclosure" ${state.apiAdvanced ? 'open' : ''}>
           <summary>Operações individuais${envioReal ? '' : ' · Simulação'}</summary>
 
-          ${!envioReal ? `<p class="hint">Simulação sem envio ao OMIE</p>          <button id="omieBtnTestarConexao" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Testar conexão simulada OMIE</button>` : ''}
+          ${!envioReal ? `<p class="hint">Modo simulado selecionado — nenhum dado é enviado ao OMIE.</p>` : ''}
         <div class="omieApiActions">
           <div class="omieActionCard">
             <div>
@@ -655,14 +674,13 @@
 
         <details class="omieDisclosure"><summary>Diagnóstico da conexão</summary>
           <p class="hint">${esc(modoLabel)} · ${esc(conn.ultimo_teste_mensagem || 'Sem consulta recente')}</p>
-          ${envioReal ? `<button id="omieBtnTestarConexao" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Verificar conexão</button>` : ''}
           ${podeConsultarDemoReal() ? `<button id="omieBtnConsultaReal" type="button" class="btn secondary" ${state.syncBusy ? 'disabled' : ''}>Consultar cadastros da demonstração</button>` : ''}
         </details>
       </div>
 
       <form id="omieOsForm" class="panel">
         <h3>Ordem de serviço da obra</h3>
-        <p class="hint">Revise o serviço e o valor. O envio não fatura nem emite nota fiscal.</p>${envioReal ? '<p class="hint">Use somente cliente fictício/de demonstração e códigos cadastrados nesse aplicativo OMIE.</p>' : ''}
+        <p class="hint">Revise o serviço e o valor. O envio não fatura nem emite nota fiscal.</p>${envioReal && isHomolog ? '<p class="hint">Modo Aplicativo Teste ativo: utilize dados de teste e códigos cadastrados nesse aplicativo OMIE.</p>' : ''}
         <div class="omieGrid2">
           ${envioReal || !state.obraDados.cliente_cnpj_cpf ? '<div><label for="omieApiDoc">CNPJ / CPF do cliente *</label><input id="omieApiDoc" name="cliente_cnpj_cpf" required autocomplete="off" inputmode="numeric"></div>' : ''}
           ${envioReal || !String(state.obraDados.cliente_razao_social || obraAtual.cliente || '').trim() ? '<div><label for="omieApiCliente">Nome / razão social *</label><input id="omieApiCliente" name="cliente_razao_social" required></div>' : ''}
@@ -680,7 +698,7 @@
       </form>
 
       <details id="omieApiDetails" class="panel omieDisclosure" ${state.apiDetails ? 'open' : ''}>
-        <summary>Histórico, resultados e configurações</summary>
+        <summary>Histórico, resultados e configurações da conexão OMIE</summary>
       <div class="panel">
         <h3>Pedidos de Compra importados do OMIE (${pedidosObra.length})</h3>
         ${pedidosObra.length ? `<div class="omiePreviewWrap"><table class="omieTable"><thead><tr><th>Nº Pedido</th><th>ID OMIE</th><th>Fornecedor</th><th>Previsão</th><th>Etapa</th><th>Valor</th></tr></thead><tbody>${pedidosObra.map(p => `<tr><td><strong>${esc(p.numero_pedido)}</strong></td><td>${esc(p.omie_n_cod_ped)}</td><td>${esc(p.fornecedor_nome)}</td><td>${esc(p.data_previsao || '-')}</td><td>${esc(p.etapa || '-')}</td><td>${esc(money(Number(p.valor_total_centavos || 0) / 100))}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nenhum pedido de compra importado para esta obra ainda.</p>'}
@@ -697,30 +715,30 @@
       </div>
 
       <form id="omieConexaoForm" class="panel">
-        <h3>Configuração segura da conexão OMIE por empresa (restrito ao ADM — Aplicativo Teste)</h3>
-        <p class="hint">Envio ao OMIE de <strong>produção</strong> e emissão fiscal permanecem <strong>bloqueados</strong>. Utilize exclusivamente o <strong>Aplicativo Teste do OMIE</strong> (modo Homologação). Credenciais jamais são gravadas no navegador — prefira <strong>Supabase Secrets</strong> no backend (<code>ewgest-omie</code>).</p>
+        <h3>Configuração da conexão OMIE por empresa (restrito ao ADM)</h3>
+        <p class="hint">Configure o aplicativo OMIE de <strong>Teste (Homologação)</strong> ou de <strong>Produção</strong> da empresa. O modo <strong>Simulado</strong> permanece disponível como opção. Credenciais são armazenadas exclusivamente no backend (Supabase Secrets ou AES-256-GCM) — deixe os campos de chave vazios para aproveitar as credenciais já configuradas. O envio de cadastros, pedidos e OS <strong>não autoriza faturamento nem emissão fiscal</strong>.</p>
         <div class="omieGrid2">
-          <div><label>Modo de operação</label>
+          <div><label>Ambiente / Modo de operação</label>
             <select name="modo_operacao" ${canCred ? '' : 'disabled'}>
-              <option value="simulado" ${conn.modo_operacao === 'simulado' ? 'selected' : ''}>Simulado (Demo Diretoria GVG)</option>
               <option value="homologacao" ${conn.modo_operacao === 'homologacao' ? 'selected' : ''}>Homologação OMIE (Aplicativo Teste)</option>
-              <option value="producao" disabled>Produção OMIE (BLOQUEADO — use apenas Aplicativo Teste)</option>
+              <option value="producao" ${conn.modo_operacao === 'producao' ? 'selected' : ''}>Produção OMIE (Aplicativo Real)</option>
+              <option value="simulado" ${conn.modo_operacao === 'simulado' ? 'selected' : ''}>Simulado (opção local sem envio ao OMIE)</option>
             </select>
           </div>
-          <div><label>Método de autenticação backend</label>
+          <div><label>Método de credenciais no backend</label>
             <select name="auth_tipo" ${canCred ? '' : 'disabled'}>
-              <option value="supabase_secret" ${conn.auth_tipo === 'supabase_secret' ? 'selected' : ''}>Supabase Secrets (recomendado)</option>
-              <option value="app_key_secret" ${conn.auth_tipo === 'app_key_secret' ? 'selected' : ''}>App Key + App Secret (AES-256-GCM no backend)</option>
-              <option value="bearer_token" ${conn.auth_tipo === 'bearer_token' ? 'selected' : ''}>Bearer Token (AES-256-GCM no backend)</option>
+              <option value="supabase_secret" ${conn.auth_tipo === 'supabase_secret' ? 'selected' : ''}>Supabase Secrets (ex.: GVG_HOMOLOG ou GVG_PROD)</option>
+              <option value="app_key_secret" ${conn.auth_tipo === 'app_key_secret' ? 'selected' : ''}>App Key + App Secret (cifrado AES-256-GCM no backend)</option>
+              <option value="bearer_token" ${conn.auth_tipo === 'bearer_token' ? 'selected' : ''}>Bearer Token (cifrado AES-256-GCM no backend)</option>
             </select>
           </div>
-          <div><label>Referência Supabase Secret</label><input name="secret_ref" value="${esc(conn.secret_ref || '')}" placeholder="Ex.: HOMOLOG_GVG ou TESTE_GVG" ${canCred ? '' : 'disabled'}></div>
-          <div><label>App Key (apenas backend)</label><input name="app_key" type="password" autocomplete="off" placeholder="${conn.app_key_mascarada ? 'Atual: ' + esc(conn.app_key_mascarada) : 'Opcional em simulado'}" ${canCred ? '' : 'disabled'}></div>
-          <div><label>App Secret / Bearer (nunca exibido)</label><input name="app_secret" type="password" autocomplete="off" placeholder="Deixe vazio para manter" ${canCred ? '' : 'disabled'}></div>
-          <div style="display:flex;align-items:end"><label style="display:flex;gap:8px;align-items:center"><input name="permitir_escrita_omie" type="checkbox" style="width:auto" ${conn.permitir_escrita_omie ? 'checked' : ''} ${canCred ? '' : 'disabled'}> Permitir envio ao OMIE</label></div>
+          <div><label>Referência Supabase Secret</label><input name="secret_ref" value="${esc(conn.secret_ref || '')}" placeholder="Ex.: GVG_HOMOLOG ou GVG_PROD" ${canCred ? '' : 'disabled'}></div>
+          <div><label>App Key (apenas backend)</label><input name="app_key" type="password" autocomplete="off" placeholder="${conn.app_key_mascarada ? 'Mantendo: ' + esc(conn.app_key_mascarada) : 'Informe se usar App Key + Secret'}" ${canCred ? '' : 'disabled'}></div>
+          <div><label>App Secret / Bearer (nunca exibido)</label><input name="app_secret" type="password" autocomplete="off" placeholder="Deixe vazio para aproveitar a credencial já salva" ${canCred ? '' : 'disabled'}></div>
+          <div style="display:flex;align-items:end"><label style="display:flex;gap:8px;align-items:center"><input name="permitir_escrita_omie" type="checkbox" style="width:auto" ${conn.permitir_escrita_omie ? 'checked' : ''} ${canCred ? '' : 'disabled'}> Permitir envio de cadastros, pedidos e OS ao OMIE</label></div>
         </div>
         <div class="omieActions" style="margin-top:10px">
-          <button type="submit" class="btn secondary" ${canCred ? '' : 'disabled'}>Salvar configuração de conexão</button>
+          <button type="submit" class="btn primary" ${canCred ? '' : 'disabled'}>Salvar configuração da conexão OMIE</button>
         </div>
       </form>
       </details>
@@ -1533,15 +1551,19 @@
     if (!podeSincronizar() || state.syncBusy || !state.apiCore) return;
     const empresa=state.companyId, obra=state.obraId;
     const ctx = {...contextoAtual(), osDados:extra.osDados};
-    if (usaApiReal()) ctx.obraDados = {cliente_cnpj_cpf:ctx.obraDados.cliente_cnpj_cpf,cliente_razao_social:ctx.obraDados.cliente_razao_social};
+    const isLeituraOuTeste = ['testar_conexao', 'sincronizar_clientes_fornecedores', 'importar_pedidos_compra', 'consultar_situacao_faturamentos'].includes(acao);
+    const executarReal = isLeituraOuTeste ? usaConexaoRealLeitura() : usaApiReal();
     state.feedback=null; state.syncBusy = true;
     state.confirmacao=null;
     state.processo=null;
-    state.etapaEnvio='Processando solicitação…';
+    state.etapaEnvio=executarReal ? 'Comunicando com a API do OMIE…' : 'Executando simulação local…';
     render();
     try {
-      if (state.demoAtivadaNesteAcesso && !usaApiReal()) throw Error('Conexão real indisponível: nenhuma simulação executada.');
-      if (!usaApiReal()) {
+      if (state.demoAtivadaNesteAcesso && !executarReal) throw Error('Conexão real indisponível: nenhuma simulação executada.');
+      if (!executarReal && ['homologacao', 'producao'].includes(modoConexaoAtual())) {
+        throw Error('Conexão OMIE configurada em modo real, mas o envio está desativado ou a Edge Function ewgest-omie está indisponível. Habilite "Permitir envio" na configuração para enviar ao OMIE.');
+      }
+      if (!executarReal) {
         const res = state.apiCore.executarSimulacaoOmie(acao, ctx, state.apiEstado);
         state.apiEstado = res.estado;
         writeSimStateMem(state.companyId, state.apiEstado);
@@ -1550,7 +1572,6 @@
         setFeedback(res.mensagem);
         return;
       }
-
 
       let res;
       if (acao === 'enviar_ordem_servico') {
@@ -1561,7 +1582,7 @@
       } else {
         res = await executarAcaoReal(acao,ctx,extra,empresa,obra);
       }
-      setFeedback(res.mensagem || 'Operação confirmada pelo OMIE de demonstração.');
+      setFeedback(res.mensagem || 'Operação confirmada pelo OMIE.');
     } catch (err) {
       setFeedback(state.apiCore.traduzirErroOmie(err), true);
     } finally {
@@ -1650,8 +1671,8 @@
     const ctx = contextoAtual();
     const real = usaApiReal(), empresa=state.companyId, obra=state.obraId;
     if (state.demoAtivadaNesteAcesso && !real) { setFeedback('Conexão real indisponível. Nenhuma simulação executada.',true); return; }
-    if (!real && state.apiEstado?.conexao?.modo_operacao === 'homologacao') {
-      setFeedback('Conexão configurada em Homologação (Aplicativo Teste OMIE), porém o envio real está desativado ou a Edge Function ewgest-omie está indisponível. Nenhuma simulação foi executada.', true);
+    if (!real && ['homologacao', 'producao'].includes(modoConexaoAtual())) {
+      setFeedback('Conexão OMIE configurada em modo real, porém o envio está desativado ou a Edge Function ewgest-omie está indisponível. Nenhuma simulação foi executada.', true);
       return;
     }
     let osReal = null;
@@ -1819,13 +1840,9 @@
 
     el('omieConexaoForm')?.addEventListener('submit', async e => {
       e.preventDefault();
-      if (!OMIE_HOMOLOGACAO_LIBERADA || !podeConfigurarCredenciais()) return;
+      if (!OMIE_CONEXAO_REAL_LIBERADA || !podeConfigurarCredenciais()) return;
       const fd = new FormData(e.target);
       const modo = String(fd.get('modo_operacao') || 'simulado');
-      if (modo === 'producao' && !OMIE_PRODUCAO_LIBERADA) {
-        setFeedback('Envio ao OMIE de produção está bloqueado. Utilize exclusivamente o modo Homologação (Aplicativo Teste do OMIE).', true);
-        return;
-      }
       const authTipo = String(fd.get('auth_tipo') || 'supabase_secret');
       const secretRef = String(fd.get('secret_ref') || '').trim();
       const appKey = String(fd.get('app_key') || '').trim();

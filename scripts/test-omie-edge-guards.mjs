@@ -33,6 +33,11 @@ assert.throws(
   /explícito por empresa/i
 );
 assert.equal(validarSecretRefPorModo('producao', 'supabase_secret', 'GVG_PROD'), 'GVG_PROD');
+assert.throws(
+  () => validarSecretRefPorModo('producao', 'supabase_secret', 'GVG_HOMOLOG'),
+  /teste\/homologação não pode ser utilizado em modo produção/i,
+  'Produção deve bloquear qualquer secret_ref de teste/homologação'
+);
 
 // 2. Soma integral de TODOS os itens de ServicosPrestados na OS (nunca apenas primeiro item)
 assert.equal(
@@ -93,7 +98,8 @@ assert.ok(edgeSrc.includes("from('obras')") && edgeSrc.includes(".eq('empresa_id
 assert.ok(edgeSrc.includes('calcularTotalCentavosOs(servs)'), 'Edge Function deve somar todos os serviços da OS');
 assert.ok(edgeSrc.includes('ehAusenciaConfirmadaOmie('), 'Edge Function deve distinguir ausência confirmada de timeout/erro');
 assert.ok(edgeSrc.includes('ew_omie_adquirir_lock_distribuido'), 'Edge Function deve usar RPC atômica de lock');
-assert.ok(edgeSrc.includes('OMIE_LIBERAR_PRODUCAO'), 'Trava OMIE_LIBERAR_PRODUCAO deve permanecer intacta');
+assert.ok(edgeSrc.includes('BLOCKED_OMIE_METHODS'), 'Trava fiscal BLOCKED_OMIE_METHODS deve permanecer intacta em todos os modos');
+assert.ok(edgeSrc.includes("connRow?.permitir_escrita_omie !== true"), 'Ações de escrita devem exigir permitir_escrita_omie=true');
 
 console.log('OK: test-omie-edge-guards — segregação secret_ref, soma integral de OS, ausência vs timeout, assertDbOk e auditoria estática validados!');
 
