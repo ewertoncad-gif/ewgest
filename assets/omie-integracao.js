@@ -178,7 +178,6 @@
   }
 
   async function omieEdgeCall(payload) {
-    if (!OMIE_DEMO_ENVIO_DISPONIVEL || (payload.acao !== 'status' && !state.demoAutorizada)) throw Error('Acesso ao OMIE de demonstração não autorizado.');
     await ensureSession();
     if (typeof request === 'function' && typeof API_BASE === 'undefined') {
       return request('/functions/v1/ewgest-omie', { method: 'POST', token: session.access_token, body: payload, timeoutMs: 30000 });
