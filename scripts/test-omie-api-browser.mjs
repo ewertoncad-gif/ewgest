@@ -144,6 +144,9 @@ try {
   assert.equal(await page.locator('#omieConexaoForm button[type="submit"]').isDisabled(), true);
   assert.equal(chamadasEdge, 0, 'Operações simuladas não devem chamar a Edge Function OMIE completa');
   assert.equal(chamadasConsulta, 0, 'A consulta real não pode ser automática');
+  if (!(await page.locator('#omieBtnConsultaReal').isVisible())) {
+    await page.locator('details.omieDisclosure:has(#omieBtnConsultaReal) > summary').click();
+  }
   await page.click('#omieBtnConsultaReal');
   await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('Consulta REAL ao OMIE de demonstração: 9'));
   assert.equal(chamadasConsulta, 1);
