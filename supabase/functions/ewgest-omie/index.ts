@@ -29,6 +29,12 @@ const admin = createClient(URL_BASE, SERVICE_KEY, {
 const OMIE_API_BASE = 'https://app.omie.com.br/api/v1';
 const ALLOWED_ORIGINS = new Set(['https://ewgest.com.br', 'https://www.ewgest.com.br']);
 const ALLOW_PREVIEW = Deno.env.get('OMIE_ALLOW_PREVIEW_ORIGINS') === 'true';
+// Liberação controlada no endereço oficial: apenas a empresa e a mesma credencial de demonstração já autorizadas para consulta.
+const DEMO_EMPRESA = Deno.env.get('OMIE_DEMO_EMPRESA_ID') || '';
+const DEMO_SECRET_REF = 'GVG_HOMOLOG';
+function demoAutorizada(empresaId: string, nivel: unknown, hasFlag: (key: string) => boolean) {
+  return Boolean(DEMO_EMPRESA && empresaId === DEMO_EMPRESA && Number(nivel) === 1 && hasFlag('omie.configurar_credenciais'));
+}
 
 const BLOCKED_OMIE_METHODS = new Set([
   'FaturarOS',
@@ -217,7 +223,7 @@ async function resolveOmieCredentials(conn: Record<string, unknown>, modoOperaca
       throw new Error('secret_ref obrigatório para uso de Supabase Secrets.');
     }
     const suffix = `_${secretRef}`;
-    const bearer = Deno.env.get(`OMIE_BEARER_TOKEN${suffix}`) || '';
+    const bearer = modoOperacao === 'homologacao' ? '' : Deno.env.get(`OMIE_BEARER_TOKEN${suffix}`) || '';
     if (bearer) return { auth_tipo: 'bearer_token', bearer_token: bearer };
     const appKey = Deno.env.get(`OMIE_APP_KEY${suffix}`) || '';
     const appSecret = Deno.env.get(`OMIE_APP_SECRET${suffix}`) || '';
@@ -428,6 +434,7 @@ async function logSync(params: {
 
 Deno.serve(async req => {
   const origin = req.headers.get('origin');
+  if (origin && resolveOrigin(origin) !== origin) return reply(403, {error:'Origem não autorizada.'}, origin);
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(origin) });
   if (req.method !== 'POST') return reply(405, { error: 'Método não permitido.' }, origin);
 
@@ -450,7 +457,8 @@ Deno.serve(async req => {
     return reply(401, { error: e instanceof Error ? e.message : 'Não autenticado.' }, origin);
   }
 
-  const { empresaId, user, scoped, hasFlag } = caller;
+  const { empresaId, user, scoped, hasFlag, account } = caller;
+  const demoPermitida = demoAutorizada(empresaId, account.nivel_acesso, hasFlag);
 
   try {
     if (acao === 'status') {
@@ -462,10 +470,11 @@ Deno.serve(async req => {
         p_obra_id: obraId,
       });
       if (error) throw new Error(error.message);
-      return reply(200, data, origin);
+      return reply(200, { ...data, demo_autorizada: demoPermitida }, origin);
     }
 
     if (acao === 'salvar_conexao') {
+      if (!demoPermitida) return reply(403, {error:'Configuração de envio restrita ao ADM autorizado.'}, origin);
       if (!hasFlag('omie.configurar_credenciais')) {
         return reply(403, { error: 'Apenas usuários com permissão omie.configurar_credenciais (ADM) podem alterar a conexão OMIE.' }, origin);
       }
@@ -475,8 +484,15 @@ Deno.serve(async req => {
       const authTipo = ['app_key_secret', 'bearer_token', 'supabase_secret'].includes(String(body.auth_tipo))
         ? String(body.auth_tipo)
         : 'app_key_secret';
-      const permitirEscrita = body.permitir_escrita_omie === true;
+      const permitirEscrita = modo === 'homologacao' && body.permitir_escrita_omie === true;
       const secretRef = validarSecretRefPorModo(modo, authTipo, normalizarSecretRef(body.secret_ref));
+      if (modo === 'producao') return reply(423, {error: 'Envio OMIE de produção permanece bloqueado.'}, origin);
+      if (modo === 'homologacao' && (!demoPermitida || authTipo !== 'supabase_secret' || secretRef !== DEMO_SECRET_REF)) {
+        return reply(403, {error: 'Apenas o ADM da empresa autorizada pode usar a credencial fixa de demonstração.'}, origin);
+      }
+      if (modo === 'homologacao' && (!Deno.env.get('OMIE_APP_KEY_GVG_HOMOLOG') || !Deno.env.get('OMIE_APP_SECRET_GVG_HOMOLOG'))) {
+        return reply(503, {error: 'Credenciais de demonstração não configuradas.'}, origin);
+      }
 
       const existente = assertDbOk(
         await admin
@@ -540,7 +556,7 @@ Deno.serve(async req => {
           .maybeSingle(),
         'validar propriedade da obra por empresa',
       );
-      if (!obraRow) {
+      if (!obraRow || obraRow.arquivada_em) {
         return reply(403, { error: 'Obra não encontrada na empresa selecionada (acesso negado).' }, origin);
       }
     }
@@ -571,7 +587,7 @@ Deno.serve(async req => {
     // Trava de integridade (gate operacional): nenhuma operação real em modo 'producao'
     // até o proprietário resolver o alerta crítico de integridade (obra excluída e reimportada
     // com registros de faturamento residual) e definir no servidor OMIE_LIBERAR_PRODUCAO=true.
-    if (modo === 'producao' && String(Deno.env.get('OMIE_LIBERAR_PRODUCAO') || '').toLowerCase() !== 'true') {
+    if (modo === 'producao') {
       return reply(423, {
         ok: false,
         bloqueado_integridade: true,
@@ -580,15 +596,16 @@ Deno.serve(async req => {
       }, origin);
     }
 
+    if (modo !== 'homologacao' || !demoPermitida || connRow?.auth_tipo !== 'supabase_secret' || connRow?.secret_ref !== DEMO_SECRET_REF) {
+      return reply(403, {error: 'A operação real está restrita à credencial de demonstração e ao ADM autorizado.'}, origin);
+    }
     const creds = await resolveOmieCredentials(connRow || {}, modo);
 
     if (acao === 'testar_conexao') {
       try {
-        const { data, latency } = await callOmieApi('/geral/empresas/', 'ListarEmpresas', { pagina: 1, registros_por_pagina: 10 }, creds);
-        const lista = Array.isArray(data.empresas_cadastro) ? data.empresas_cadastro : [];
-        const emp = (lista[0] || {}) as Record<string, unknown>;
-        const nomeEmp = String(emp.razao_social || emp.nome_fantasia || 'Empresa OMIE conectada');
-        const cnpjEmp = String(emp.cnpj || '');
+        const { latency } = await callOmieApi('/geral/clientes/', 'ListarClientes', { pagina: 1, registros_por_pagina: 1, apenas_importado_api: 'N' }, creds);
+        const nomeEmp = 'OMIE de demonstração';
+        const cnpjEmp = '';
         const msg = `Conexão OMIE validada (${latency} ms) — ${nomeEmp}`;
         assertDbOk(
           await admin.from('ew_omie_conexoes').update({
@@ -767,6 +784,12 @@ Deno.serve(async req => {
       return reply(200, { ok: true, mensagem: msg, importados, duplicados }, origin);
     }
 
+    // Envio externo de demonstração: apenas a obra de treinamento já selecionada no EWGEST oficial.
+    if (['cadastrar_cliente_obra','cadastrar_obra_projeto','cadastrar_produtos_obra','enviar_pedido_venda','enviar_ordem_servico'].includes(acao)) {
+      if (!obraId) return reply(400, {error: 'Selecione a obra de treinamento.'}, origin);
+      const treinamento = assertDbOk(await admin.from('obras').select('codigo').eq('id', obraId).eq('empresa_id', empresaId).maybeSingle(), 'validar obra de treinamento');
+      if (String(treinamento?.codigo || '').trim().toUpperCase() !== 'TESTE-TREINAMENTO') return reply(403, {error: 'O envio de demonstração está restrito à obra TESTE-TREINAMENTO. Nenhuma obra operacional será enviada.'}, origin);
+    }
     // Ações de escrita no OMIE exigem flag explícita permitir_escrita_omie = true
     if (connRow?.permitir_escrita_omie !== true) {
       return reply(403, {
@@ -778,8 +801,16 @@ Deno.serve(async req => {
       if (!obraId) throw new Error('Informe obra_id.');
       const payload = body.payload as Record<string, unknown>;
       if (!payload || typeof payload !== 'object') throw new Error('Payload do cliente ausente.');
+      const codInt = 'EWGEST-CLI-' + obraId;
+      if (String(payload.codigo_cliente_integracao) !== codInt) throw new Error('Código de integração do cliente não corresponde à obra.');
+      const existente = assertDbOk(await admin.from('ew_omie_vinculos').select('omie_id,documento_chave').eq('empresa_id',empresaId).eq('entidade','cliente').eq('codigo_integracao',codInt).maybeSingle(), 'verificar cliente já vinculado');
+      if (Number(existente?.omie_id)>0) {
+        if (onlyDigits(existente?.documento_chave) !== onlyDigits(payload.cnpj_cpf)) throw new Error('Cliente já vinculado com outro documento. Nenhum cadastro alterado.');
+        return reply(200,{ok:true,omie_id:existente?.omie_id,mensagem:'Cliente de demonstração já vinculado, preservado sem sobrescrita.'},origin);
+      }
       const { data, latency } = await callOmieApi('/geral/clientes/', 'UpsertClienteCpfCnpj', payload, creds);
       const omieId = Number(data.codigo_cliente_omie || 0);
+      if (!omieId) throw new Error('OMIE não confirmou o ID do cliente.');
       assertDbOk(
         await admin.from('ew_omie_vinculos').upsert({
           empresa_id: empresaId,
@@ -853,6 +884,7 @@ Deno.serve(async req => {
 
         const { data, latency } = await callOmieApi('/geral/projetos/', callName, payload, creds);
         const omieId = Number(data.codigo || payload.codigo || 0);
+        if (!omieId) throw new Error('OMIE não confirmou o ID do projeto.');
         assertDbOk(
           await admin.from('ew_omie_vinculos').upsert({
             empresa_id: empresaId,
@@ -987,6 +1019,7 @@ Deno.serve(async req => {
 
         const { data, latency } = await callOmieApi('/servicos/os/', callName, payload, creds);
         const omieOsId = Number(data.nCodOS || cab.nCodOS || 0);
+        if (!omieOsId) throw new Error('OMIE não confirmou o ID da OS.');
         const numOs = String(data.cNumOS || '');
 
         assertDbOk(
@@ -1099,6 +1132,7 @@ Deno.serve(async req => {
           }
           const { data } = await callOmieApi('/geral/produtos/', callName, payload, creds);
           const omieProdId = Number(data.codigo_produto || payload.codigo_produto || 0);
+          if (!omieProdId) throw new Error('OMIE não confirmou o ID do produto.');
           if (callName === 'IncluirProduto') criados++; else atualizados++;
           if (reconciliado) reconciliados++;
           assertDbOk(
@@ -1136,6 +1170,18 @@ Deno.serve(async req => {
       payload.cabecalho = cab;
       const codIntPv = String(cab.codigo_pedido_integracao || '').trim();
       if (!codIntPv) throw new Error('codigo_pedido_integracao obrigatório para controle anti-duplicidade.');
+      // Resolve os IDs apenas de produtos já sincronizados nessa empresa, sem aceitar código fiscal presumido.
+      const itensPv = Array.isArray(payload.det) ? payload.det as Record<string, unknown>[] : [];
+      if (!itensPv.length) throw new Error('Pedido sem itens.');
+      for (const item of itensPv) {
+        const produto = item.produto as Record<string, unknown>;
+        const codigo = String(produto?.codigo || '').trim();
+        if (!codigo) throw new Error('Produto sem código.');
+        const codInt = ('EWGEST-PROD-' + codigo.replace(/[^a-zA-Z0-9._-]+/g,'-').replace(/^-+|-+$/g,'')).slice(0,60);
+        const vincProduto = assertDbOk(await admin.from('ew_omie_vinculos').select('omie_id,status').eq('empresa_id',empresaId).eq('entidade','produto').eq('codigo_integracao',codInt).maybeSingle(),'confirmar produto sincronizado');
+        if (!Number(vincProduto?.omie_id) || vincProduto?.status !== 'sincronizado') throw new Error('Produto '+codigo+' ainda não está vinculado ao OMIE. Cadastre-o antes do pedido.');
+        produto.codigo_produto = Number(vincProduto?.omie_id);
+      }
       // Trava permanente: pedido em etapa inicial, sem faturar NF-e
       cab.etapa = '10';
       const permitirAtualizacao = body.permitir_atualizacao === true || body.call === 'AlterarPedido';
@@ -1183,6 +1229,7 @@ Deno.serve(async req => {
         }
         const { data, latency } = await callOmieApi('/produtos/pedido/', callName, payload, creds);
         const omiePvId = Number(data.codigo_pedido || cab.codigo_pedido || 0);
+        if (!omiePvId) throw new Error('OMIE não confirmou o ID do pedido.');
         const numPv = String(data.numero_pedido || '');
         assertDbOk(
           await admin.from('ew_omie_vinculos').upsert({
