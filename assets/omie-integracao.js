@@ -21,11 +21,11 @@
   let corePromise = null;
   let apiCorePromise = null;
   const loadCore = () => {
-    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261221p');
+    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261222e');
     return corePromise;
   };
   const loadApiCore = () => {
-    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261222c');
+    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261222e');
     return apiCorePromise;
   };
 
@@ -282,10 +282,12 @@
     };
 
     const [
-      niveisOrcamento, esquadrias, faturamentos, despesas, romaneios, fornecedores, locais, revisoes,
+      niveisOrcamento, orcamentoRows, esquadrias, faturamentos, despesas, romaneios, fornecedores, locais, revisoes,
       materiaisObra, perfis, acessorios, variacoes, comprasSolicitacoes, comprasPedidos, estoqueMovimentos,
+      insumos, insumosMovimentos,
     ] = await Promise.all([
       temPermissao('financeiro.consultar') ? safeGet('ew_obra_orcamento_niveis',{select:'nivel_nome,categoria_base,faturar,valor,empresa_faturamento_nome',empresa_id:eqEmp,obra_id:eqObra,order:'linha.asc'}) : null,
+      temPermissao('financeiro.consultar') ? safeGet('ew_obra_orcamento',{select:'aluminio,acessorios,vidros,outros,fabricacao,instalacao',empresa_id:eqEmp,obra_id:eqObra,limit:'1'}) : [],
       safeGet('esquadrias', { select: 'id,codigo,descricao,localizacao,largura_mm,altura_mm,quantidade,qtd_liberada,qtd_fabricada', empresa_id: eqEmp, obra_id: eqObra, limit: '2000' }),
       safeGet('ew_obra_faturamentos', { select: '*', empresa_id: eqEmp, obra_id: eqObra, order: 'criado_em.desc', limit: '1000' }),
       safeGet('ew_obra_despesas', { select: '*', empresa_id: eqEmp, obra_id: eqObra, order: 'criado_em.desc', limit: '1000' }),
@@ -300,6 +302,8 @@
       safeGet('ew_compras_solicitacoes', { select: 'id,numero,status,criado_em,observacoes', empresa_id: eqEmp, obra_id: eqObra, order: 'criado_em.desc', limit: '500' }),
       safeGet('ew_compras_pedidos', { select: 'id,numero,status,criado_em,fornecedor_nome,observacoes', empresa_id: eqEmp, obra_id: eqObra, order: 'criado_em.desc', limit: '500' }),
       safeGet('ew_estoque_obras_movimentos', { select: 'variacao_id,quantidade_delta,unidade,comprimento_mm', empresa_id: eqEmp, obra_id: eqObra, limit: '5000' }),
+      safeGet('ew_insumos', { select: 'id,categoria,codigo,descricao,unidade', empresa_id: eqEmp, limit: '2000' }),
+      safeGet('ew_estoque_insumos_movimentos', { select: 'insumo_id,categoria,codigo,descricao,unidade,quantidade_delta', empresa_id: eqEmp, obra_id: eqObra, limit: '2000' }),
     ]);
 
     const fatIds = faturamentos.map(f => f.id).filter(Boolean);
@@ -316,6 +320,7 @@
 
     return {
       niveisOrcamento,
+      orcamento: Array.isArray(orcamentoRows) ? (orcamentoRows[0] || null) : null,
       esquadrias,
       faturamentos,
       faturamentoItens,
@@ -333,6 +338,8 @@
       comprasPedidos,
       comprasPedidosItens,
       estoqueMovimentos,
+      insumos,
+      insumosMovimentos,
     };
   }
 
@@ -371,6 +378,8 @@
       fornecedoresDados: fornComMem,
       itensOsManuais: state.itensOsManuais || [],
       equivalencias: state.equivalencias || [],
+      niveisOrcamento: d.niveisOrcamento || [],
+      orcamento: d.orcamento || null,
       esquadrias: d.esquadrias || [],
       precificacaoItens: d.precificacaoItens || [],
       faturamentos: d.faturamentos || [],
@@ -387,6 +396,8 @@
       comprasPedidos: d.comprasPedidos || [],
       comprasPedidosItens: d.comprasPedidosItens || [],
       estoqueMovimentos: d.estoqueMovimentos || [],
+      insumos: d.insumos || [],
+      insumosMovimentos: d.insumosMovimentos || [],
     };
   }
 
@@ -501,8 +512,21 @@
   }
 
   function resumoFinanceiroOmie() {
-    const itens=state.obraData?.niveisOrcamento;
-    if (!itens || !temPermissao('financeiro.consultar')) return '';
+    if (!temPermissao('financeiro.consultar')) return '';
+    let itens = state.obraData?.niveisOrcamento;
+    if ((!Array.isArray(itens) || !itens.length) && state.obraData?.orcamento && state.core?.montarTetosOrcamentariosObra) {
+      const tetos = state.core.montarTetosOrcamentariosObra(contextoAtual());
+      if (tetos?.itens?.length) {
+        itens = tetos.itens.map(t => ({
+          nivel_nome: t.nivel_nome,
+          categoria_base: t.categoria_base,
+          faturar: t.faturar === true,
+          valor: Number(t.valor_previsto || 0),
+          empresa_faturamento_nome: t.empresa_faturamento || (t.faturar ? 'Empresa a definir' : 'Teto orçamentário de gasto'),
+        }));
+      }
+    }
+    if (!itens) return '';
     if (!itens.length || itens.some(x=>typeof x.faturar!=='boolean'||x.valor==null||!Number.isFinite(Number(x.valor)))) return '<p class="hint">Orçamento por categoria indisponível. Consulte o financeiro da obra.</p>';
     const moeda=centavos=>(centavos/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
     const total=lista=>lista.reduce((n,x)=>n+Math.round(Number(x.valor)*100),0);
@@ -513,7 +537,7 @@
         ${linhas.map(x=>`<div style="display:flex;justify-content:space-between;gap:8px;align-items:start;flex-wrap:wrap;border-top:1px solid #e3ebf1;padding-top:8px;margin-top:8px"><div>${esc(x.nivel_nome)}<div class="hint">${esc(x.empresa_faturamento_nome||'Empresa a definir')}${faturar && !['fabricacao','instalacao'].includes(x.categoria_base)?' · Fora do envio automático, requer composição e vínculo próprios':''}</div></div><strong>${moeda(total([x]))}</strong></div>`).join('')}
       </section>`;
     };
-    return `<div style="margin:14px 0"><strong>Orçamento da obra · ${moeda(total(itens))}</strong><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:12px;margin:10px 0">${grupo(true,'Faturável')}${grupo(false,'Tetos de gastos')}</div><p class="hint">Valores previstos no EWGEST. Os tetos não geram pedidos, despesas nem cobranças no OMIE.</p></div>`;
+    return `<div style="margin:14px 0"><strong>Orçamento da obra · ${moeda(total(itens))}</strong><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:12px;margin:10px 0">${grupo(true,'Faturável')}${grupo(false,'Tetos de gastos')}</div><p class="hint">Valores previstos no EWGEST. Os tetos não geram pedidos, despesas nem cobranças no OMIE (exportados na aba Tetos_Orcamentarios_Obra do arquivo 10 de apoio).</p></div>`;
   }
 
   function renderTabApi(obraAtual, canSync, canCred) {
@@ -827,7 +851,7 @@
             </div>
           `;
         })() : ''}
-        ${state.tab==='api' ? resumoFinanceiroOmie() : ''}
+        ${['api', 'geracao'].includes(state.tab) ? resumoFinanceiroOmie() : ''}
         <details id="omieGeneralAdvanced" class="omieDisclosure" ${['cadastros','equivalencias','diagnostico'].includes(state.tab) ? 'open' : ''}>
           <summary>Dados da obra e opções avançadas</summary>
           <div class="omieActions">
@@ -995,6 +1019,24 @@
             </div>
             ${camposOsExtras}
           </div>
+          <details class="omieDisclosure" id="omieNcmSessaoBox" style="margin-top:10px" ${(od.ncm_esquadrias_sessao || od.ncm_perfis_sessao || od.ncm_acessorios_sessao) ? 'open' : ''}>
+            <summary>Classificação fiscal complementar (NCM — opcional, somente nesta sessão)</summary>
+            <p class="hint" style="margin:6px 0 8px">O EWGEST não inventa NCM genérico. Se desejar habilitar a exportação/envio imediato de produtos sem NCM cadastrado, informe o código de 8 dígitos validado pela contabilidade (mantido apenas em memória).</p>
+            <div class="omieGrid2">
+              <div>
+                <label>NCM Esquadrias (8 dígitos)</label>
+                <input name="ncm_esquadrias_sessao" inputmode="numeric" maxlength="8" pattern="[0-9]{8}" value="${esc(od.ncm_esquadrias_sessao || '')}" placeholder="Validar com contador (ex.: 8 dígitos)">
+              </div>
+              <div>
+                <label>NCM Perfis de Alumínio (8 dígitos)</label>
+                <input name="ncm_perfis_sessao" inputmode="numeric" maxlength="8" pattern="[0-9]{8}" value="${esc(od.ncm_perfis_sessao || '')}" placeholder="Validar com contador (ex.: 8 dígitos)">
+              </div>
+              <div>
+                <label>NCM Acessórios (8 dígitos)</label>
+                <input name="ncm_acessorios_sessao" inputmode="numeric" maxlength="8" pattern="[0-9]{8}" value="${esc(od.ncm_acessorios_sessao || '')}" placeholder="Validar com contador (ex.: 8 dígitos)">
+              </div>
+            </div>
+          </details>
           <div class="omieActions">
             <button type="submit" class="btn secondary">Conferir e seguir para próxima etapa</button>
           </div>
