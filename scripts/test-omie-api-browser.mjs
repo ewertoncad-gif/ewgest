@@ -50,7 +50,19 @@ const fixtureScript = `
     if (table === 'ew_precificacao_revisoes_itens') return [{ esquadria_id: 'e1', fabricacao_centavos: 400000, instalacao_centavos: 250000 }];
     return [];
   }
-  async function request() { throw Error('backend offline simulado'); }
+  async function request(path, opts = {}) {
+    if (String(path).startsWith('/functions/v1/')) {
+      const r = await fetch(API_BASE + path, {
+        method: opts.method || 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: opts.body ? JSON.stringify(opts.body) : undefined,
+      });
+      const data = await r.json();
+      if (!r.ok) throw Error(data.error || 'Erro HTTP ' + r.status);
+      return data;
+    }
+    throw Error('backend offline simulado');
+  }
 `;
 
 const browser = await chromium.launch({ headless: true });
@@ -60,6 +72,13 @@ try {
   const pageErrors = [];
   let chamadasEdge = 0;
   let chamadasConsulta = 0;
+  const estadoEdge = {
+    conexao: { modo_operacao: 'homologacao', auth_tipo: 'supabase_secret', secret_ref: 'GVG_HOMOLOG', app_key_mascarada: 'SECRET:GVG_HOMOLOG', permitir_escrita_omie: true, ativo: true, ultimo_teste_ok: true, ultimo_teste_mensagem: 'Conectado ao OMIE (120 ms)' },
+    vinculos: [],
+    pedidos_compra: [],
+    ordens_servico: [],
+    historico: [],
+  };
   page.on('pageerror', e => pageErrors.push(String(e)));
 
   await page.route('https://ewgest.local/**', async route => {
@@ -73,13 +92,6 @@ try {
       assert.deepEqual(route.request().postDataJSON(), {empresa_id:'emp-1'});
       return route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({ok:true, consulta_real:true, modo:'somente_leitura', total_registros:9, registros_retornados:9, latencia_ms:100})});
     }
-    let estadoEdge = {
-      conexao: { modo_operacao: 'homologacao', auth_tipo: 'supabase_secret', secret_ref: 'GVG_HOMOLOG', app_key_mascarada: 'SECRET:GVG_HOMOLOG', permitir_escrita_omie: true, ativo: true, ultimo_teste_ok: true, ultimo_teste_mensagem: 'Conectado ao OMIE (120 ms)' },
-      vinculos: [],
-      pedidos_compra: [],
-      ordens_servico: [],
-      historico: [],
-    };
     if (url.pathname === '/functions/v1/ewgest-omie') {
       chamadasEdge++;
       const body = route.request().postDataJSON() || {};
