@@ -53,3 +53,12 @@
 /assets/entregas-producao.css
   Content-Type: text/css; charset=utf-8
   Cache-Control: no-store
+
+
+/assets/omie-integracao.js
+  Content-Type: text/javascript; charset=utf-8
+  Cache-Control: no-cache, max-age=0, must-revalidate
+
+/assets/omie-xlsx.mjs
+  Content-Type: text/javascript; charset=utf-8
+  Cache-Control: no-cache, max-age=0, must-revalidate
