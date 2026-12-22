@@ -1903,7 +1903,7 @@ export function montarLinhasOmie(tipoId, ctx) {
   throw Error('Tipo de planilha OMIE não suportado: ' + tipoId);
 }
 
-const COMPLEMENTAR_CAMPOS = [
+export const COMPLEMENTAR_CAMPOS = [
   ['cliente_cnpj_cpf', 'CNPJ ou CPF do cliente da obra (somente números ou formatado)'],
   ['cliente_razao_social', 'Razão Social / Nome Completo do cliente no OMIE'],
   ['cliente_nome_fantasia', 'Nome Fantasia / Nome Abreviado do cliente no OMIE'],
@@ -1930,6 +1930,9 @@ const COMPLEMENTAR_CAMPOS = [
   ['os_cidade_prestacao', 'Cidade de prestação do serviço'],
   ['os_etapa', 'Etapa da OS (nome exato no OMIE, opcional)'],
   ['os_observacoes', 'Observações internas da OS'],
+  ['ncm_esquadrias_sessao', 'NCM fiscal complementar (8 dígitos, apenas na sessão) para esquadrias sem NCM cadastrado'],
+  ['ncm_perfis_sessao', 'NCM fiscal complementar (8 dígitos, apenas na sessão) para perfis de alumínio sem NCM cadastrado'],
+  ['ncm_acessorios_sessao', 'NCM fiscal complementar (8 dígitos, apenas na sessão) para acessórios sem NCM cadastrado'],
 ];
 
 export function gerarPlanilhaComplementarSimplificada({ empresa = '', obra = {}, fornecedores = [] } = {}) {
@@ -2087,6 +2090,7 @@ export async function calcularHashLote(tipoId, obraId, rows) {
 export function montarMateriaisNecessariosObra(ctx = {}) {
   const {
     obra = {},
+    obraDados = {},
     configEmpresa = {},
     equivalencias = [],
     esquadrias = [],
@@ -2103,6 +2107,9 @@ export function montarMateriaisNecessariosObra(ctx = {}) {
     return /^\d{8}$/.test(d) ? d : '';
   };
   const ncmEsquadriaCfg = normalizarNcm8(configEmpresa.ncm_esquadria_padrao);
+  const ncmEsqSessao = normalizarNcm8(obraDados.ncm_esquadrias_sessao);
+  const ncmPerfilSessao = normalizarNcm8(obraDados.ncm_perfis_sessao);
+  const ncmAcessSessao = normalizarNcm8(obraDados.ncm_acessorios_sessao);
   const unidadePadrao = (configEmpresa.unidade_padrao || 'UN').trim();
   const prefixoObraCod = slugArquivoOmie(obra.codigo || '').slice(0, 16);
   const precByEsq = new Map(precificacaoItens.map(p => [p.esquadria_id, p]));
@@ -2130,7 +2137,9 @@ export function montarMateriaisNecessariosObra(ctx = {}) {
       ? arredondar2((Number(prec.fabricacao_centavos || 0) + Number(prec.instalacao_centavos || 0)) / 100)
       : 0;
     const unit = qtd > 0 ? arredondar2(totalReais / qtd) : 0;
-    const ncmEsq = normalizarNcm8(eq?.ncm || esq.ncm || ncmEsquadriaCfg);
+    const ncmCadastroEsq = normalizarNcm8(eq?.ncm || esq.ncm || ncmEsquadriaCfg);
+    const ncmEsq = ncmCadastroEsq || ncmEsqSessao;
+    const ncmEsqStatus = ncmCadastroEsq ? 'Confirmado' : (ncmEsqSessao ? 'Confirmado na sessão' : 'Sem NCM confirmado');
     const codVisivel = String(esq.codigo || '').trim();
     const codOmie = eq?.codigo_omie
       || configEmpresa.codigo_produto_fabricacao
@@ -2149,7 +2158,7 @@ export function montarMateriaisNecessariosObra(ctx = {}) {
       valor_total: totalReais,
       ncm: ncmEsq,
       ncm_confirmado: Boolean(ncmEsq),
-      ncm_status: ncmEsq ? 'Confirmado' : 'Sem NCM confirmado',
+      ncm_status: ncmEsqStatus,
     });
   }
 
@@ -2205,7 +2214,10 @@ export function montarMateriaisNecessariosObra(ctx = {}) {
       || buscarEquivalencia(equivalencias, tipoEq, codBase)
       || buscarEquivalencia(equivalencias, 'tipologia_produto', codComp)
       || buscarEquivalencia(equivalencias, 'tipologia_produto', codBase);
-    const ncmMat = normalizarNcm8(eqMat?.ncm || vari?.ncm || base?.ncm || m.ncm);
+    const ncmCadastroMat = normalizarNcm8(eqMat?.ncm || vari?.ncm || base?.ncm || m.ncm);
+    const ncmSessaoMat = isPerfil ? ncmPerfilSessao : ncmAcessSessao;
+    const ncmMat = ncmCadastroMat || ncmSessaoMat;
+    const ncmStatusMat = ncmCadastroMat ? 'Confirmado' : (ncmSessaoMat ? 'Confirmado na sessão' : 'Sem NCM confirmado');
     const baseCompra = isPerfil ? barrasQtd : cortesOuQtd;
     const saldoPendente = baseCompra !== null ? Math.max(0, arredondar2(baseCompra - qtdRecebida)) : null;
     const statusCompra = isPerfil
@@ -2233,12 +2245,103 @@ export function montarMateriaisNecessariosObra(ctx = {}) {
       valor_total: 0,
       ncm: ncmMat,
       ncm_confirmado: Boolean(ncmMat),
-      ncm_status: ncmMat ? 'Confirmado' : 'Sem NCM confirmado',
+      ncm_status: ncmStatusMat,
     });
   }
   itens.push(...matPorChave.values());
 
   return itens;
+}
+
+/**
+ * Consolida os valores orçamentários por categoria da obra, separando estritamente:
+ * - Receitas Faturáveis (ex.: fabricação, instalação quando faturar = true)
+ * - Tetos Orçamentários de Gastos Não Faturáveis (perfis/alumínio, acessórios, vidros, outros insumos)
+ * Jamais mistura tetos de gastos com receitas faturáveis ou gera contas a pagar/receber automaticamente.
+ */
+export function montarTetosOrcamentariosObra(ctx = {}) {
+  const {
+    niveisOrcamento = [],
+    orcamento = null,
+    despesas = [],
+    faturamentos = [],
+  } = ctx || {};
+
+  const despesasAtivas = (despesas || []).filter(d => !['cancelada', 'estornada', 'rejeitada'].includes(String(d.status || '').toLowerCase()));
+  const faturamentosAtivos = (faturamentos || []).filter(f => String(f.status || 'emitido').toLowerCase() !== 'cancelado');
+
+  const somarDespPorCat = catBase => {
+    const alvo = normalizarTexto(catBase);
+    return arredondar2(despesasAtivas
+      .filter(d => normalizarTexto(d.categoria) === alvo)
+      .reduce((acc, d) => acc + Number(d.valor || 0), 0));
+  };
+  const somarFatPorCat = catBase => {
+    const alvo = normalizarTexto(catBase);
+    return arredondar2(faturamentosAtivos
+      .filter(f => normalizarTexto(f.categoria) === alvo)
+      .reduce((acc, f) => acc + Number(f.valor_total || 0), 0));
+  };
+
+  const itens = [];
+  let origem = 'indisponivel';
+
+  if (Array.isArray(niveisOrcamento) && niveisOrcamento.length) {
+    origem = 'ew_obra_orcamento_niveis';
+    for (const n of niveisOrcamento) {
+      const valor = arredondar2(Number(n.valor || 0));
+      const faturar = n.faturar === true;
+      const catBase = String(n.categoria_base || '').trim() || 'outros';
+      const realizado = faturar ? somarFatPorCat(catBase) : somarDespPorCat(catBase);
+      itens.push({
+        nivel_nome: String(n.nivel_nome || catBase).trim(),
+        categoria_base: catBase,
+        faturar,
+        natureza: faturar ? 'Receita Faturável' : 'Teto Orçamentário de Gasto (Não Faturável)',
+        empresa_faturamento: String(n.empresa_faturamento_nome || '').trim(),
+        valor_previsto: valor,
+        valor_realizado: realizado,
+        saldo_disponivel: arredondar2(valor - realizado),
+        orientacao_omie: faturar
+          ? 'Receita contratual: seguir via Pedido de Venda (fabricação) ou Ordem de Serviço (instalação).'
+          : 'Teto orçamentário de gasto (NÃO é receita faturável nem Conta a Pagar). Usar como referência de orçamento/compras no OMIE.',
+      });
+    }
+  } else if (orcamento && typeof orcamento === 'object') {
+    origem = 'ew_obra_orcamento';
+    const defs = [
+      { key: 'aluminio', nome: 'Perfis de Alumínio', faturar: false },
+      { key: 'acessorios', nome: 'Acessórios', faturar: false },
+      { key: 'vidros', nome: 'Vidros', faturar: false },
+      { key: 'outros', nome: 'Outros Insumos / Materiais', faturar: false },
+      { key: 'fabricacao', nome: 'Fabricação (Mão de Obra / Industrialização)', faturar: true },
+      { key: 'instalacao', nome: 'Instalação / Montagem', faturar: true },
+    ];
+    for (const d of defs) {
+      const valor = arredondar2(Number(orcamento[d.key] || 0));
+      if (valor <= 0) continue;
+      const realizado = d.faturar ? somarFatPorCat(d.key) : somarDespPorCat(d.key);
+      itens.push({
+        nivel_nome: d.nome,
+        categoria_base: d.key,
+        faturar: d.faturar,
+        natureza: d.faturar ? 'Receita Faturável' : 'Teto Orçamentário de Gasto (Não Faturável)',
+        empresa_faturamento: '',
+        valor_previsto: valor,
+        valor_realizado: realizado,
+        saldo_disponivel: arredondar2(valor - realizado),
+        orientacao_omie: d.faturar
+          ? 'Receita contratual: seguir via Pedido de Venda (fabricação) ou Ordem de Serviço (instalação).'
+          : 'Teto orçamentário de gasto (NÃO é receita faturável nem Conta a Pagar). Usar como referência de orçamento/compras no OMIE.',
+      });
+    }
+  }
+
+  const totalFaturavel = arredondar2(itens.filter(i => i.faturar).reduce((s, i) => s + i.valor_previsto, 0));
+  const totalTetosGasto = arredondar2(itens.filter(i => !i.faturar).reduce((s, i) => s + i.valor_previsto, 0));
+  const totalGeral = arredondar2(totalFaturavel + totalTetosGasto);
+
+  return { itens, totalFaturavel, totalTetosGasto, totalGeral, origem };
 }
 
 export function resumirPacotePlanilhasOmie(ctx = {}) {
@@ -2343,6 +2446,70 @@ export function gerarPlanilhaApoioObraCompras(ctx = {}) {
     ['PEDIDOS DE COMPRA × NECESSIDADES', 'Pedidos de compra efetivamente aprovados são exportados no modelo oficial Omie_Pedido_Compra_v1_1_3.xlsx. Já as listas de necessidades de materiais (cortes/barras CEM e acessórios a cotar) permanecem apenas nesta planilha de apoio e NUNCA são convertidas em Pedidos ou Contas a Pagar automaticamente.'],
   ];
 
+  const tetos = montarTetosOrcamentariosObra(ctx);
+  const insumosList = Array.isArray(ctx?.insumos) ? ctx.insumos : [];
+  const insumosMov = Array.isArray(ctx?.insumosMovimentos) ? ctx.insumosMovimentos : [];
+  const insumoById = new Map(insumosList.map(i => [i.id, i]));
+  const despVidrosOutros = (ctx?.despesas || []).filter(d =>
+    ['vidros', 'outros'].includes(normalizarTexto(d.categoria))
+    && !['cancelada', 'estornada', 'rejeitada'].includes(String(d.status || '').toLowerCase())
+  );
+  const vidrosInsumosRows = [];
+  const movAgg = new Map();
+  for (const m of insumosMov) {
+    const id = m.insumo_id || m.codigo || m.descricao || '';
+    if (!id) continue;
+    const base = insumoById.get(m.insumo_id) || {};
+    const prev = movAgg.get(id) || {
+      categoria: String(base.categoria || m.categoria || 'vidros'),
+      codigo: String(base.codigo || m.codigo || ''),
+      descricao: String(base.descricao || base.nome || m.descricao || 'Insumo da obra'),
+      unidade: String(m.unidade || base.unidade || 'UN'),
+      qtd: 0,
+    };
+    prev.qtd = arredondar2(prev.qtd + Number(m.quantidade_delta ?? m.quantidade ?? 0));
+    movAgg.set(id, prev);
+  }
+  for (const it of movAgg.values()) {
+    vidrosInsumosRows.push([
+      it.categoria === 'vidros' ? 'Vidros' : 'Outros Insumos',
+      it.codigo,
+      it.descricao,
+      it.unidade,
+      it.qtd,
+      0,
+      'Movimento físico EWGEST',
+      'Teto de gasto / insumo (NÃO é receita faturável)',
+    ]);
+  }
+  for (const d of despVidrosOutros) {
+    vidrosInsumosRows.push([
+      normalizarTexto(d.categoria) === 'vidros' ? 'Vidros' : 'Outros Insumos',
+      String(d.numero_documento || ''),
+      `${d.fornecedor || 'Fornecedor'} · ${d.observacoes || d.categoria || ''}`.trim(),
+      'UN',
+      1,
+      arredondar2(d.valor || 0),
+      `Despesa aprovada (${d.status || 'aprovada'})`,
+      'Gasto realizado sob teto orçamentário (NÃO é receita)',
+    ]);
+  }
+  // Também inclui os tetos de vidros/outros caso ainda não haja movimentações/despesas registradas
+  for (const t of tetos.itens.filter(x => !x.faturar && ['vidros', 'outros'].includes(normalizarTexto(x.categoria_base)))) {
+    if (!vidrosInsumosRows.length) {
+      vidrosInsumosRows.push([
+        t.nivel_nome,
+        t.categoria_base.toUpperCase(),
+        `Teto orçamentário previsto para ${t.nivel_nome}`,
+        'VERBA',
+        1,
+        t.valor_previsto,
+        'Orçamento da obra (EWGEST)',
+        'Teto orçamentário de gasto (NÃO é receita faturável nem Conta a Pagar)',
+      ]);
+    }
+  }
+
   const comprasEwgRows = [
     ...comprasSolicitacoes.map(s => [
       'Solicitação de Compra',
@@ -2361,6 +2528,12 @@ export function gerarPlanilhaApoioObraCompras(ctx = {}) {
       String(p.observacoes || ''),
     ]),
   ];
+
+  resumoRows.push(
+    ['Total Receitas Faturáveis no Orçamento da Obra (R$)', formatarMoedaBR(tetos.totalFaturavel)],
+    ['Total Tetos Orçamentários de Gastos — Perfis, Acessórios, Vidros e Outros (R$, NÃO faturáveis)', formatarMoedaBR(tetos.totalTetosGasto)],
+    ['LIMITAÇÃO OFICIAL OMIE (Tetos Orçamentários por Categoria)', 'O OMIE não possui planilha oficial nem endpoint de API para importar tetos orçamentários por categoria de obra (perfis, acessórios, vidros e outros insumos). Esses valores constam na aba Tetos_Orcamentarios_Obra sem jamais se misturarem com receitas faturáveis ou Contas a Pagar.']
+  );
 
   const tabs = [
     {
@@ -2443,6 +2616,35 @@ export function gerarPlanilhaApoioObraCompras(ctx = {}) {
         ['Severidade', 'Origem', 'Campo / Item', 'Ação Recomendada'],
         diag.pendencias.length ? diag.pendencias.map(p => [p.severidade, p.origem, p.campo, p.acao]) : [['OK', 'Geral', 'Nenhuma pendência', 'Dados técnicos conferidos']],
         ['texto', 'texto', 'texto', 'texto']
+      ),
+    },
+    {
+      name: 'Tetos_Orcamentarios_Obra',
+      xml: buildSimpleSheetXml(
+        ['Categoria / Nível', 'Categoria Base', 'Natureza', 'Empresa Faturamento', 'Valor Previsto / Teto (R$)', 'Realizado / Faturado (R$)', 'Saldo Disponível (R$)', 'Orientação OMIE'],
+        tetos.itens.length
+          ? tetos.itens.map(t => [
+              t.nivel_nome,
+              t.categoria_base,
+              t.natureza,
+              t.empresa_faturamento,
+              t.valor_previsto,
+              t.valor_realizado,
+              t.saldo_disponivel,
+              t.orientacao_omie,
+            ])
+          : [['Sem orçamento carregado', '', 'Informativo', '', 0, 0, 0, 'Consulte o módulo Financeiro da Obra (permissão financeiro.consultar) para carregar os tetos orçamentários.']],
+        ['texto', 'texto', 'texto', 'texto', 'moeda', 'moeda', 'moeda', 'texto']
+      ),
+    },
+    {
+      name: 'Vidros_e_Outros_Insumos',
+      xml: buildSimpleSheetXml(
+        ['Categoria', 'Código / Doc.', 'Descrição', 'Unidade', 'Quantidade', 'Valor (R$)', 'Origem EWGEST', 'Natureza'],
+        vidrosInsumosRows.length
+          ? vidrosInsumosRows
+          : [['Vidros / Outros', '', 'Nenhum vidro ou outro insumo movimentado/orçado nesta obra', '', 0, 0, 'EWGEST', 'Teto de gasto (NÃO é receita faturável)']],
+        ['texto', 'texto', 'texto', 'texto', 'numero', 'moeda', 'texto', 'texto']
       ),
     },
   ];
@@ -2711,9 +2913,10 @@ export async function gerarPacoteZipObraOmie(ctx = {}, templatesPorTipo = {}) {
   guiaLinhas.push('- Instalacao de esquadrias (servico / NFS-e) segue em 05_Omie_Ordens_Servico_Instalacao (modelo oficial v1.3.2).');
   guiaLinhas.push('- Pedidos de compra efetivamente aprovados seguem em 06_Omie_Pedido_Compra_Aprovados (modelo oficial v1.1.3 multi-secao).');
   guiaLinhas.push('- ANTI-DUPLICIDADE FINANCEIRA: nao importe 08_Omie_Contas_Receber para documentos ja gerados por 04 (Pedido de Venda) ou 05 (Ordem de Servico) no OMIE, nem 09_Omie_Contas_Pagar para notas ja lancadas por 06 (Pedido de Compra).');
-  guiaLinhas.push('- Necessidades de perfis, acessorios e materiais de compra seguem em 10_EWGEST_Necessidades_Materiais_e_Compras e NUNCA sao convertidas em Pedidos de Compra ou Contas a Pagar automaticamente.');
+  guiaLinhas.push('- Necessidades de perfis, acessorios, vidros, outros insumos e tetos orcamentarios por categoria seguem em 10_EWGEST_Necessidades_Materiais_e_Compras (abas Tetos_Orcamentarios_Obra e Vidros_e_Outros_Insumos) e NUNCA sao convertidas em receitas faturaveis, Pedidos de Compra ou Contas a Pagar automaticamente.');
+  guiaLinhas.push('- LIMITACAO OFICIAL OMIE: o OMIE nao possui planilha oficial para importar tetos orcamentarios por categoria de obra; use a aba Tetos_Orcamentarios_Obra como referencia de controle orcamentario por projeto.');
   guiaLinhas.push('- Omie_Produtos_v1_9_9.xlsx: modelo nao embutido por limite de tamanho; carregue-o manualmente na tela Integracao OMIE ou utilize a API direta (/geral/produtos/).');
-  guiaLinhas.push('- Itens sem NCM fiscal confirmado estao sinalizados como "Sem NCM confirmado" e devem ser conferidos antes da emissao fiscal.');
+  guiaLinhas.push('- Itens sem NCM fiscal confirmado estao sinalizados como "Sem NCM confirmado" e devem ser conferidos antes da emissao fiscal (ou preenchidos opcionalmente na sessao com NCM de 8 digitos validado pelo contador).');
 
   entries.set('00_LEIA_ME_ORDEM_IMPORTACAO.txt', guiaLinhas.join('\n'));
   const zipBlob = zipEntries(entries);
