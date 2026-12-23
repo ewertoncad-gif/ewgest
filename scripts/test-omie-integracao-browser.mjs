@@ -133,8 +133,8 @@ try {
   assert.ok(opts.some(t => t.includes('Residencial Essence')));
   assert.ok(!opts.some(t => t.includes('Obra Outra Empresa')), 'Isolamento por empresa obrigatório');
 
-  // 2. Modelo padrão selecionado inclui Omie_Ordens_Servico_v1_3_2.xlsx
-  assert.equal(await page.locator('#omieTipoSelect').inputValue(), 'ordem_servico');
+  // 2. Produtos 1.9.9 abre como padrão, OS continua disponível no seletor.
+  assert.equal(await page.locator('#omieTipoSelect').inputValue(), 'produtos');
 
   assert.equal(await page.locator('.omieMainTabs button').count(), 2);
   // Entrada neutra: nenhuma operação ou formulário aberto automaticamente.

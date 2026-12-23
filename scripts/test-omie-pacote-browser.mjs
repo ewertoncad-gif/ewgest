@@ -130,6 +130,7 @@ try {
   await page.goto('https://ewgest.test/index.html');
   await page.evaluate(() => window.ewOmieIntegracao.abrir());
   await page.waitForSelector('#omieObraSelect');
+  await page.selectOption('#omieTipoSelect','ordem_servico');
   await page.click('[data-omie-tab="geracao"]');
   await page.waitForSelector('#omiePacoteTable');
 
@@ -201,14 +202,12 @@ try {
   const osXml = await readSheet1('05_Omie_Ordens_Servico_Instalacao_');
   assert.ok(osXml.includes('EA2') && osXml.includes('EA5') && osXml.includes('PA1') && osXml.includes('500') && osXml.includes('1200') && osXml.includes('700'), '05 Ordens de Serviço deve detalhar instalação por esquadria (500, 1200, 700), nunca colapsar em 1 linha genérica');
 
-  // 5. Verifica Card de Conferência Unificada e Fluxo de Sincronização Completa (6 etapas) via API no Chromium
+  // 5. Verifica Card de Conferência Unificada e bloqueio de envio sem conexão real OMIE (sem simular resultados)
   assert.ok((await page.locator('#omieConferenciaObraCard').textContent())?.includes('24.400,00'), 'Card de conferência deve exibir total de fabricação (R$ 24.400,00)');
   await page.click('[data-omie-tab="api"]');
-  await page.waitForSelector('#omieBtnSyncObraCompleta');
-  await page.click('#omieBtnSyncObraCompleta');
-  await page.waitForSelector('#omieSyncProgressTable');
-  const syncRows = await page.locator('#omieSyncProgressTable tbody tr').count();
-  assert.equal(syncRows, 6, 'Tabela de progresso da API deve exibir as 6 etapas da obra');
+  await page.waitForSelector('#omieStatusConexao');
+  assert.ok((await page.innerText('#omieStatusConexao')).includes('Desconectado'), 'Sem Edge Function conectada deve exibir Desconectado');
+  assert.equal(await page.locator('#omieBtnSyncObraCompleta').isDisabled(), true, 'Sem conexão real OMIE o botão de envio deve ficar desabilitado (não simular)');
 
   // 6. Mobile 375px sem erro JS
   await page.setViewportSize({ width: 375, height: 812 });
