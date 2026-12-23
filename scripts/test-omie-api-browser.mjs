@@ -25,7 +25,7 @@ const fixtureScript = `
   let currentAccessFlags = {
     'financeiro.consultar': true,
     'financeiro.faturar': true,
-    'cadastros.editar': true,
+    'cadastros.editar': true, 'cadastros.consultar':true,
     'omie.consultar': true,
     'omie.configurar': true,
     'omie.exportar': true,
@@ -50,7 +50,13 @@ const fixtureScript = `
     if (table === 'ew_precificacao_revisoes_itens') return [{ esquadria_id: 'e1', fabricacao_centavos: 400000, instalacao_centavos: 250000 }];
     return [];
   }
+  let eqs = [];
   async function request(path, opts = {}) {
+    if(path.endsWith('/ew_omie_consultar')) return {equivalencias:eqs};
+    if(path.endsWith('/ew_omie_salvar_equivalencias')) {
+      eqs=opts.body.p_equivalencias;
+      return {equivalencias:eqs};
+    }
     if (String(path).startsWith('/functions/v1/')) {
       const r = await fetch(API_BASE + path, {
         method: opts.method || 'POST',
@@ -109,6 +115,11 @@ try {
         estadoEdge.conexao.ultimo_teste_mensagem = 'Conectado ao OMIE (88 ms)';
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, latencia_ms: 88, mensagem: 'Conectado ao OMIE (88 ms)' }) });
       }
+      if(body.acao==='cadastrar_produtos_obra'){
+        assert.equal(body.itens[0].ncm,'76101000');
+        assert.equal(body.incluir_fornecedores,true);
+        return route.fulfill({json:{ok:true,resultados:[{omie_id:321}],vinculados:0}});
+      }
       if (body.acao === 'cadastrar_cliente_obra') {
         estadoEdge.vinculos = [...estadoEdge.vinculos.filter(v => v.entidade !== 'cliente'), { entidade: 'cliente', ewgest_id: 'obra-1', omie_id: 9001 }];
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, omie_id: 9001, mensagem: 'Cliente sincronizado no OMIE (ID 9001).' }) });
@@ -138,6 +149,20 @@ try {
 
   await page.evaluate(() => {
     document.getElementById('startup').classList.add('hidden');
+    document.getElementById('abrirFiscalOmie').click();
+  });
+  await page.waitForSelector('#fiscalOmie select[name="grupo"]',{state:'attached'});
+  await page.evaluate(()=>{
+    const f=document.querySelector('#fiscalOmie section form');
+    f.elements.grupo.value='portas';
+    f.elements.grupo.dispatchEvent(new Event('change'));
+    if (f.elements.ncm.value!=='76101000' || f.elements.revisado.checked) throw Error('Sugestão fiscal inválida');
+    f.elements.revisado.checked=true;
+    f.requestSubmit();
+  });
+  await page.waitForFunction(()=>document.querySelector('#fiscalOmie [role=status]')?.textContent.includes('Regra salva'));
+  await page.evaluate(()=>{
+    document.querySelector('#fiscalOmie').close();
     document.getElementById('omiePage').classList.remove('hidden');
     window.ewOmieIntegracao.abrir();
   });
@@ -176,7 +201,9 @@ try {
   assert.equal(await page.inputValue('#omieAppKeyInput'), '', 'Campo App Key deve ser limpo após envio ao backend');
   assert.equal(await page.inputValue('#omieAppSecretInput'), '', 'Campo App Secret deve ser limpo após envio ao backend');
 
-  // Operações individuais reais via Edge Function
+  await page.click('#omieBtnCadProdutos');
+  await page.waitForFunction(()=>document.getElementById('omieFeedback')?.textContent.includes('Produtos confirmados pelo OMIE: 1'));
+  // Operações individuais com respostas controladas
   await page.click('#omieApiAdvanced > summary');
   await page.waitForSelector('#omieBtnCadCliente');
   await page.click('#omieBtnCadCliente');

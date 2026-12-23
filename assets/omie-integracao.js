@@ -355,6 +355,7 @@
         token: session.access_token,
         body: { p_empresa_id: companyId, p_obra_id: obraId || null },
       });
+      if (companyId !== state.companyId || obraId !== state.obraId) return;
       state.backendDisponivel = true;
       const cfg = { ...(res?.config_empresa || {}) };
       delete cfg.conta_corrente_padrao; // Garantia defensiva: nunca persistida
@@ -362,6 +363,7 @@
       state.equivalencias = Array.isArray(res?.equivalencias) ? res.equivalencias : [];
       state.exportacoes = Array.isArray(res?.exportacoes) ? res.exportacoes : [];
     } catch {
+      if (companyId !== state.companyId || obraId !== state.obraId) return;
       state.backendDisponivel = false;
       state.configEmpresa = {}; state.equivalencias = [];
       state.exportacoes = [];
@@ -1581,7 +1583,7 @@
     } else if (acao === 'cadastrar_produtos_obra') {
       const lote = core.prepararLoteProdutosObraOmie(ctx, []);
       if (!lote.prontos.length) throw Error('Nenhum produto com NCM confirmado. Confirme o cadastro fiscal antes de enviar.');
-      let total = 0, vinculosConfirmados = 0;
+      let total = 0, vinculosConfirmados = 0, preservados = 0;
       for (let i=0; i<lote.prontos.length; i+=5) {
         const itens = lote.prontos.slice(i,i+5).map(p=>p.payload.param);
         state.etapaEnvio='Enviando produtos '+(i+1)+' a '+(i+itens.length)+' de '+lote.prontos.length+'…';
@@ -1590,11 +1592,12 @@
         const r = await enviar({itens,incluir_fornecedores:true});
         if (esperados && r.vinculados !== esperados) throw Error('Produto processado, mas o CFOP de entrada não foi confirmado. Confira os vínculos no OMIE.');
         vinculosConfirmados += Number(r.vinculados || 0);
+        preservados += r.resultados.filter(x=>x.call==="Preservado").length;
         state.etapaEnvio=null;
         if (r.resultados?.length !== itens.length || r.resultados.some(x=>!Number(x.omie_id))) throw Error('O OMIE não confirmou todos os produtos do lote.');
         total += itens.length;
       }
-      res = {ok:true,mensagem: total+' produtos confirmados pelo OMIE · '+vinculosConfirmados+' vínculos fiscais · '+lote.pendentesNcm.length+' retidos sem NCM.'};
+      res = {ok:true,mensagem: 'Produtos confirmados pelo OMIE: '+total+' · '+vinculosConfirmados+' vínculos fiscais · '+preservados+' já existentes, sem alteração · '+lote.pendentesNcm.length+' retidos sem NCM.'};
     } else if (acao === 'enviar_pedido_venda') {
       if (!vinc('cliente') || !vinc('projeto')) throw Error('Cadastre primeiro o cliente e o projeto da obra.');
       const p = core.buildPayloadPedidoVendaOmie(ctx,vinc('cliente'),vinc('projeto'),null);
