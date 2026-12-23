@@ -262,7 +262,7 @@
           if (!resp.ok) return;
           const bytes = new Uint8Array(await resp.arrayBuffer());
           const info = await state.core.inspecionarModeloOmie(bytes, tipoId);
-          cached = { bytes, filename: spec.arquivo, info, origem: 'embutido_oficial', carregadoEm: new Date().toISOString() };
+          cached = { bytes, filename: spec.arquivo, fileName: spec.arquivo, info, origem: 'embutido_oficial', carregadoEm: new Date().toISOString() };
           embeddedTemplatesCache.set(tipoId, cached);
         }
         if (!loadTemplateMem(companyId, tipoId)) {
@@ -1215,15 +1215,15 @@
               </table>
             </div>
             <p class="hint" style="margin-top:8px">
-              <strong>Transparência fiscal:</strong> Fabricação (produto/NF-e) sai em <em>03 — Pedido de Venda</em>; Instalação (serviço/NFS-e) sai em <em>04 — Ordem de Serviço (v1.3.2)</em>; necessidades de perfis/acessórios e compras saem no arquivo <em>08</em> e <strong>nunca</strong> são convertidas em Contas a Pagar automaticamente.
+              <strong>Transparência fiscal:</strong> Fabricação (produto/NF-e) sai em <em>04 — Pedido de Venda</em>; Instalação (serviço/NFS-e) sai em <em>05 — Ordem de Serviço (v1.3.2)</em>; necessidades de perfis/acessórios e compras saem no arquivo <em>10</em> e <strong>nunca</strong> são convertidas em Contas a Pagar automaticamente.
             </p>
           `;
         })()}
       </div>
 
       <div class="panel" id="omieGerarPlanilhaPanel">
-        <h3>Injetar no modelo oficial OMIE (${esc(state.core?.OMIE_TIPOS?.[state.tipoId]?.titulo || state.tipoId)})</h3>
-        <p class="hint">Para importação direta no OMIE com formatação/proteção oficiais, carregue abaixo o arquivo original <strong>${esc(modeloNomeEsperado)}</strong> baixado do OMIE. Ao carregar, o arquivo oficial também entra automaticamente no download individual e no ZIP acima.</p>
+        <h3>Gerar planilha oficial OMIE (${esc(state.core?.OMIE_TIPOS?.[state.tipoId]?.titulo || state.tipoId)})</h3>
+        <p class="hint">${tpl ? 'Modelo carregado automaticamente. Use o arquivo individual ou o pacote completo.' : 'Para usar o modelo oficial, carregue o arquivo original do Omie.'}</p>
         <div class="omieUploadBox">
           ${tpl ? `
             <div>
@@ -2364,7 +2364,7 @@
       state.apiEstado = compId ? readSimStateMem(compId) : defaultApiEstado();
     }
     if (state.companyId) {
-      carregarModelosEmbutidos(state.companyId).then(() => {
+      if (!obrasDisponiveis().length) carregarModelosEmbutidos(state.companyId).then(() => {
         if (state.companyId === compId) {
           state.templateAtual = loadTemplateMem(state.companyId, state.tipoId);
           render();

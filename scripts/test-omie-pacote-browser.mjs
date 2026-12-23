@@ -130,6 +130,7 @@ try {
   await page.goto('https://ewgest.test/index.html');
   await page.evaluate(() => window.ewOmieIntegracao.abrir());
   await page.waitForSelector('#omieObraSelect');
+  await page.selectOption('#omieTipoSelect','ordem_servico');
   await page.click('[data-omie-tab="geracao"]');
   await page.waitForSelector('#omiePacoteTable');
 

@@ -1284,7 +1284,7 @@ export function analisarProntidaoObra(ctx) {
       'ALERTA',
       'Classificação Fiscal (NCM)',
       `${itensSemNcm.length} item(ns) sem NCM confirmado: ${amostra}${itensSemNcm.length > 5 ? '…' : ''}`,
-      'Cadastre o NCM fiscal efetivo no item ou nas equivalências OMIE antes de importar produtos. Nenhum NCM genérico é atribuído automaticamente.',
+      'Revise a classificação em Cadastros do sistema → NCM e CFOP. Produtos sem NCM ficam pendentes na API.',
       ['produtos']
     );
   }
@@ -2958,7 +2958,7 @@ export function regrasFiscais(eqs = []) {
 function familiaFiscal(item) {
   const d = normalizarTexto(item.descricao);
   if (/\b(pvc|madeira|aco|ferro)\b/.test(d)) return '';
-  if (item.grupo === 'Esquadria' && /\b(janelas?|portas?)\b/.test(d) && !/\b(fachada|box|guarda corpo|kit)\b/.test(d)) return 'portas';
+  if (item.grupo === 'Esquadria' && /\b(janelas?|portas?|maxim ar|maximar)\b/.test(d) && !/\b(fachada|box|guarda corpo|kit)\b/.test(d)) return 'portas';
   if (item.grupo === 'Perfil de Alumínio' && /\b(liga|6060|6061|6063|6005)\b/.test(d)) {
     if (/\b(macico|nao oco|aberto)\b/.test(d)) return 'outros';
     if (/\b(oco|tubular)\b/.test(d)) return 'ocos';
