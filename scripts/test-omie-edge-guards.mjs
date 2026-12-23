@@ -106,3 +106,5 @@ console.log('OK: test-omie-edge-guards — segregação secret_ref, soma integra
 // Acesso à obra e fornecedores usa JWT autenticado e RLS; não exige acesso administrativo global.
 assert.ok(!/admin\s*\.from\(['"](?:obras|ew_fornecedores)['"]\)/.test(edgeSrc), 'Tabelas de negócio devem usar cliente scoped, sem grants globais ao service_role');
 assert.ok(/scoped\s*\.from\('obras'\)/.test(edgeSrc), 'Validação de obra deve respeitar RLS do usuário');
+assert.ok(edgeSrc.includes("'ExcluirProdutoFornecedor'"), 'ExcluirProdutoFornecedor deve constar em BLOCKED_OMIE_METHODS');
+assert.ok(edgeSrc.includes('vinculos_reconciliados') && edgeSrc.includes('AlterarProdutoFornecedor'), 'Vínculo Produto x Fornecedor deve reconciliar duplicidade em reenvio idempotente');

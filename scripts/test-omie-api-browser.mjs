@@ -153,10 +153,18 @@ try {
   });
   await page.waitForSelector('#fiscalOmie select[name="grupo"]',{state:'attached'});
   await page.evaluate(()=>{
+    const listaTxt = document.querySelector('#fiscalOmie .cadastrosList')?.textContent || '';
+    if (!listaTxt.includes('pendente de validação fiscal')) throw Error('Lista fiscal deve sinalizar sugestão pendente de validação fiscal');
     const f=document.querySelector('#fiscalOmie section form');
+    // Digitar NCM/CFOP e ajustar código de produto novo não pode apagar os campos preenchidos
+    f.elements.ncm.value='76109000';
+    f.elements.codigo.value='OB-2026-EA2';
+    f.elements.codigo.dispatchEvent(new Event('input'));
+    if (f.elements.ncm.value!=='76109000') throw Error('Ajuste no código não deve apagar o NCM digitado');
     f.elements.grupo.value='portas';
     f.elements.grupo.dispatchEvent(new Event('change'));
     if (f.elements.ncm.value!=='76101000' || f.elements.revisado.checked) throw Error('Sugestão fiscal inválida');
+    if (!document.querySelector('#fiscalOmie [role=status]')?.textContent.includes('pendente de validação fiscal')) throw Error('Aviso deve explicitar pendência de validação fiscal');
     f.elements.revisado.checked=true;
     f.requestSubmit();
   });
@@ -168,6 +176,8 @@ try {
   });
 
   await page.waitForSelector('#omieObraSelect');
+  // Conferir que salvar nova regra com a tela OMIE aberta atualiza imediatamente os contadores na tela
+  assert.ok((await page.innerText('#omieConferenciaObraCard')).includes('Produtos prontos (NCM OK): 1'), 'Deve refletir NCM revisado no card de conferência');
 
   // 1. Preencher CNPJ do cliente na aba Dados da obra (somente memória da sessão)
   assert.equal(await page.locator('.omieMainTabs button').count(), 2);

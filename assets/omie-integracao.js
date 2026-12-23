@@ -65,15 +65,20 @@
         <p role="status"></p><div class="cadastrosList"></div>`;
       const form = corpo.querySelector('form'), f = form.elements, aviso = corpo.querySelector('[role=status]');
       const chave = () => f.grupo.value ? 'F:'+f.grupo.value : 'P:'+f.codigo.value.trim().toUpperCase();
-      function selecionar() {
+      let chaveCarregada = '';
+      function selecionar(origem = 'troca') {
         const id = chave(), r = mapa.get(id), fam = familias.find(a=>a[0]===f.grupo.value);
         f.codigo.disabled = !!fam;
         form.querySelector('fieldset').hidden = !!fam;
-        f.ncm.value = r?.ncm || fam?.[2] || '';
-        f.forn.value = r?.forn || ''; f.ref.value = r?.ref || ''; f.cfop.value = r?.cfop || ''; f.op.value = '';
+        if (origem !== 'codigo' || r || chaveCarregada) {
+          f.ncm.value = r?.ncm || fam?.[2] || '';
+          f.forn.value = r?.forn || ''; f.ref.value = r?.ref || ''; f.cfop.value = r?.cfop || '';
+          f.op.value = ['1101','2101','1102','2102'].includes(r?.cfop) ? r.cfop : '';
+        }
+        chaveCarregada = r ? id : (fam ? 'F:'+fam[0] : '');
         f.revisado.checked = false;
         f.inativar.hidden = !r;
-        aviso.textContent = r ? 'Regra revisada. Confira antes de alterar.' : fam ? 'Sugestão pendente de revisão.' : '';
+        aviso.textContent = r ? 'Regra revisada. Confira antes de alterar.' : fam ? 'Sugestão pendente de validação fiscal.' : '';
       }
       function listar() {
         const lista = corpo.querySelector('.cadastrosList');
@@ -84,15 +89,15 @@
           const btn = document.createElement('button');
           btn.type='button'; btn.className='btn secondary';
           btn.style.cssText='width:100%;margin-bottom:5px;text-align:left;white-space:normal';
-          btn.textContent = [fam?.[1] || id.slice(2),r?.ncm || fam?.[2],r?.cfop,r?'Revisado':'Sugestão'].filter(Boolean).join(' · ');
-          btn.onclick = () => {f.grupo.value=fam?.[0]||''; f.codigo.value=fam?'':id.slice(2); selecionar(); f.ncm.focus();};
+          btn.textContent = [fam?.[1] || id.slice(2),r?.ncm || fam?.[2],r?.cfop,r?'Revisado':'Sugestão · pendente de validação fiscal'].filter(Boolean).join(' · ');
+          btn.onclick = () => {f.grupo.value=fam?.[0]||''; f.codigo.value=fam?'':id.slice(2); selecionar('lista'); f.ncm.focus();};
           lista.append(btn);
         }
       }
       listar();
       if (!podeConfigurar()) {form.hidden=true;aviso.textContent='Somente consulta. Edição requer permissão de configuração Omie.';return;}
-      f.grupo.onchange=selecionar; f.codigo.oninput=selecionar;
-      f.op.onchange=()=>{f.cfop.value=f.op.value;};
+      f.grupo.onchange=()=>selecionar('grupo'); f.codigo.oninput=()=>selecionar('codigo');
+      f.op.onchange=()=>{if(f.op.value) f.cfop.value=f.op.value;};
       form.oninput=e=>{if(e.target!==f.revisado) f.revisado.checked=false;};
       let busy=false;
       async function salvar(ativo) {
@@ -116,8 +121,8 @@
           if (!atual()) return;
           if(!res?.equivalencias?.some(e=>e.chave_ewgest===eq.chave_ewgest && e.observacao===eq.observacao && e.ncm===eq.ncm)) throw Error('O servidor não confirmou a gravação.');
           mapa=core.regrasFiscais(res.equivalencias);
-          if(state.companyId===empresa) state.equivalencias=res.equivalencias;
-          listar(); selecionar(); aviso.textContent=ativo?'Regra salva para as próximas exportações.':'Regra desativada.';
+          if(state.companyId===empresa) { state.equivalencias=res.equivalencias; recalcularAnalise(); render(); }
+          listar(); selecionar('salvar'); aviso.textContent=ativo?'Regra salva para as próximas exportações.':'Regra desativada.';
         } catch(err) {aviso.textContent=err.message;} finally {busy=false;}
       }
       form.onsubmit=e=>{e.preventDefault();void salvar(true);};
@@ -126,11 +131,11 @@
   });
 
   const loadCore = () => {
-    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261223a');
+    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261223b');
     return corePromise;
   };
   const loadApiCore = () => {
-    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261223a');
+    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261223b');
     return apiCorePromise;
   };
 
@@ -1590,11 +1595,11 @@
         avisoEnvio();
         const esperados = lote.prontos.slice(i,i+5).filter(p=>p.item.compraFiscal).length;
         const r = await enviar({itens,incluir_fornecedores:true});
-        if (esperados && r.vinculados !== esperados) throw Error('Produto processado, mas o CFOP de entrada não foi confirmado. Confira os vínculos no OMIE.');
+        state.etapaEnvio=null;
+        if (!Array.isArray(r.resultados) || r.resultados.length !== itens.length || r.resultados.some(x=>!Number(x.omie_id))) throw Error('O OMIE não confirmou todos os produtos do lote.');
+        if (esperados && Number(r.vinculados || 0) !== esperados) throw Error('Produto processado, mas o CFOP de entrada não foi confirmado. Confira os vínculos no OMIE.');
         vinculosConfirmados += Number(r.vinculados || 0);
         preservados += r.resultados.filter(x=>x.call==="Preservado").length;
-        state.etapaEnvio=null;
-        if (r.resultados?.length !== itens.length || r.resultados.some(x=>!Number(x.omie_id))) throw Error('O OMIE não confirmou todos os produtos do lote.');
         total += itens.length;
       }
       res = {ok:true,mensagem: 'Produtos confirmados pelo OMIE: '+total+' · '+vinculosConfirmados+' vínculos fiscais · '+preservados+' já existentes, sem alteração · '+lote.pendentesNcm.length+' retidos sem NCM.'};
@@ -1921,7 +1926,8 @@
         state.etapaEnvio = null;
         state.syncBusy = false;
         render();
-        setFeedback('Erro ao salvar conexão OMIE: ' + (err.message || err), true);
+        const msg = state.apiCore?.traduzirErroOmie ? state.apiCore.traduzirErroOmie(err) : (err.message || String(err));
+        setFeedback('Erro ao salvar conexão OMIE: ' + msg, true);
       }
     });
 
@@ -2315,7 +2321,8 @@
         comTimeout(carregarStatusApi(state.companyId, state.obraId), 10000, 'Status da conexão API OMIE').catch(() => {
           if (seq === state.seq) {
             state.edgeDisponivel = false;
-            state.apiEstado = readSimStateMem(state.companyId);
+            state.edgeErro = 'Tempo limite ao consultar o status da conexão OMIE.';
+            state.apiEstado = defaultApiEstado();
           }
         }),
         comTimeout(carregarDadosObra(state.companyId, state.obraId), 20000, 'Carga de dados técnicos, esquadrias, perfis e acessórios da obra'),
