@@ -20,7 +20,7 @@
   );
   const estaConectadoOmie = () => state.edgeDisponivel && state.apiEstado?.conexao?.ultimo_teste_ok === true && temCredencialConfigurada();
   const usaConexaoRealLeitura = () => state.edgeDisponivel && temCredencialConfigurada();
-  const usaApiReal = () => usaConexaoRealLeitura() && state.apiEstado?.conexao?.permitir_escrita_omie !== false;
+  const usaApiReal = () => usaConexaoRealLeitura() && state.apiEstado?.conexao?.permitir_escrita_omie === true;
   const destinoAplicativoTesteOmie = () => state.edgeDisponivel && modoConexaoAtual() === 'homologacao';
   const el = id => document.getElementById(id);
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -28,12 +28,109 @@
 
   let corePromise = null;
   let apiCorePromise = null;
+  // Reutiliza as permissões e a auditoria de equivalências da empresa.
+  el('abrirFiscalOmie')?.addEventListener('click', async () => {
+    const empresa = currentCompany?.id;
+    const dialog = el('fiscalOmie');
+    if (!empresa || !podeConsultar() || !temPermissao('cadastros.consultar')) return;
+    const corpo = dialog.querySelector('section');
+    const atual = () => dialog.open && currentCompany?.id === empresa && podeConsultar();
+    corpo.textContent = 'Consultando regras da empresa…';
+    dialog.showModal();
+    try {
+      await ensureSession();
+      const rpc = (nome, dados) => request('/rest/v1/rpc/ew_omie_'+nome,{method:'POST',token:session.access_token,body:{p_empresa_id:empresa,...dados}});
+      const [core, data, fornecedores] = await Promise.all([loadCore(), rpc('consultar',{p_obra_id:null}),
+        apiGet('ew_fornecedores',{select:'id,nome,ativo',empresa_id:'eq.'+empresa,order:'nome.asc',limit:'1000'}).catch(()=>[])]);
+      if (!atual()) return;
+      if (!Array.isArray(data?.equivalencias)) throw Error('Não foi possível consultar os parâmetros fiscais.');
+      let mapa = core.regrasFiscais(data.equivalencias);
+      const familias = core.familiasFiscais;
+      corpo.innerHTML = `<p class="muted">${esc(currentCompany.nome)} · A regra do código Omie tem prioridade sobre a família. Só regras revisadas serão aplicadas.</p>
+        <form class="cadastrosNovoForm">
+        <label>Aplicar a<select name="grupo"><option value="">Produto específico</option>${familias.map(([id,n])=>'<option value="'+id+'">'+esc(n)+'</option>').join('')}</select></label>
+        <label>Código do produto no Omie<input name="codigo" maxlength="60" required placeholder="Mesmo código da coluna C"></label>
+        <label>NCM<input name="ncm" inputmode="numeric" maxlength="10" required placeholder="8 dígitos"></label>
+        <fieldset style="width:100%;border:1px solid #d4dee7;border-radius:8px"><legend>Compra · opcional, por produto</legend>
+        <label>Fornecedor<select name="forn"><option value="">Sem vínculo de compra</option>${(fornecedores||[]).filter(x=>x.ativo!==false).map(x=>'<option value="'+esc(x.id)+'">'+esc(x.nome)+'</option>').join('')}</select></label>
+        <label>Código no fornecedor<input name="ref" maxlength="60"></label>
+        <label>Operação<select name="op"><option value="">Informar CFOP manualmente</option>
+        <option value="1101">Industrialização · mesma UF</option><option value="2101">Industrialização · outra UF</option>
+        <option value="1102">Revenda · mesma UF</option><option value="2102">Revenda · outra UF</option></select></label>
+        <label>CFOP de entrada<input name="cfop" maxlength="5" inputmode="numeric"></label>
+        <p class="muted">Sugestões para compras comuns sem substituição tributária. Confira a operação e a UF do fornecedor.</p></fieldset>
+        <label style="flex-basis:100%"><input type="checkbox" style="width:auto" name="revisado" required> Revisei a classificação e a operação fiscal.</label>
+        <button class="btn primary" type="submit">Salvar regra</button>
+        <button class="btn secondary" type="button" name="inativar" hidden>Desativar regra</button></form>
+        <p role="status"></p><div class="cadastrosList"></div>`;
+      const form = corpo.querySelector('form'), f = form.elements, aviso = corpo.querySelector('[role=status]');
+      const chave = () => f.grupo.value ? 'F:'+f.grupo.value : 'P:'+f.codigo.value.trim().toUpperCase();
+      function selecionar() {
+        const id = chave(), r = mapa.get(id), fam = familias.find(a=>a[0]===f.grupo.value);
+        f.codigo.disabled = !!fam;
+        form.querySelector('fieldset').hidden = !!fam;
+        f.ncm.value = r?.ncm || fam?.[2] || '';
+        f.forn.value = r?.forn || ''; f.ref.value = r?.ref || ''; f.cfop.value = r?.cfop || ''; f.op.value = '';
+        f.revisado.checked = false;
+        f.inativar.hidden = !r;
+        aviso.textContent = r ? 'Regra revisada. Confira antes de alterar.' : fam ? 'Sugestão pendente de revisão.' : '';
+      }
+      function listar() {
+        const lista = corpo.querySelector('.cadastrosList');
+        lista.replaceChildren();
+        const ids = new Set([...familias.map(([id])=>'F:'+id),...mapa.keys()]);
+        for (const id of ids) {
+          const fam = familias.find(a=>'F:'+a[0]===id), r = mapa.get(id);
+          const btn = document.createElement('button');
+          btn.type='button'; btn.className='btn secondary';
+          btn.style.cssText='width:100%;margin-bottom:5px;text-align:left;white-space:normal';
+          btn.textContent = [fam?.[1] || id.slice(2),r?.ncm || fam?.[2],r?.cfop,r?'Revisado':'Sugestão'].filter(Boolean).join(' · ');
+          btn.onclick = () => {f.grupo.value=fam?.[0]||''; f.codigo.value=fam?'':id.slice(2); selecionar(); f.ncm.focus();};
+          lista.append(btn);
+        }
+      }
+      listar();
+      if (!podeConfigurar()) {form.hidden=true;aviso.textContent='Somente consulta. Edição requer permissão de configuração Omie.';return;}
+      f.grupo.onchange=selecionar; f.codigo.oninput=selecionar;
+      f.op.onchange=()=>{f.cfop.value=f.op.value;};
+      form.oninput=e=>{if(e.target!==f.revisado) f.revisado.checked=false;};
+      let busy=false;
+      async function salvar(ativo) {
+        if (busy || !atual() || !podeConfigurar()) return;
+        const id=chave(), ncm=f.ncm.value.replace(/[.\s]/g,''), cfop=f.cfop.value.replace(/[.\s]/g,'');
+        const regra={ativo};
+        if (ativo) {
+          if (!f.revisado.checked || id==='P:' || !/^[0-9]{8}$/.test(ncm) || /^0+$/.test(ncm)) {aviso.textContent='Confira o código e o NCM de oito dígitos.';return;}
+          if (!f.grupo.value && (f.forn.value || f.ref.value.trim() || cfop)) {
+            if (!f.forn.value || !f.ref.value.trim() || !/^[123]\d{3}$/.test(cfop)) {aviso.textContent='Para compra, informe fornecedor, código no fornecedor e CFOP de entrada de quatro dígitos.';return;}
+            Object.assign(regra,{forn:f.forn.value,ref:f.ref.value.trim(),cfop});
+          }
+        } else if (!mapa.has(id) || !confirm('Desativar esta regra para as próximas exportações?')) return;
+        busy=true; aviso.textContent='Salvando…';
+        try {
+          const eq={tipo:'tipologia_produto',chave_ewgest:core.prefixoFiscal+id,ncm:ativo?ncm:'',observacao:JSON.stringify(regra)};
+          if(eq.observacao.length>240) throw Error('Código do fornecedor muito extenso.');
+          await ensureSession();
+          if(!atual() || !podeConfigurar()) return;
+          const res=await rpc('salvar_equivalencias',{p_equivalencias:[eq]});
+          if (!atual()) return;
+          if(!res?.equivalencias?.some(e=>e.chave_ewgest===eq.chave_ewgest && e.observacao===eq.observacao && e.ncm===eq.ncm)) throw Error('O servidor não confirmou a gravação.');
+          mapa=core.regrasFiscais(res.equivalencias);
+          if(state.companyId===empresa) state.equivalencias=res.equivalencias;
+          listar(); selecionar(); aviso.textContent=ativo?'Regra salva para as próximas exportações.':'Regra desativada.';
+        } catch(err) {aviso.textContent=err.message;} finally {busy=false;}
+      }
+      form.onsubmit=e=>{e.preventDefault();void salvar(true);};
+      f.inativar.onclick=()=>void salvar(false);
+    } catch(err) {if(atual()) corpo.textContent=err.message;}
+  });
+
   const loadCore = () => {
-    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261222i');
+    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261223a');
     return corePromise;
   };
   const loadApiCore = () => {
-    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261222i');
+    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261223a');
     return apiCorePromise;
   };
 
@@ -210,7 +307,7 @@
   const state = {
     companyId: null,
     obraId: '',
-    tipoId: 'ordem_servico',
+    tipoId: 'produtos',
     tab: null, // Nenhum fluxo aberto até uma escolha explícita.
     apiAdvanced: false,
     apiDetails: false,
@@ -266,6 +363,7 @@
       state.exportacoes = Array.isArray(res?.exportacoes) ? res.exportacoes : [];
     } catch {
       state.backendDisponivel = false;
+      state.configEmpresa = {}; state.equivalencias = [];
       state.exportacoes = [];
     }
 
@@ -625,6 +723,7 @@
           </div>
         </div>
         <div class="omieActions" style="margin-top:10px">
+          <button id="omieBtnCadProdutos" type="button" class="btn primary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>Enviar produtos ao OMIE</button>
           <button id="omieBtnSyncObraCompleta" type="button" class="btn primary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>
             Sincronizar obra no OMIE
           </button>
@@ -648,13 +747,6 @@
               <p>Vincula a obra ao projeto correspondente no OMIE.</p>
             </div>
             <button id="omieBtnCadProjeto" type="button" class="btn secondary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>Cadastrar / atualizar projeto no OMIE</button>
-          </div>
-          <div class="omieActionCard">
-            <div>
-              <strong>Esquadrias, perfis e acessórios</strong>
-              <p>Envia somente produtos com NCM confirmado.</p>
-            </div>
-            <button id="omieBtnCadProdutos" type="button" class="btn secondary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>Cadastrar / atualizar produtos no OMIE</button>
           </div>
           <div class="omieActionCard">
             <div>
@@ -1461,8 +1553,8 @@
   }
 
   async function executarAcaoReal(acao, ctx, extra = {}, empresa = state.companyId, obra = state.obraId) {
-    if (!usaApiReal() || !obraTreinamento() || !podeSincronizar() || empresa !== state.companyId || obra !== state.obraId || ctx.obra.id !== obra || currentCompany?.id !== empresa) {
-      throw Error('Envio real interrompido: selecione a obra TESTE-TREINAMENTO na empresa autorizada.');
+    if ((acao === 'testar_conexao' ? !state.edgeDisponivel : !usaApiReal()) || !podeSincronizar() || empresa !== state.companyId || obra !== state.obraId || ctx.obra.id !== obra || currentCompany?.id !== empresa) {
+      throw Error('Confira a empresa, a obra selecionada e a conexão OMIE.');
     }
     if (acao !== 'testar_conexao' && state.apiEstado.conexao.ultimo_teste_ok !== true) throw Error('Valide a conexão OMIE antes de enviar.');
     const core = state.apiCore;
@@ -1489,17 +1581,20 @@
     } else if (acao === 'cadastrar_produtos_obra') {
       const lote = core.prepararLoteProdutosObraOmie(ctx, []);
       if (!lote.prontos.length) throw Error('Nenhum produto com NCM confirmado. Confirme o cadastro fiscal antes de enviar.');
-      let total = 0;
+      let total = 0, vinculosConfirmados = 0;
       for (let i=0; i<lote.prontos.length; i+=5) {
         const itens = lote.prontos.slice(i,i+5).map(p=>p.payload.param);
         state.etapaEnvio='Enviando produtos '+(i+1)+' a '+(i+itens.length)+' de '+lote.prontos.length+'…';
         avisoEnvio();
-        const r = await enviar({itens});
+        const esperados = lote.prontos.slice(i,i+5).filter(p=>p.item.compraFiscal).length;
+        const r = await enviar({itens,incluir_fornecedores:true});
+        if (esperados && r.vinculados !== esperados) throw Error('Produto processado, mas o CFOP de entrada não foi confirmado. Confira os vínculos no OMIE.');
+        vinculosConfirmados += Number(r.vinculados || 0);
         state.etapaEnvio=null;
         if (r.resultados?.length !== itens.length || r.resultados.some(x=>!Number(x.omie_id))) throw Error('O OMIE não confirmou todos os produtos do lote.');
         total += itens.length;
       }
-      res = {ok:true,mensagem: total+' produtos confirmados pelo OMIE; '+lote.pendentesNcm.length+' retidos sem NCM.'};
+      res = {ok:true,mensagem: total+' produtos confirmados pelo OMIE · '+vinculosConfirmados+' vínculos fiscais · '+lote.pendentesNcm.length+' retidos sem NCM.'};
     } else if (acao === 'enviar_pedido_venda') {
       if (!vinc('cliente') || !vinc('projeto')) throw Error('Cadastre primeiro o cliente e o projeto da obra.');
       const p = core.buildPayloadPedidoVendaOmie(ctx,vinc('cliente'),vinc('projeto'),null);
@@ -1695,7 +1790,7 @@
     state.feedback=null; state.syncBusy = true;
     state.confirmacao = null;
     state.syncProgresso = { ativo: true, parcial: false, modoSimulado: !real, etapas: etapasUi, concluidas: [...concluidasIniciais] };
-    state.processo = { ativo: true, etapa: real ? 'Enviando obra etapa por etapa ao Aplicativo Teste do OMIE…' : 'Executando simulação local (nenhum dado será enviado ao OMIE)…', erro: null, retryFn: () => executarSyncObraCompleta(true) };
+    state.processo = { ativo: true, etapa: real ? 'Enviando obra etapa por etapa ao OMIE…' : 'Executando simulação local (nenhum dado será enviado ao OMIE)…', erro: null, retryFn: () => executarSyncObraCompleta(true) };
     render();
     try {
       const totalInst = (ctx.precificacaoItens || []).reduce((acc, p) => acc + Number(p.instalacao_centavos || 0), 0) / 100;
@@ -1709,11 +1804,11 @@
         etapasDef.filter(e=>!pendencias.has(e.id)),
         async etapa => {
           const ui = etapasUi.find(x => x.id === etapa.id);
-          if (ui) { ui.status = 'executando'; ui.detalhe = real ? 'Enviando ao Aplicativo Teste OMIE…' : 'Simulando localmente…'; }
+          if (ui) { ui.status = 'executando'; ui.detalhe = real ? 'Enviando ao OMIE…' : 'Simulando localmente…'; }
           render();
           const res = real ? await executarAcaoReal(etapa.acao,{...ctx,osDados},{osDados},empresa,obra) : state.apiCore.executarSimulacaoOmie(etapa.acao, { ...ctx, osDados }, state.apiEstado);
           if (!real) { state.apiEstado = res.estado; writeSimStateMem(state.companyId, state.apiEstado); }
-          if (ui) { ui.status = 'concluida'; ui.detalhe = res.mensagem || (real ? 'Confirmada pelo Aplicativo Teste OMIE.' : 'Simulada (nenhum dado enviado).'); }
+          if (ui) { ui.status = 'concluida'; ui.detalhe = res.mensagem || (real ? 'Confirmada pelo OMIE.' : 'Simulada (nenhum dado enviado).'); }
           render();
           return res;
         },
@@ -1729,12 +1824,12 @@
         state.syncProgresso = { ativo:false, parcial:true, modoSimulado: false, etapas:etapasUi, concluidas:fluxo.concluidas };
         state.processo=null;
         state.confirmacao=null;
-        setFeedback('Sincronização parcial no Aplicativo Teste OMIE. '+fluxo.concluidas.length+' de '+etapasDef.length+' etapas concluídas. '+(retidos ? retidos+' itens aguardam NCM. ' : '')+'Confira as pendências na tabela. Tetos e níveis adicionais não enviados.');
+        setFeedback('Sincronização parcial no OMIE. '+fluxo.concluidas.length+' de '+etapasDef.length+' etapas concluídas. '+(retidos ? retidos+' itens aguardam NCM. ' : '')+'Confira as pendências na tabela. Tetos e níveis adicionais não enviados.');
       } else {
         state.syncProgresso = { ativo: false, parcial: false, modoSimulado: !real, etapas: etapasUi, concluidas: fluxo.concluidas };
         state.processo = null;
-        const msgOk = real ? 'Etapas da integração confirmadas no Aplicativo Teste do OMIE. Tetos e níveis adicionais não foram enviados.' : 'Simulação concluída nas 6 etapas (modo simulado — nenhum dado foi enviado ao OMIE nem documento fiscal emitido).';
-        state.confirmacao = { titulo: real ? 'Envio real ao Aplicativo Teste do OMIE confirmado' : 'Simulação concluída (nenhum dado enviado ao OMIE)', detalhe: msgOk, timestamp: new Date().toISOString() };
+        const msgOk = real ? 'Etapas da integração confirmadas no OMIE. Tetos e níveis adicionais não foram enviados.' : 'Simulação concluída nas 6 etapas (modo simulado — nenhum dado foi enviado ao OMIE nem documento fiscal emitido).';
+        state.confirmacao = { titulo: real ? 'Envio real ao OMIE confirmado' : 'Simulação concluída (nenhum dado enviado ao OMIE)', detalhe: msgOk, timestamp: new Date().toISOString() };
         setFeedback(msgOk);
       }
     } catch(err) {
@@ -1808,6 +1903,8 @@
           empresa_id: state.companyId,
         };
         if (appKey && appSecret) {
+          if (!confirm('Salvar as novas credenciais e permitir o envio a este aplicativo Omie?')) throw Error('Operação cancelada.');
+          payload.permitir_escrita_omie = true;
           payload.app_key = appKey;
           payload.app_secret = appSecret;
         }
@@ -2174,7 +2271,7 @@
           eqs.push({ tipo, chave_ewgest: chave, valor_omie, codigo_omie, ncm });
         }
       });
-      state.equivalencias = eqs;
+      state.equivalencias = [...state.equivalencias.filter(e=>e.chave_ewgest?.startsWith(state.core.prefixoFiscal)),...eqs];
       try {
         if (state.backendDisponivel) {
           await ensureSession();

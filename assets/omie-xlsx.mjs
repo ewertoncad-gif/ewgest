@@ -14,7 +14,7 @@ const MAX_COMPRESSION_RATIO = 120;
 const OMIE_PRODUTOS_V199_SHA256 = 'e7a6af5140832369386a7e7275841be2950b3869bfd19a9202a238d42fb1dfa5';
 
 // Modelos oficiais originais do OMIE embutidos no repositório (preservam abas ocultas, proteções e validações).
-// Omie_Produtos_v1_9_9.xlsx permanece pendente (excedeu limite de anexo; não inventar estrutura — usar carga manual).
+
 export const OMIE_MODELOS_EMBUTIDOS = {
   clientes_fornecedores: {
     arquivo: 'Omie_Clientes_Fornecedores_v1_5_19.xlsx',
@@ -36,7 +36,7 @@ export const OMIE_MODELOS_EMBUTIDOS = {
     arquivo: 'Omie_Pedido_Compra_v1_1_3.xlsx',
     url: '/assets/omie-templates/Omie_Pedido_Compra_v1_1_3.xlsx',
   },
-  produtos: null,
+  produtos: { arquivo: 'Omie_Produtos_v1_9_9.xlsx', url: '/assets/omie-templates/Omie_Produtos_v1_9_9.xlsx' },
 };
 
 export const OMIE_TIPOS = {
@@ -189,7 +189,7 @@ export const OMIE_TIPOS = {
   },
   produtos: {
     id: 'produtos',
-    titulo: 'Produtos / Esquadrias — Omie_Produtos_v1_9_9.xlsx (Modelo pendente de carga manual)',
+    titulo: 'Produtos / Esquadrias — Omie_Produtos_v1_9_9.xlsx',
     modeloOficial: 'Omie_Produtos_v1_9_9.xlsx',
     abaPreferida: ['omie_produtos', 'produtos'],
     campos: [
@@ -923,7 +923,9 @@ export async function injetarNoModeloOmie(templateInput, tipoId, rows, opcoes = 
   if (!def) throw Error('Tipo de planilha OMIE desconhecido.');
   if (!Array.isArray(rows) || !rows.length) throw Error('Nenhuma linha disponível para gerar a planilha.');
 
+  if(tipoId==='produtos' && rows.length>10000) throw Error('O modelo de produtos aceita até 10.000 linhas.');
   const files = await parseZipIndex(templateInput);
+  if(tipoId==='produtos') await preencherFornecedores(files, rows);
   const info = await inspecionarModeloOmie(templateInput, tipoId);
   if (info.obrigatoriosFaltandoNoModelo.length && !opcoes.permitirCabecalhoParcial) {
     throw Error(
@@ -1024,7 +1026,7 @@ export async function injetarNoModeloOmie(templateInput, tipoId, rows, opcoes = 
       const cellsXml = [];
       for (const col of orderedCols) {
         if (col.colIdx > maxColIdx) maxColIdx = col.colIdx;
-        const valor = tipoId === 'produtos' && col.key === 'codigo_integracao' ? (rowObj.codigo_integracao || rowObj.codigo) : rowObj[col.key];
+        const valor = tipoId === 'produtos' && col.key === 'codigo_integracao' ? (rowObj.codigo_integracao || (rowObj.codigo?.length<=20 ? rowObj.codigo : '')) : rowObj[col.key];
         const cell = renderCellXml(col.colLetter, rowNum, valor, col.tipo, info.estilosPorColuna[col.colIdx]);
         if (cell) cellsXml.push(cell);
       }
@@ -1731,13 +1733,14 @@ export function montarLinhasOmie(tipoId, ctx) {
       const cod = item.codigo_omie || item.codigo;
       if (!cod || porCodigo.has(cod)) continue;
       porCodigo.set(cod, {
-        codigo_integracao: cod,
+        codigo_integracao: cod.length <= 20 ? cod : undefined,
+        compraFiscal: item.compraFiscal,
         codigo: cod,
         descricao: String(item.descricao || cod).slice(0, 120),
         ncm: item.ncm_confirmado ? item.ncm : '',
         unidade: item.unidade || unidadePadrao,
         local_estoque: localEstoque,
-        tipo_bloco_k: item.grupo === 'Esquadria' ? '04 - Produto Acabado' : '01 - Matéria-Prima',
+        tipo_bloco_k: item.grupo === 'Esquadria' ? '04 - Produto Acabado' : '01 - Matéria Prima',
         origem: origemPadrao,
         preco_unitario: arredondar2(item.valor_unitario || 0),
         observacoes: [
@@ -2249,8 +2252,7 @@ export function montarMateriaisNecessariosObra(ctx = {}) {
     });
   }
   itens.push(...matPorChave.values());
-
-  return itens;
+  return aplicarFiscal(itens,ctx);
 }
 
 /**
@@ -2775,7 +2777,7 @@ export function montarPacoteObraOmie(ctx = {}, templatesPorTipo = {}) {
       aplicavel: linhas.length > 0,
       nomeArquivo: `${spec.prefixoArquivo}_${slugObra}_${sufixo}.xlsx`,
       limitacao: isProdutosPendente
-        ? 'Modelo oficial Omie_Produtos_v1_9_9.xlsx não embutido (arquivo original excedeu o limite de envio). Nenhuma estrutura foi inventada.'
+        ? 'Modelo oficial Omie_Produtos_v1_9_9.xlsx indisponível. Verifique a conexão.'
         : null,
       fluxoAlternativo: temModeloOficialCarregado
         ? 'Modelo oficial OMIE carregado: pronto para importação direta no OMIE.'
@@ -2915,7 +2917,7 @@ export async function gerarPacoteZipObraOmie(ctx = {}, templatesPorTipo = {}) {
   guiaLinhas.push('- ANTI-DUPLICIDADE FINANCEIRA: nao importe 08_Omie_Contas_Receber para documentos ja gerados por 04 (Pedido de Venda) ou 05 (Ordem de Servico) no OMIE, nem 09_Omie_Contas_Pagar para notas ja lancadas por 06 (Pedido de Compra).');
   guiaLinhas.push('- Necessidades de perfis, acessorios, vidros, outros insumos e tetos orcamentarios por categoria seguem em 10_EWGEST_Necessidades_Materiais_e_Compras (abas Tetos_Orcamentarios_Obra e Vidros_e_Outros_Insumos) e NUNCA sao convertidas em receitas faturaveis, Pedidos de Compra ou Contas a Pagar automaticamente.');
   guiaLinhas.push('- LIMITACAO OFICIAL OMIE: o OMIE nao possui planilha oficial para importar tetos orcamentarios por categoria de obra; use a aba Tetos_Orcamentarios_Obra como referencia de controle orcamentario por projeto.');
-  guiaLinhas.push('- Omie_Produtos_v1_9_9.xlsx: modelo nao embutido por limite de tamanho; carregue-o manualmente na tela Integracao OMIE ou utilize a API direta (/geral/produtos/).');
+  guiaLinhas.push('- Omie_Produtos_v1_9_9.xlsx: confira NCM em Produtos e CFOP de entrada em Fornecedores antes de importar.');
   guiaLinhas.push('- Itens sem NCM fiscal confirmado estao sinalizados como "Sem NCM confirmado" e devem ser conferidos antes da emissao fiscal (ou preenchidos opcionalmente na sessao com NCM de 8 digitos validado pelo contador).');
 
   entries.set('00_LEIA_ME_ORDEM_IMPORTACAO.txt', guiaLinhas.join('\n'));
@@ -2930,3 +2932,83 @@ export async function gerarPacoteZipObraOmie(ctx = {}, templatesPorTipo = {}) {
 }
 
 
+// Parâmetros técnicos versionados no namespace de equivalências por empresa.
+// As sugestões ficam no formulário até revisão expressa pela contabilidade.
+export const familiasFiscais = [
+  ['portas','Portas e janelas de alumínio, marcos e soleiras','76101000'],
+  ['ocos','Perfis ocos de liga de alumínio','76042100'],
+  ['outros','Outros perfis de liga de alumínio, não ocos','76042920'],
+  ['ferragens','Ferragens de metal comum para construções (outras)','83024100'],
+  ['temperado','Vidro de segurança temperado, não veicular','70071900'],
+  ['laminado','Vidro de segurança laminado, não veicular','70072900'],
+];
+export const prefixoFiscal = '@FISCAL1:';
+export function regrasFiscais(eqs = []) {
+  const mapa = new Map();
+  for (const e of eqs) {
+    if (e.tipo !== 'tipologia_produto' || !e.chave_ewgest?.startsWith(prefixoFiscal)) continue;
+    try {
+      const r = JSON.parse(e.observacao);
+      if (r.ativo === true && /^[0-9]{8}$/.test(e.ncm) && !/^0+$/.test(e.ncm))
+        mapa.set(e.chave_ewgest.slice(prefixoFiscal.length), {...r,ncm:e.ncm});
+    } catch { /* registro incompleto nunca confirma classificação */ }
+  }
+  return mapa;
+}
+function familiaFiscal(item) {
+  const d = normalizarTexto(item.descricao);
+  if (/\b(pvc|madeira|aco|ferro)\b/.test(d)) return '';
+  if (item.grupo === 'Esquadria' && /\b(janelas?|portas?)\b/.test(d) && !/\b(fachada|box|guarda corpo|kit)\b/.test(d)) return 'portas';
+  if (item.grupo === 'Perfil de Alumínio' && /\b(liga|6060|6061|6063|6005)\b/.test(d)) {
+    if (/\b(macico|nao oco|aberto)\b/.test(d)) return 'outros';
+    if (/\b(oco|tubular)\b/.test(d)) return 'ocos';
+  }
+  if (/\bvidro\b/.test(d) && !/\b(kit|box|janela|porta|perfil|veicular|automotivo|puxador|fecho|dobradica)\b/.test(d)) {
+    if (/\blaminado\b/.test(d)) return 'laminado';
+    if (/\btemperado\b/.test(d)) return 'temperado';
+  }
+  // Ferragens e peças sem especificação técnica exigem correspondência explícita.
+  return '';
+}
+export function aplicarFiscal(itens, ctx) {
+  const regras = regrasFiscais(ctx.equivalencias);
+  for (const item of itens) {
+    const cod = String(item.codigo_omie || item.codigo).trim().toUpperCase();
+    const regra = regras.get('P:'+cod);
+    const familia = familiaFiscal(item);
+    const padrao = regras.get('F:'+familia);
+    if (regra || (padrao && item.ncm_status !== 'Confirmado')) {
+      item.ncm = (regra || padrao).ncm;
+      item.ncm_confirmado = true;
+      item.ncm_status = 'Revisado • ' + (regra ? 'produto' : 'família');
+    }
+    if (!item.ncm_confirmado && familia) item.ncm_status = 'Revisar NCM ' + familiasFiscais.find(f=>f[0]===familia)[2];
+    if (!regra?.forn || !regra.ref || !/^[123]\d{3}$/.test(regra.cfop)) continue;
+    const f = ctx.fornecedores?.find(x => x.id === regra.forn && x.ativo !== false);
+    if (f?.nome) item.compraFiscal = {nome:f.nome,ref:regra.ref,cfop:regra.cfop};
+  }
+  return itens;
+}
+
+async function preencherFornecedores(files, rows) {
+  const lista = rows.filter(r=>r.compraFiscal);
+  if (!lista.length) return;
+  const path = 'xl/worksheets/sheet6.xml';
+  if (!files.has(path)) throw Error('Use o modelo de Produtos 1.9.9 com a aba de fornecedores.');
+  const xml = decodeUtf8(await readZipEntry(files,path));
+  const shared = decodeUtf8(await readZipEntry(files,'xl/sharedStrings.xml'));
+  const strings = parseSharedStrings(shared);
+
+  const linha = xml.match(/<row\b[^>]*\br="5"[^>]*>[\s\S]*?<\/row>/)?.[0] || '';
+  const col = letra => strings[Number(linha.match(new RegExp('<c r="'+letra+'5"[^>]*><v>([0-9]+)</v>'))?.[1])];
+  if (!normalizarTexto(col('F')).startsWith('cfop de entrada') || !normalizarTexto(col('C')).includes('produto no fornecedor') || !normalizarTexto(col('D')).startsWith('fornecedor')) throw Error('Aba de fornecedores incompatível com o modelo 1.9.9.');
+  const modelo = xml.match(/<row\b[^>]*\br="6"[^>]*>[\s\S]*?<\/row>/)?.[0] || '';
+  const dados = lista.map(({codigo,compraFiscal:c},i)=>{
+    const cells = Object.entries({B:codigo,C:c.ref,D:c.nome,F:c.cfop}).map(([l,v])=>{
+      const style = modelo.match(new RegExp('<c r="'+l+'6"[^>]* s="(\\d+)"'))?.[1];
+      return renderCellXml(l,i+6,v,'texto',style);
+    });
+    return '<row r="'+(i+6)+'">'+cells.join('')+'</row>';
+  }).join('');
+  files.set(path,new TextEncoder().encode(xml.replace(/(<sheetData[^>]*>[\s\S]*?<row\b[^>]*\br="5"[^>]*>[\s\S]*?<\/row>)[\s\S]*?<\/sheetData>/,(_,inicio)=>inicio+dados+'</sheetData>')));
+}

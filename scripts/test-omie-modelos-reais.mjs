@@ -124,7 +124,7 @@ const ctxObraCompleta = {
   ],
 };
 
-// 1. Carrega os 5 modelos oficiais reais de assets/omie-templates/
+// 1. Carrega os 6 modelos oficiais reais de assets/omie-templates/
 const templates = {};
 for (const [tipoId, spec] of Object.entries(OMIE_MODELOS_EMBUTIDOS)) {
   if (!spec) {
@@ -148,7 +148,7 @@ assert.equal(templates.pedido_compra.info.layout, 'multi_secao', 'Omie_Pedido_Co
 assert.equal(templates.pedido_compra.info.linhaDadosCab, 7);
 assert.equal(templates.pedido_compra.info.primeiraLinhaDados, 17);
 
-// 3. Testa injeção real e reabertura de cada um dos 5 modelos oficiais
+// 3. Testa injeção real e reabertura de cada um dos 6 modelos oficiais
 
 // 3.1 Clientes e Fornecedores v1.5.19
 {
@@ -254,11 +254,11 @@ assert.equal(templates.pedido_compra.info.primeiraLinhaDados, 17);
   assert.equal(cells.get('D18'), 'FEC-10-Preto', 'Produto 2 em D18');
 }
 
-// 4. Pacote ZIP completo com os 5 modelos oficiais + verificação de Produtos pendente
+// 4. Pacote ZIP completo com os 6 modelos oficiais
 {
   const pacote = montarPacoteObraOmie(ctxObraCompleta, templates);
   const itemProd = pacote.itens.find(i => i.tipoId === 'produtos');
-  assert.ok(itemProd?.limitacao?.includes('Omie_Produtos_v1_9_9.xlsx'), 'Pendência do modelo de Produtos deve estar sinalizada claramente');
+  assert.equal(itemProd.temModeloOficialCarregado,true);
 
   const zipRes = await gerarPacoteZipObraOmie(ctxObraCompleta, templates);
   const zipFiles = await unzipAll(new Uint8Array(await zipRes.blob.arrayBuffer()));
@@ -266,12 +266,12 @@ assert.equal(templates.pedido_compra.info.primeiraLinhaDados, 17);
   const oficiaisNoZip = zipRes.arquivos.filter(a => a.modo === 'oficial_omie').map(a => a.tipoId).sort();
   assert.deepEqual(
     oficiaisNoZip,
-    ['clientes_fornecedores', 'ordem_servico', 'pedido_compra', 'pedido_venda', 'servicos'],
-    'Todos os 5 modelos oficiais devem ser gerados no ZIP em modo oficial_omie'
+    ['clientes_fornecedores', 'ordem_servico', 'pedido_compra', 'pedido_venda', 'produtos', 'servicos'],
+    'Todos os 6 modelos oficiais devem ser gerados no ZIP em modo oficial_omie'
   );
   const guia = decodeUtf8(zipFiles.get('00_LEIA_ME_ORDEM_IMPORTACAO.txt'));
   assert.ok(guia.includes('06_Omie_Pedido_Compra_Aprovados'), 'Guia deve listar Pedido de Compra na ordem 06');
-  assert.ok(guia.includes('Omie_Produtos_v1_9_9.xlsx'), 'Guia deve mencionar pendência do modelo de Produtos');
+  assert.ok(guia.includes('Omie_Produtos_v1_9_9.xlsx'), 'Guia deve mencionar modelo de Produtos');
 }
 
 // 5. Paridade exata de valores entre planilhas Excel e payloads da API direta
@@ -291,4 +291,4 @@ assert.equal(templates.pedido_compra.info.primeiraLinhaDados, 17);
   assert.equal(Math.round(conf.totalFabricacao * 100), totalFabExcel, 'Total de fabricação deve ser idêntico na conferência API');
 }
 
-console.log('OK: test-omie-modelos-reais — 5 modelos oficiais reais OMIE (incl. multi-seção PV/PC), ZIP completo e paridade Excel↔API validados!');
+console.log('OK: test-omie-modelos-reais — 6 modelos oficiais reais OMIE (incl. multi-seção PV/PC), ZIP completo e paridade Excel↔API validados!');

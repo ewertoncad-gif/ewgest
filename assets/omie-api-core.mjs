@@ -14,7 +14,7 @@ import {
   montarMateriaisNecessariosObra,
   normalizarDocumento,
   normalizarTexto,
-} from './omie-xlsx.mjs?v=20261222i';
+} from './omie-xlsx.mjs?v=20261223a';
 
 export const OMIE_API_BASE = 'https://app.omie.com.br/api/v1';
 

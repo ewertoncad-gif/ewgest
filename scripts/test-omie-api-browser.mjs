@@ -170,6 +170,7 @@ try {
 
   await page.fill('#omieAppKeyInput', '1234567890123');
   await page.fill('#omieAppSecretInput', 'abcdef1234567890');
+  page.once('dialog', dialog => dialog.accept());
   await page.click('#omieBtnSalvarConexao');
   await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('Conectado ao OMIE (95 ms)'));
   assert.equal(await page.inputValue('#omieAppKeyInput'), '', 'Campo App Key deve ser limpo após envio ao backend');

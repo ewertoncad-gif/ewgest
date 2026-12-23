@@ -177,3 +177,31 @@ assert.equal(loteComSessao.prontos.length, 4, 'Todos os 4 produtos devem estar p
 assert.equal(loteComSessao.pendentesNcm.length, 0);
 
 console.log('PASS: test-omie-tetos-ncm (tetos orçamentários, vidros/insumos, NCM de sessão e CNPJ GVG de teste)');
+
+// Anexo Produtos 1.9.9, confirmação da família e precedência por produto
+{
+  const {readFileSync}=await import('node:fs');
+  const core=await import('../assets/omie-xlsx.mjs');
+  const bytes=readFileSync(new URL('../assets/omie-templates/Omie_Produtos_v1_9_9.xlsx',import.meta.url));
+  const ctx={obra:{codigo:'GVG'},esquadrias:[{codigo:'J1',descricao:'Janela de alumínio',quantidade:1},{codigo:'G1',descricao:'Guarda-corpo',quantidade:1}],fornecedores:[{id:'1',nome:'Fornecedor & Cia'}],equivalencias:[]};
+  const itens=()=>core.montarLinhasOmie('produtos',ctx);
+  const cod=itens()[0].codigo;
+  assert.equal(itens()[0].ncm,'');
+  const regra=(chave,ncm,extra={})=>({tipo:'tipologia_produto',chave_ewgest:core.prefixoFiscal+chave,ncm,observacao:JSON.stringify({ativo:true,...extra})});
+  ctx.equivalencias.push(regra('F:portas','76101000'));
+  assert.deepEqual(itens().map(x=>x.ncm),['76101000','']);
+  ctx.equivalencias.push(regra('P:'+cod,'76109000',{forn:'1',ref:'001',cfop:'2101'}));
+  const lote=prepararLoteProdutosObraOmie(ctx);
+  assert.equal(lote.prontos.length,1);
+  assert.equal(lote.prontos[0].payload.param.ncm,'76109000');
+  const {blob}=await core.injetarNoModeloOmie(bytes,'produtos',itens());
+  const files=await core.unzipAll(new Uint8Array(await blob.arrayBuffer()));
+  const xml=n=>new TextDecoder().decode(files.get('xl/worksheets/sheet'+n+'.xml'));
+  assert.match(xml(1),/r="E6"[^>]*><is><t[^>]*>76109000</);
+  for(const [col,v] of Object.entries({B:cod,C:'001',D:'Fornecedor &amp; Cia',F:'2101'}))
+    assert.ok(xml(6).match(new RegExp('r="'+col+'6"[^>]*><is><t[^>]*>([^<]+)'))?.[1]===v,col);
+  assert.ok(xml(13).includes('B6:AT10005') || xml(13).includes('r="B4"'));
+  ctx.fornecedores=[];
+  assert.equal(itens()[0].compraFiscal,undefined);
+  console.log('OK Produtos 1.9.9, CFOP por fornecedor e NCM Excel/API');
+}

@@ -186,9 +186,9 @@ function codInt(entidade: string, id: string): string {
 // --- Criptografia AES-256-GCM exclusivamente no backend ---
 async function deriveAesKey(): Promise<CryptoKey> {
   const explicit = Deno.env.get('OMIE_CREDENTIAL_KEY') || '';
-  const master = explicit.length >= 24 ? explicit : (SERVICE_ROLE_KEY ? `ewgest-omie-aes-v1:${SERVICE_ROLE_KEY}` : '');
+  const master = explicit.length >= 24 ? explicit : '';
   if (master.length < 24) {
-    throw new Error('Chave interna de criptografia do servidor indisponível.');
+    throw new Error('Configure OMIE_CREDENTIAL_KEY no servidor antes de trocar as credenciais.');
   }
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(master));
   return crypto.subtle.importKey('raw', hash, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
@@ -481,7 +481,7 @@ Deno.serve(async req => {
       const existente = assertDbOk(
         await admin
           .from('ew_omie_conexoes')
-          .select('modo_operacao,auth_tipo,secret_ref,app_key_mascarada,credenciais_cifradas')
+          .select('modo_operacao,auth_tipo,secret_ref,app_key_mascarada,credenciais_cifradas,permitir_escrita_omie')
           .eq('empresa_id', empresaId)
           .maybeSingle(),
         'consultar ew_omie_conexoes existente',
@@ -502,12 +502,15 @@ Deno.serve(async req => {
       let secretRef = temNovasChaves
         ? ''
         : (body.secret_ref !== undefined ? normalizarSecretRef(body.secret_ref) : String(existente?.secret_ref || ''));
+      if (secretRef && secretRef !== String(existente?.secret_ref || '')) {
+        return reply(403,{error:'Referência de credencial não vinculada a esta empresa.'},origin);
+      }
       let modo = temNovasChaves
         ? 'producao'
         : (['simulado', 'homologacao', 'producao'].includes(String(body.modo_operacao || ''))
           ? String(body.modo_operacao)
           : String(existente?.modo_operacao || (secretRef ? 'homologacao' : 'producao')));
-      const permitirEscrita = modo !== 'simulado' && body.permitir_escrita_omie !== false;
+      const permitirEscrita = modo !== 'simulado' && (body.permitir_escrita_omie === true || (body.permitir_escrita_omie == null && existente?.permitir_escrita_omie === true));
 
       if (authTipo === 'supabase_secret' && secretRef) {
         secretRef = validarSecretRefPorModo(modo, authTipo, secretRef);
@@ -558,6 +561,7 @@ Deno.serve(async req => {
           testeLat = latency;
           testeMsg = `Conectado ao OMIE (${latency} ms)`;
         } catch (err) {
+          if (temNovasChaves) return reply(422, {error:'OMIE não confirmou as credenciais. Conexão anterior preservada.'}, origin);
           testeOk = false;
           testeMsg = `Credenciais salvas, mas o OMIE recusou a conexão: ${err instanceof Error ? err.message : String(err)}`;
         }
@@ -627,7 +631,7 @@ Deno.serve(async req => {
       return reply(400, { error: 'Modo de operação OMIE inválido.' }, origin);
     }
     const acoesEscrita = new Set(['cadastrar_cliente_obra', 'cadastrar_obra_projeto', 'cadastrar_produtos_obra', 'enviar_pedido_venda', 'enviar_ordem_servico']);
-    if (acoesEscrita.has(acao) && connRow?.permitir_escrita_omie !== true) {
+    if (acoesEscrita.has(acao) && (connRow?.permitir_escrita_omie !== true || connRow?.ultimo_teste_ok !== true)) {
       return reply(403, { error: 'Envio de cadastros/pedidos ao OMIE está desativado para esta empresa. Habilite "Permitir envio ao OMIE" na configuração da conexão.' }, origin);
     }
     const creds = await resolveOmieCredentials(connRow || {}, modo);
@@ -815,11 +819,11 @@ Deno.serve(async req => {
       return reply(200, { ok: true, mensagem: msg, importados, duplicados }, origin);
     }
 
-    // Envio externo de demonstração: apenas a obra de treinamento já selecionada no EWGEST oficial.
+    // Sempre validar a obra na empresa com sessão do usuário e RLS.
     if (['cadastrar_cliente_obra','cadastrar_obra_projeto','cadastrar_produtos_obra','enviar_pedido_venda','enviar_ordem_servico'].includes(acao)) {
-      if (!obraId) return reply(400, {error: 'Selecione a obra de treinamento.'}, origin);
-      const treinamento = assertDbOk(await scoped.from('obras').select('codigo').eq('id', obraId).eq('empresa_id', empresaId).maybeSingle(), 'validar obra de treinamento');
-      if (String(treinamento?.codigo || '').trim().toUpperCase() !== 'TESTE-TREINAMENTO') return reply(403, {error: 'O envio de demonstração está restrito à obra TESTE-TREINAMENTO. Nenhuma obra operacional será enviada.'}, origin);
+      if (!obraId) return reply(400, {error: 'Selecione a obra.'}, origin);
+      const vinculada = assertDbOk(await scoped.from('obras').select('id').eq('id', obraId).eq('empresa_id', empresaId).maybeSingle(), 'validar obra da empresa');
+      if (!vinculada?.id) return reply(403, {error: 'Obra indisponível para esta empresa ou usuário.'}, origin);
     }
     // Ações de escrita no OMIE exigem flag explícita permitir_escrita_omie = true
     if (connRow?.permitir_escrita_omie !== true) {
@@ -1127,6 +1131,22 @@ Deno.serve(async req => {
       if (!obraId) throw new Error('Informe obra_id.');
       const itens = Array.isArray(body.itens) ? body.itens as Record<string, unknown>[] : [];
       if (!itens.length) throw new Error('Nenhum produto com NCM confirmado informado.');
+      // O Omie aceita CFOP de entrada no vínculo Produto × Fornecedor, nunca em IncluirProduto.
+      const compras: {codigo:string;cfop:string;fornecedor:string;ref:string}[] = [];
+      if (body.incluir_fornecedores === true) {
+        const {data:cfg,error} = await scoped.rpc('ew_omie_consultar',{p_empresa_id:empresaId,p_obra_id:obraId});
+        if (error || !Array.isArray(cfg?.equivalencias)) throw Error('Não foi possível conferir os parâmetros fiscais da empresa.');
+        for (const raw of itens) {
+          const codigo = String(raw.codigo || '').trim();
+          const eq = cfg.equivalencias.find((e: Record<string,unknown>) => e.tipo==='tipologia_produto' && e.chave_ewgest==='@FISCAL1:P:'+codigo.toUpperCase());
+          if (!eq?.observacao) continue;
+          const r = JSON.parse(eq.observacao);
+          if (r.ativo !== true || !r.forn) continue;
+          if (String(eq.ncm)!==String(raw.ncm) || !/^[123]\d{3}$/.test(r.cfop) || !String(r.ref||'').trim() || String(r.ref).length>60)
+            throw Error('Recarregue a classificação fiscal de '+codigo+' antes do envio.');
+          compras.push({codigo,cfop:r.cfop,fornecedor:r.forn,ref:r.ref});
+        }
+      }
       const permitirAtualizacao = body.permitir_atualizacao === true;
       let criados = 0;
       let atualizados = 0;
@@ -1209,9 +1229,23 @@ Deno.serve(async req => {
           await lock.liberacao(errMsgLock);
         }
       }
+      let vinculados = 0;
+      for (const c of compras) {
+        const nCodProd = Number(resultados.find(p=>p.codigo===c.codigo)?.omie_id);
+        const f = assertDbOk(await scoped.from('ew_fornecedores').select('id').eq('empresa_id',empresaId).eq('id',c.fornecedor).eq('ativo',true).maybeSingle(),'conferir fornecedor');
+        if (!f?.id || !Number.isSafeInteger(nCodProd) || nCodProd<=0) throw Error('Produto processado. Confira o fornecedor de '+c.codigo+'.');
+        const v = assertDbOk(await admin.from('ew_omie_vinculos').select('omie_id').eq('empresa_id',empresaId).eq('entidade','fornecedor').eq('ewgest_id',f.id).eq('status','sincronizado').maybeSingle(),'conferir vínculo');
+        const nCodForn=Number(v?.omie_id);
+        if (!Number.isSafeInteger(nCodForn) || nCodForn<=0) throw Error('Produtos processados. Sincronize os fornecedores no Omie e retome o envio de '+c.codigo+'.');
+        const param = {nCodProd,nCodForn,cCodigo:c.ref,cCFOP:c.cfop};
+        const {data} = await callOmieApi('/estoque/produtofornecedor/','IncluirProdutoFornecedor',param,creds);
+        if (Number(data.nCodProd)!==nCodProd || Number(data.nCodForn)!==nCodForn || !/^0+$/.test(String(data.cCodStatus ?? '')))
+          throw Error('Produto processado. Vínculo fiscal sem confirmação para '+c.codigo+'. Confira no Omie antes de repetir.');
+        vinculados++;
+      }
       const msg = `Produtos sincronizados no OMIE: ${criados} criado(s), ${atualizados} atualizado(s)${reconciliados ? ` (${reconciliados} reconciliado(s) sem duplicidade)` : ''}.`;
       await logSync({ operacaoId, empresaId, obraId, acao, direcao: 'ewgest_para_omie', modo, status: 'sucesso', processados: resultados.length, criados, atualizados, duplicados: reconciliados, mensagem: msg, userId: user.id });
-      return reply(200, { ok: true, mensagem: msg, criados, atualizados, reconciliados, resultados }, origin);
+      return reply(200, { ok: true, mensagem: msg, criados, atualizados, reconciliados, resultados, vinculados }, origin);
     }
 
     if (acao === 'enviar_pedido_venda') {
