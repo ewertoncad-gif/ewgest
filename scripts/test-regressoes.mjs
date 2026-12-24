@@ -19,7 +19,7 @@ import './test-relatorios-v4616.mjs';
 import './test-relatorios-romaneios-v4617.mjs';
 import './test-exclusao-definitiva-v4618.mjs';
 import './test-niveis-acesso-v4620.mjs';
-const source=readFileSync(fileURLToPath(new URL('../app.html',import.meta.url)),'utf8');
+const source=readFileSync(fileURLToPath(new URL('../app.html',import.meta.url)),'utf8').replace(/\r\n?/g,'\n');
 // Issue #31 — Recebimento separado do Financeiro e operação por perfil.
 const recebimentoSQL=readFileSync(fileURLToPath(new URL('../database/proposals/20261121_recebimento_almoxarife_seguro.sql',import.meta.url)),'utf8');
 const cadastroSeguroSQL=readFileSync(fileURLToPath(new URL('../database/proposals/20261121_cadastros_dependencias.sql',import.meta.url)),'utf8');
@@ -1489,7 +1489,7 @@ assert.ok(source.includes('<script src="/assets/orcamento-niveis.js?v=20261122b"
  source.includes('<link rel="stylesheet" href="/assets/orcamento-niveis.css?v=20261120c">')&&
  budgetCSS.includes('.cemBudgetTable'),
  'A interface deve carregar os arquivos versionados de orçamento, sem cache antigo');
-const headers=readFileSync(fileURLToPath(new URL('../_headers',import.meta.url)),'utf8');
+const headers=readFileSync(fileURLToPath(new URL('../_headers',import.meta.url)),'utf8').replace(/\r\n?/g,'\n');
 assert.ok(headers.includes('/assets/orcamento-niveis.js\n  Content-Type: text/javascript; charset=utf-8\n  Cache-Control: no-store')&&
  headers.includes('/assets/orcamento-niveis.css\n  Content-Type: text/css; charset=utf-8\n  Cache-Control: no-store'),
  'Os assets monetários precisam evitar cache persistente');
