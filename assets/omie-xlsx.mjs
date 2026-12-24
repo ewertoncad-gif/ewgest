@@ -2982,7 +2982,7 @@ export function aplicarFiscal(itens, ctx) {
       item.ncm_confirmado = true;
       item.ncm_status = 'Revisado • ' + (regra ? 'produto' : 'família');
     }
-    if (!item.ncm_confirmado && familia) item.ncm_status = 'Revisar NCM ' + familiasFiscais.find(f=>f[0]===familia)[2];
+    if (!item.ncm_confirmado && familia) item.ncm_status = 'Revisar NCM ' + familiasFiscais.find(f=>f[0]===familia)[2] + ' (pendente de validação fiscal)';
     if (!regra?.forn || !regra.ref || !/^[123]\d{3}$/.test(regra.cfop)) continue;
     const f = ctx.fornecedores?.find(x => x.id === regra.forn && x.ativo !== false);
     if (f?.nome) item.compraFiscal = {nome:f.nome,ref:regra.ref,cfop:regra.cfop};

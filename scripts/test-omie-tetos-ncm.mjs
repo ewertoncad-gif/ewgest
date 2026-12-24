@@ -187,6 +187,9 @@ console.log('PASS: test-omie-tetos-ncm (tetos orçamentários, vidros/insumos, N
   const itens=()=>core.montarLinhasOmie('produtos',ctx);
   const cod=itens()[0].codigo;
   assert.equal(itens()[0].ncm,'');
+  const matAntes=core.montarMateriaisNecessariosObra(ctx);
+  assert.equal(matAntes[0].ncm_confirmado,false);
+  assert.match(matAntes[0].ncm_status,/Revisar NCM 76101000.*pendente de validação fiscal/i);
   const regra=(chave,ncm,extra={})=>({tipo:'tipologia_produto',chave_ewgest:core.prefixoFiscal+chave,ncm,observacao:JSON.stringify({ativo:true,...extra})});
   ctx.equivalencias.push(regra('F:portas','76101000'));
   assert.deepEqual(itens().map(x=>x.ncm),['76101000','']);

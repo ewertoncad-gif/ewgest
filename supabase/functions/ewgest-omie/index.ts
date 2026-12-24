@@ -50,6 +50,7 @@ const BLOCKED_OMIE_METHODS = new Set([
   'ExcluirCliente',
   'ExcluirProjeto',
   'ExcluirProduto',
+  'ExcluirProdutoFornecedor',
   'ExcluirOS',
   'ExcluirPedido',
   'ExcluirPedCompra',
@@ -1230,22 +1231,36 @@ Deno.serve(async req => {
         }
       }
       let vinculados = 0;
+      let vinculosReconciliados = 0;
       for (const c of compras) {
-        const nCodProd = Number(resultados.find(p=>p.codigo===c.codigo)?.omie_id);
+        const nCodProd = Number(resultados.find(p => String(p.codigo || '').trim() === c.codigo)?.omie_id);
         const f = assertDbOk(await scoped.from('ew_fornecedores').select('id').eq('empresa_id',empresaId).eq('id',c.fornecedor).eq('ativo',true).maybeSingle(),'conferir fornecedor');
         if (!f?.id || !Number.isSafeInteger(nCodProd) || nCodProd<=0) throw Error('Produto processado. Confira o fornecedor de '+c.codigo+'.');
         const v = assertDbOk(await admin.from('ew_omie_vinculos').select('omie_id').eq('empresa_id',empresaId).eq('entidade','fornecedor').eq('ewgest_id',f.id).eq('status','sincronizado').maybeSingle(),'conferir vínculo');
         const nCodForn=Number(v?.omie_id);
         if (!Number.isSafeInteger(nCodForn) || nCodForn<=0) throw Error('Produtos processados. Sincronize os fornecedores no Omie e retome o envio de '+c.codigo+'.');
         const param = {nCodProd,nCodForn,cCodigo:c.ref,cCFOP:c.cfop};
-        const {data} = await callOmieApi('/estoque/produtofornecedor/','IncluirProdutoFornecedor',param,creds);
-        if (Number(data.nCodProd)!==nCodProd || Number(data.nCodForn)!==nCodForn || !/^0+$/.test(String(data.cCodStatus ?? '')))
-          throw Error('Produto processado. Vínculo fiscal sem confirmação para '+c.codigo+'. Confira no Omie antes de repetir.');
-        vinculados++;
+        try {
+          const {data} = await callOmieApi('/estoque/produtofornecedor/','IncluirProdutoFornecedor',param,creds);
+          if (Number(data.nCodProd)!==nCodProd || Number(data.nCodForn)!==nCodForn || !/^0+$/.test(String(data.cCodStatus ?? '')))
+            throw Error('Produto processado. Vínculo fiscal sem confirmação para '+c.codigo+'. Confira no Omie antes de repetir.');
+          vinculados++;
+        } catch (errVinc) {
+          const det = `${(errVinc as {faultcode?:string;faultstring?:string})?.faultcode || ''} ${(errVinc as {faultstring?:string})?.faultstring || ''} ${errVinc instanceof Error ? errVinc.message : String(errVinc)}`;
+          const jaVinculado = /j[aá]\s+(cadastrad|vinculad|exist)|duplicad/i.test(det) && !/outro\s+produto/i.test(det);
+          if (!jaVinculado) throw errVinc;
+          if (permitirAtualizacao) {
+            const {data} = await callOmieApi('/estoque/produtofornecedor/','AlterarProdutoFornecedor',param,creds);
+            if (Number(data.nCodProd)!==nCodProd || Number(data.nCodForn)!==nCodForn || !/^0+$/.test(String(data.cCodStatus ?? '')))
+              throw Error('Produto processado. Atualização do vínculo fiscal sem confirmação para '+c.codigo+'. Confira no Omie antes de repetir.');
+          }
+          vinculados++;
+          vinculosReconciliados++;
+        }
       }
-      const msg = `Produtos sincronizados no OMIE: ${criados} criado(s), ${atualizados} atualizado(s)${reconciliados ? ` (${reconciliados} reconciliado(s) sem duplicidade)` : ''}.`;
-      await logSync({ operacaoId, empresaId, obraId, acao, direcao: 'ewgest_para_omie', modo, status: 'sucesso', processados: resultados.length, criados, atualizados, duplicados: reconciliados, mensagem: msg, userId: user.id });
-      return reply(200, { ok: true, mensagem: msg, criados, atualizados, reconciliados, resultados, vinculados }, origin);
+      const msg = `Produtos sincronizados no OMIE: ${criados} criado(s), ${atualizados} atualizado(s)${reconciliados ? ` (${reconciliados} reconciliado(s) sem duplicidade)` : ''}${vinculados ? ` · ${vinculados} vínculo(s) fiscal(is)` : ''}.`;
+      await logSync({ operacaoId, empresaId, obraId, acao, direcao: 'ewgest_para_omie', modo, status: 'sucesso', processados: resultados.length, criados, atualizados, duplicados: reconciliados + vinculosReconciliados, mensagem: msg, userId: user.id });
+      return reply(200, { ok: true, mensagem: msg, criados, atualizados, reconciliados, resultados, vinculados, vinculos_reconciliados: vinculosReconciliados }, origin);
     }
 
     if (acao === 'enviar_pedido_venda') {
