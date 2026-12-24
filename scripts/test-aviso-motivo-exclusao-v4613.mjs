@@ -7,7 +7,7 @@ const html=readFileSync(fileURLToPath(new URL('../app.html',import.meta.url)),'u
 const uiStart=html.indexOf('function atualizarEstadoExclusaoObra(){');
 const uiEnd=html.indexOf('async function inspecionarExclusaoObra(',uiStart);
 const clickStart=html.indexOf("node('manageWorksDelete').addEventListener('click',async()=>{",uiEnd);
-const clickEnd=html.indexOf("\n\nwindow.addEventListener('error'",clickStart);
+const clickEnd=html.indexOf("window.addEventListener('error'",clickStart);
 assert.ok(uiStart>0&&uiEnd>uiStart&&clickStart>uiEnd&&clickEnd>clickStart,
  'Funções reais de exclusão de obras precisam estar na página');
 const updater=html.slice(uiStart,uiEnd);
