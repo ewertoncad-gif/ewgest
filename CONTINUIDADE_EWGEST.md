@@ -1,6 +1,6 @@
 # CONTINUIDADE_EWGEST.md — Estado Compartilhado do Projeto EWGEST
 
-> **Última atualização:** 22/12/2026
+> **Última atualização:** 24/12/2026
 > **Complementa** (sem substituir) `AGENTS.md`, `docs/HISTORICO_DESENVOLVIMENTO.md` e `docs/CONTINUIDADE_DESENVOLVIMENTO.md`.
 
 ---
@@ -10,8 +10,9 @@
 - **Diretriz oficial (22/12/2026):** **não utilizar ambiente separado do EWGEST.** Todas as funcionalidades e melhorias são entregues diretamente na branch `main` e publicadas em **`https://ewgest.com.br/app`**, utilizando o banco Supabase oficialmente vinculado ao sistema.
 - **Integração OMIE oficial simplificada:** interface direta com **App Key**, **App Secret**, **Salvar conexão**, **Testar conexão** e status claro (**Conectado ao OMIE** / **Desconectado**), sem modos ou opções técnicas expostas ao usuário; criptografia AES-256-GCM e comunicação tratadas internamente no backend (`ewgest-omie`), preservando bloqueios contra duplicidade, faturamento e emissão fiscal.
 - **Branch `homologacao/omie-teste`:** desenvolvimento interrompido por diretriz do responsável (não excluir ambientes nem bancos antigos; apenas deixar de utilizá-los).
-- **Versão da interface (`app.html`):** `v46.30.07` (branch `gemini/omie-conexao-simples-real` → `main`).
-- **Base anterior na `main`:** `af7f806` (`v46.30.06`, PR #264).
+- **Versão publicada (`app.html` / `main`):** `v46.30.09` (commit `5ba6278`, PR #267 — publicação em `https://ewgest.com.br/app` confirmada via workflow `Verificar publicacao do EWGEST`, execução `51576100227`).
+- **Base anterior na `main`:** `db46e02` (`v46.30.08`, PR #266).
+- **Supabase oficial (`ewgest-producao` / `knsmefqcdvxacvdauezu`):** 8 tabelas `ew_omie_*` (com RLS e ACL mínima), 6 RPCs `ew_omie_*` (`SECURITY DEFINER`), 5 permissões `omie.*`, Edge Function `ewgest-omie` **ativa na versão 7** (`verify_jwt: true`, `import_map: true`) e `ewgest-omie-consulta` ativa na versão 4. Conexão ativa registrada em `ew_omie_conexoes` via `supabase_secret` (`modo_operacao = 'homologacao'`, `secret_ref = 'GVG_HOMOLOG'`, `permitir_escrita_omie = true`, `ultimo_teste_ok = true`, 414 ms).
 - **PRs paralelos preservados:** PR #186 (`DRAFT` — bloqueio de segurança), PR #240 (`gemini/fix-integridade-obra-reimportada`), trilha GVG (PRs #190–#220).
 
 ## 2. Arquitetura do sistema
@@ -47,10 +48,14 @@
 - Zero persistência de dados sensíveis ou NCM de sessão no Supabase, `localStorage`, `sessionStorage` ou `IndexedDB`.
 - Permissões por nível de acesso, isolamento por empresa, PR #186 e PR #240 preservados integralmente.
 
-## 5. Testes executados e pendências reais
+## 5. Testes executados, entregas (`v46.30.08` → `v46.30.09`) e pendências reais
 
-- **Validado localmente e no GitHub Actions (Node 22 + Playwright/Chromium + PostgreSQL 17):**
+- **Validado localmente e no GitHub Actions (PR #267 — 38/38 checks aprovados: Node 22 + Playwright/Chromium + PostgreSQL 17 + Cloudflare Pages):**
   - `scripts/test-assets-integridade.mjs`, `scripts/test-omie-xlsx.mjs`, `scripts/test-omie-modelos-reais.mjs`, `scripts/test-omie-produtos-grande.mjs`, `scripts/test-omie-tetos-ncm.mjs`, `scripts/test-omie-api-core.mjs`, `scripts/test-omie-edge-guards.mjs`, `scripts/test-omie-integracao-browser.mjs`, `scripts/test-omie-pacote-browser.mjs`, `scripts/test-omie-api-browser.mjs`, `scripts/test-omie-api-postgres.sql` e `scripts/test-regressoes.mjs`.
-- **Pendências operacionais para envio real ao Aplicativo Teste do OMIE a partir de `ewgest.com.br/app`:**
-  1. Confirmar que as tabelas OMIE (`20261221_integracao_omie_equivalencias.sql` e `20261221_integracao_omie_api_bidirecional.sql`), a Edge Function `ewgest-omie` e os Secrets do **Aplicativo Teste do OMIE** (`OMIE_APP_KEY_HOMOLOG_*` / `OMIE_APP_SECRET_HOMOLOG_*`) estejam implantados no Supabase vinculado a `ewgest.com.br/app`.
-  2. Testar diretamente em `https://ewgest.com.br/app` com a obra `TESTE-TREINAMENTO` (exportação por planilhas + envio real ao Aplicativo Teste OMIE + conferência dos registros no painel OMIE + repetição anti-duplicidade).
+- **Entregas consolidadas na `v46.30.09` (PR #267, commit `5ba6278`, `ewgest-omie` v7):**
+  - Cadastro fiscal NCM/CFOP (`abrirFiscalOmie`) atualiza imediatamente a análise e a tela OMIE aberta após salvar/desativar regra, preserva campos preenchidos ao ajustar código de produto novo, reflete a operação CFOP no seletor e mantém sugestões sem revisão explicitamente marcadas como `pendente de validação fiscal`.
+  - Planilha oficial `Omie_Produtos_v1_9_9.xlsx` preservada integralmente (13 abas incluindo `Config` oculta, proteções, validações, `Omie_Produtos` e `Omie_Produtos_Fornecedor` com CFOP de entrada).
+  - Envio direto de produtos pela API OMIE com reconciliação idempotente do vínculo `Produto × Fornecedor` (`IncluirProdutoFornecedor` / `AlterarProdutoFornecedor`), bloqueio de `ExcluirProdutoFornecedor`, validação defensiva da resposta e tratamento claro de timeouts/erros sem carregamento infinito.
+- **Pendências reais restantes:**
+  1. **Provisionar o secret `OMIE_CREDENTIAL_KEY`** (>= 24 caracteres aleatórios) no painel do Supabase (`knsmefqcdvxacvdauezu` → Edge Functions → Secrets) ou com um PAT que possua a permissão `edge_functions_secrets_write` (o token disponível neste ambiente retornou HTTP 403 `missing_permissions: ["edge_functions_secrets_write"]`). Necessário para cadastrar/trocar App Key + App Secret pelo formulário simplificado; a conexão atual via `supabase_secret` (`GVG_HOMOLOG`) permanece operacional.
+  2. **Validação operacional ao vivo no Aplicativo Teste OMIE em `https://ewgest.com.br/app`:** executar o envio de produtos fictícios com vínculo `Produto × Fornecedor` (CFOP de entrada) e repetição anti-duplicidade na obra `TESTE-TREINAMENTO`, conferindo no painel OMIE de teste (não executável diretamente da VM remota devido à restrição de DNS/saída para `knsmefqcdvxacvdauezu.supabase.co` e `app.omie.com.br` e exigência de sessão autenticada do usuário).
