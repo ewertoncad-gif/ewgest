@@ -279,3 +279,33 @@ assert.equal(ret.ordens_servico.length, 1);
 assert.equal(ret.divergencias.length, 1, 'Retorno deve apontar divergência de 1 item sem NCM confirmado');
 console.log('OK: comparativo API x Excel, Pedido de Venda, Produtos, Retorno OMIE -> EWGEST e lock de concorrência validados.');
 
+// 12. Resultado apresentável do envio de produtos: enviados, preservados sem duplicar e retidos com motivo
+import { montarResumoEnvioProdutos } from '../assets/omie-api-core.mjs';
+
+const resumoEnvio = montarResumoEnvioProdutos(
+  { pendentesNcm: [
+    { codigo: 'ROLD-10', grupo: 'Acessório', descricao: 'Roldana dupla', motivo: 'Sem NCM fiscal confirmado (8 dígitos)' },
+    { codigo: 'FEC-20', grupo: 'Acessório', descricao: 'Fecho alavanca', motivo: 'Sem NCM fiscal confirmado (8 dígitos)' },
+  ] },
+  [
+    { codigo: 'SU-001', omie_id: 101, call: 'IncluirProduto' },
+    { codigo: 'SU-002', omie_id: 102, call: 'Preservado' },
+    { codigo: 'JAN-01', omie_id: 103, call: 'AlterarProduto' },
+  ],
+  1,
+);
+assert.deepEqual(resumoEnvio.enviados, ['SU-001', 'JAN-01']);
+assert.deepEqual(resumoEnvio.preservados, ['SU-002'], 'Já existente deve constar como preservado, nunca como novo envio');
+assert.equal(resumoEnvio.retidos.length, 2);
+assert.equal(resumoEnvio.retidos[0].motivo, 'Sem NCM fiscal confirmado (8 dígitos)');
+assert.match(resumoEnvio.mensagem, /Produtos confirmados pelo OMIE: 3 · vínculos fiscais: 1/);
+assert.match(resumoEnvio.mensagem, /Já existentes, sem duplicar: SU-002/);
+assert.match(resumoEnvio.mensagem, /- ROLD-10 — Sem NCM fiscal confirmado/);
+assert.deepEqual(montarResumoEnvioProdutos({}, [], 0).retidos, [], 'Sem retidos, nada entra na fila de reenvio');
+
+// Fiação da interface: botão de reenvio só dos retidos e filtro por código no envio real
+const integracaoCode = readFileSync(new URL('../assets/omie-integracao.js', import.meta.url), 'utf8');
+assert.ok(integracaoCode.includes("el('omieBtnReenviarRetidos')") && integracaoCode.includes('somenteCodigos'), 'Interface deve permitir reenviar somente os retidos');
+assert.ok(integracaoCode.includes('montarResumoEnvioProdutos(lote, resultadosTodos, vinculosConfirmados)'), 'Envio real deve apresentar o resumo por registro');
+console.log('OK: resumo de envio por registro (enviados, preservados, retidos com motivo) e reenvio só dos retidos validados.');
+
