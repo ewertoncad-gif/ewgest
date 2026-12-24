@@ -848,7 +848,10 @@ export function prepararLoteProdutosObraOmie(ctx = {}, vinculos = []) {
 export function montarResumoEnvioProdutos(lote = {}, resultados = [], vinculados = 0) {
   const enviados = [];
   const preservados = [];
+  let confirmados = 0;
   for (const r of Array.isArray(resultados) ? resultados : []) {
+    if (!r || typeof r !== 'object') continue;
+    confirmados++;
     const codigo = String(r?.codigo || '').trim();
     if (!codigo) continue;
     (r?.call === 'Preservado' ? preservados : enviados).push(codigo);
@@ -860,7 +863,7 @@ export function montarResumoEnvioProdutos(lote = {}, resultados = [], vinculados
     motivo: String(p?.motivo || 'Não enviado'),
   })).filter(p => p.codigo);
   const listar = lista => lista.length <= 20 ? lista.join(', ') : lista.slice(0, 20).join(', ') + ` e mais ${lista.length - 20}`;
-  const linhas = [`Produtos confirmados pelo OMIE: ${enviados.length + preservados.length} · vínculos fiscais: ${Number(vinculados) || 0}`];
+  const linhas = [`Produtos confirmados pelo OMIE: ${confirmados} · vínculos fiscais: ${Number(vinculados) || 0}`];
   if (enviados.length) linhas.push(`Enviados/atualizados: ${listar(enviados)}`);
   if (preservados.length) linhas.push(`Já existentes, sem duplicar: ${listar(preservados)}`);
   if (retidos.length) {

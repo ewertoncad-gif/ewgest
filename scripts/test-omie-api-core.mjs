@@ -302,6 +302,7 @@ assert.match(resumoEnvio.mensagem, /Produtos confirmados pelo OMIE: 3 · víncul
 assert.match(resumoEnvio.mensagem, /Já existentes, sem duplicar: SU-002/);
 assert.match(resumoEnvio.mensagem, /- ROLD-10 — Sem NCM fiscal confirmado/);
 assert.deepEqual(montarResumoEnvioProdutos({}, [], 0).retidos, [], 'Sem retidos, nada entra na fila de reenvio');
+assert.match(montarResumoEnvioProdutos({}, [{ omie_id: 321 }], 0).mensagem, /Produtos confirmados pelo OMIE: 1/, 'Resultado sem código ainda conta como confirmado pelo OMIE');
 
 // Fiação da interface: botão de reenvio só dos retidos e filtro por código no envio real
 const integracaoCode = readFileSync(new URL('../assets/omie-integracao.js', import.meta.url), 'utf8');
