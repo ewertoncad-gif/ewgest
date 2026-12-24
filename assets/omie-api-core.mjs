@@ -839,6 +839,41 @@ export function prepararLoteProdutosObraOmie(ctx = {}, vinculos = []) {
 }
 
 /**
+ * Monta o resultado apresentável de um envio de produtos ao OMIE:
+ * - `enviados`: códigos incluídos/atualizados neste envio;
+ * - `preservados`: códigos que já existiam no OMIE e foram mantidos sem duplicar;
+ * - `retidos`: itens não enviados, com código, descrição e motivo (ex.: sem NCM confirmado),
+ *   prontos para nova tentativa somente deles após a correção fiscal.
+ */
+export function montarResumoEnvioProdutos(lote = {}, resultados = [], vinculados = 0) {
+  const enviados = [];
+  const preservados = [];
+  let confirmados = 0;
+  for (const r of Array.isArray(resultados) ? resultados : []) {
+    if (!r || typeof r !== 'object') continue;
+    confirmados++;
+    const codigo = String(r?.codigo || '').trim();
+    if (!codigo) continue;
+    (r?.call === 'Preservado' ? preservados : enviados).push(codigo);
+  }
+  const retidos = (Array.isArray(lote?.pendentesNcm) ? lote.pendentesNcm : []).map(p => ({
+    codigo: String(p?.codigo || '').trim(),
+    grupo: String(p?.grupo || ''),
+    descricao: String(p?.descricao || ''),
+    motivo: String(p?.motivo || 'Não enviado'),
+  })).filter(p => p.codigo);
+  const listar = lista => lista.length <= 20 ? lista.join(', ') : lista.slice(0, 20).join(', ') + ` e mais ${lista.length - 20}`;
+  const linhas = [`Produtos confirmados pelo OMIE: ${confirmados} · vínculos fiscais: ${Number(vinculados) || 0}`];
+  if (enviados.length) linhas.push(`Enviados/atualizados: ${listar(enviados)}`);
+  if (preservados.length) linhas.push(`Já existentes, sem duplicar: ${listar(preservados)}`);
+  if (retidos.length) {
+    linhas.push(`Retidos (não enviados): ${retidos.length}`);
+    for (const p of retidos) linhas.push(`- ${p.codigo} — ${p.motivo}`);
+  }
+  return { enviados, preservados, retidos, vinculados: Number(vinculados) || 0, linhas, mensagem: linhas.join('\n') };
+}
+
+/**
  * Monta payload oficial de Pedido de Venda (/produtos/pedido/) para Fabricação (NF-e / ICMS)
  * a partir da mesma base de esquadrias/precificação das planilhas, sempre em etapa inicial '10' (sem faturar).
  */

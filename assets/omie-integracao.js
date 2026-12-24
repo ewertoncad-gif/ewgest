@@ -131,11 +131,11 @@
   });
 
   const loadCore = () => {
-    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261223b');
+    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261224a');
     return corePromise;
   };
   const loadApiCore = () => {
-    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261223b');
+    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261224a');
     return apiCorePromise;
   };
 
@@ -327,6 +327,7 @@
     processo: null, // { ativo, etapa, erro, retryFn }
     confirmacao: null, // { titulo, detalhe, timestamp }
     syncProgresso: null, // { ativo, parcial, etapas: [{ id, label, status, detalhe }], concluidas: [] }
+    ultimoEnvioProdutos: null, // { retidos: [codigo] } do último envio de produtos, para reenvio só dos retidos
     etapaValidada: false,
     core: null,
     apiCore: null,
@@ -534,7 +535,7 @@
     aviso.style.borderLeftColor = ocupado ? '#1571bb' : state.feedback?.isError ? '#bc322b' : '#087655';
     aviso.innerHTML = ocupado
       ? '<div style="display:flex;align-items:center;gap:12px"><progress aria-label="Em andamento" style="width:60px;flex:none;accent-color:#1571bb"></progress><div><strong>'+esc(titulo)+'</strong><div style="font-size:13px;color:#526678">Aguarde a resposta. Não precisa clicar novamente.</div></div></div>'
-      : '<button type="button" class="btn secondary" style="float:right;margin-left:10px" aria-label="Fechar aviso">×</button><strong>'+(state.feedback?.isError?'Atenção':'Resultado')+'</strong><div>'+esc(titulo||'')+'</div>';
+      : '<button type="button" class="btn secondary" style="float:right;margin-left:10px" aria-label="Fechar aviso">×</button><strong>'+(state.feedback?.isError?'Atenção':'Resultado')+'</strong><div style="white-space:pre-line">'+esc(titulo||'')+'</div>';
     aviso.querySelector('button')?.addEventListener('click',()=>{aviso.hidden=true;state.feedback=null;const box=el('omieFeedback');if(box)box.textContent='';});
   }
 
@@ -544,6 +545,7 @@
     const box = el('omieFeedback');
 
     if (!box) return;
+    box.style.whiteSpace = 'pre-line';
     box.textContent = msg || '';
     box.className = 'feedback ' + (msg ? (isError ? 'err' : 'ok') : '');
   }
@@ -731,6 +733,7 @@
         </div>
         <div class="omieActions" style="margin-top:10px">
           <button id="omieBtnCadProdutos" type="button" class="btn primary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>Enviar produtos ao OMIE</button>
+          ${state.ultimoEnvioProdutos?.retidos?.length ? `<button id="omieBtnReenviarRetidos" type="button" class="btn secondary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>Reenviar somente retidos (${state.ultimoEnvioProdutos.retidos.length})</button>` : ''}
           <button id="omieBtnSyncObraCompleta" type="button" class="btn primary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>
             Sincronizar obra no OMIE
           </button>
@@ -1586,9 +1589,19 @@
       res = await enviar({call:p.call,payload:p.param});
       if (!Number(res.omie_id)) throw Error('OMIE não retornou o ID do projeto.');
     } else if (acao === 'cadastrar_produtos_obra') {
-      const lote = core.prepararLoteProdutosObraOmie(ctx, []);
-      if (!lote.prontos.length) throw Error('Nenhum produto com NCM confirmado. Confirme o cadastro fiscal antes de enviar.');
-      let total = 0, vinculosConfirmados = 0, preservados = 0;
+      const loteCompleto = core.prepararLoteProdutosObraOmie(ctx, []);
+      const somente = Array.isArray(extra.somenteCodigos) && extra.somenteCodigos.length
+        ? new Set(extra.somenteCodigos.map(c=>String(c).trim().toUpperCase()))
+        : null;
+      const lote = somente
+        ? { prontos: loteCompleto.prontos.filter(p=>somente.has(String(p.payload.param.codigo || '').trim().toUpperCase())),
+            pendentesNcm: loteCompleto.pendentesNcm.filter(p=>somente.has(String(p.codigo || '').trim().toUpperCase())) }
+        : loteCompleto;
+      if (!lote.prontos.length) throw Error(somente
+        ? 'Nenhum dos retidos possui NCM confirmado ainda. Corrija o cadastro fiscal (NCM/CFOP) e tente novamente.'
+        : 'Nenhum produto com NCM confirmado. Confirme o cadastro fiscal antes de enviar.');
+      let vinculosConfirmados = 0;
+      const resultadosTodos = [];
       for (let i=0; i<lote.prontos.length; i+=5) {
         const itens = lote.prontos.slice(i,i+5).map(p=>p.payload.param);
         state.etapaEnvio='Enviando produtos '+(i+1)+' a '+(i+itens.length)+' de '+lote.prontos.length+'…';
@@ -1599,10 +1612,11 @@
         if (!Array.isArray(r.resultados) || r.resultados.length !== itens.length || r.resultados.some(x=>!Number(x.omie_id))) throw Error('O OMIE não confirmou todos os produtos do lote.');
         if (esperados && Number(r.vinculados || 0) !== esperados) throw Error('Produto processado, mas o CFOP de entrada não foi confirmado. Confira os vínculos no OMIE.');
         vinculosConfirmados += Number(r.vinculados || 0);
-        preservados += r.resultados.filter(x=>x.call==="Preservado").length;
-        total += itens.length;
+        resultadosTodos.push(...r.resultados);
       }
-      res = {ok:true,mensagem: 'Produtos confirmados pelo OMIE: '+total+' · '+vinculosConfirmados+' vínculos fiscais · '+preservados+' já existentes, sem alteração · '+lote.pendentesNcm.length+' retidos sem NCM.'};
+      const resumo = core.montarResumoEnvioProdutos(lote, resultadosTodos, vinculosConfirmados);
+      state.ultimoEnvioProdutos = resumo.retidos.length ? { retidos: resumo.retidos.map(p=>p.codigo) } : null;
+      res = {ok:true,mensagem: resumo.mensagem};
     } else if (acao === 'enviar_pedido_venda') {
       if (!vinc('cliente') || !vinc('projeto')) throw Error('Cadastre primeiro o cliente e o projeto da obra.');
       const p = core.buildPayloadPedidoVendaOmie(ctx,vinc('cliente'),vinc('projeto'),null);
@@ -1865,6 +1879,7 @@
     el('omieBtnCadCliente')?.addEventListener('click', () => void executarAcaoApi('cadastrar_cliente_obra'));
     el('omieBtnCadProjeto')?.addEventListener('click', () => void executarAcaoApi('cadastrar_obra_projeto'));
     el('omieBtnCadProdutos')?.addEventListener('click', () => void executarAcaoApi('cadastrar_produtos_obra'));
+    el('omieBtnReenviarRetidos')?.addEventListener('click', () => void executarAcaoApi('cadastrar_produtos_obra', { somenteCodigos: [...(state.ultimoEnvioProdutos?.retidos || [])] }));
     el('omieBtnEnviarPV')?.addEventListener('click', () => void executarAcaoApi('enviar_pedido_venda'));
     el('omieBtnImportarPC')?.addEventListener('click', () => void executarAcaoApi('importar_pedidos_compra'));
 
