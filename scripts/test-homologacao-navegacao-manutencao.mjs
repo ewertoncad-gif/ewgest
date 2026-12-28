@@ -1,0 +1,25 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+const s=fs.readFileSync('assets/financeiro-empresarial.js','utf8');
+const a=s.indexOf('function manutencaoPaginacao('),b=s.indexOf('function bindManutencao(',a);
+assert.ok(a>=0&&b>a);
+const context=vm.createContext({});
+vm.runInContext(s.slice(s.indexOf('const cents='),s.indexOf('const money='))+s.slice(a,b)+';globalThis.pag=manutencaoPaginacao;globalThis.nav=manutencaoNavegador;',context);
+const {pag,nav}=context;
+function resp(offset,total,limite=50){return {paginacao:{offset,limite,total_ocorrencias:total,historico_da_pagina:true},ocorrencias:Array.from({length:Math.min(limite,Math.max(0,total-offset))},(_,i)=>({id:String(offset+i)})),historico:[]};}
+let p=pag(resp(0,105),0,50);
+assert.equal(p.temAnterior,false);assert.equal(p.temProxima,true);assert.match(nav(p),/1–50 de 105/);
+p=pag(resp(50,105),50,50);assert.equal(p.anterior,0);assert.equal(p.proxima,100);assert.match(nav(p),/51–100 de 105/);
+p=pag(resp(100,105),100,50);assert.equal(p.temProxima,false);assert.match(nav(p),/101–105 de 105/);
+p=pag(resp(0,0),0,50);assert.equal(p.temProxima,false);assert.match(nav(p),/0 de 0/);
+assert.throws(()=>pag(resp(50,105),0,50));
+assert.throws(()=>pag({...resp(0,105),ocorrencias:[]},0,50));
+const dup=resp(0,105);dup.ocorrencias[1]=dup.ocorrencias[0];assert.throws(()=>pag(dup,0,50));
+const hist=resp(0,105);hist.historico=[{ocorrencia_id:'outro'}];assert.throws(()=>pag(hist,0,50));
+assert.equal(nav(null),'');
+assert.match(s,/state\?\.manutencao_paginada_versao===1/);
+assert.match(s,/ticket===solicitacao&&valid\(ctx.n,ctx.id,ctx.uid\)/);
+assert.match(s,/void consultar\(pagina.proxima\)/);
+assert.match(s,/offset>=pagina.total\)\{void consultar\(0\)/);
+console.log('PASS: páginas inicial, intermediária, final e vazia, respostas inválidas e navegação protegida');
