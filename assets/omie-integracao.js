@@ -131,11 +131,11 @@
   });
 
   const loadCore = () => {
-    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261224a');
+    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261228a');
     return corePromise;
   };
   const loadApiCore = () => {
-    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261224a');
+    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261228a');
     return apiCorePromise;
   };
 
@@ -222,6 +222,8 @@
         ultima_sincronizacao_status: null,
       },
       vinculos: [],
+      produtos_vinculados: [],
+      produtos_pendencias: [],
       pedidos_compra: [],
       ordens_servico: [],
       historico: [],
@@ -323,11 +325,16 @@
     demoAtivadaNesteAcesso: false,
     carregando: false,
     syncBusy: false,
+    decisoesBusy: false,
     exportBusy: false,
     processo: null, // { ativo, etapa, erro, retryFn }
     confirmacao: null, // { titulo, detalhe, timestamp }
     syncProgresso: null, // { ativo, parcial, etapas: [{ id, label, status, detalhe }], concluidas: [] }
     ultimoEnvioProdutos: null, // { retidos: [codigo] } do último envio de produtos, para reenvio só dos retidos
+    relatorioProdutos: null, // relatório agrupado da transmissão de produtos na mesma tela
+    decisoesRascunho: new Map(), // CODIGO_UPPER -> 'pendente' | 'ignorado'
+    visaoPendencias: null, // null | 'resultado' | 'pendencias' | 'ignorados'
+    filtroPendencias: '',
     etapaValidada: false,
     core: null,
     apiCore: null,
@@ -610,6 +617,8 @@
         state.apiEstado = {
           conexao: { ...defaultApiEstado().conexao, ...res.conexao },
           vinculos: Array.isArray(res.vinculos) ? res.vinculos : [],
+          produtos_vinculados: Array.isArray(res.produtos_vinculados) ? res.produtos_vinculados : (Array.isArray(res.vinculos) ? res.vinculos.filter(v => v.entidade === 'produto') : []),
+          produtos_pendencias: Array.isArray(res.produtos_pendencias) ? res.produtos_pendencias : [],
           pedidos_compra: Array.isArray(res.pedidos_compra) ? res.pedidos_compra : [],
           ordens_servico: Array.isArray(res.ordens_servico) ? res.ordens_servico : [],
           historico: Array.isArray(res.historico) ? res.historico : [],
@@ -655,6 +664,201 @@
     return `<div style="margin:14px 0"><strong>Orçamento da obra · ${moeda(total(itens))}</strong><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:12px;margin:10px 0">${grupo(true,'Faturável')}${grupo(false,'Tetos de gastos')}</div><p class="hint">Valores previstos no EWGEST. Os tetos não geram pedidos, despesas nem cobranças no OMIE (exportados na aba Tetos_Orcamentarios_Obra do arquivo 10 de apoio).</p></div>`;
   }
 
+  function obterEstadoProdutosObra() {
+    if (!state.apiCore?.conciliarEstadoProdutosObra || !state.obraData) return null;
+    const api = state.apiEstado || defaultApiEstado();
+    const vincs = Array.isArray(api.produtos_vinculados) && api.produtos_vinculados.length
+      ? api.produtos_vinculados
+      : (api.vinculos || []).filter(v => v.entidade === 'produto');
+    return state.apiCore.conciliarEstadoProdutosObra(contextoAtual(), vincs, api.produtos_pendencias || []);
+  }
+
+  function renderPainelProdutosOmie(estadoProd, canSync, envioReal) {
+    const rel = state.relatorioProdutos;
+    const visao = state.visaoPendencias || (rel ? 'resultado' : null);
+    if (!visao) return '';
+    const filtro = String(state.filtroPendencias || '').trim().toLowerCase();
+    const matchFiltro = (item) => {
+      if (!filtro) return true;
+      return `${item.codigo || ''} ${item.descricao || ''} ${item.motivo || ''} ${item.categoria || ''}`.toLowerCase().includes(filtro);
+    };
+    const busy = state.syncBusy || state.decisoesBusy;
+
+    if (visao === 'ignorados') {
+      const ignorados = estadoProd?.ignorados || [];
+      const filtrados = ignorados.filter(matchFiltro);
+      const gruposMap = new Map();
+      for (const it of filtrados) {
+        if (!gruposMap.has(it.categoria)) gruposMap.set(it.categoria, []);
+        gruposMap.get(it.categoria).push(it);
+      }
+      return `
+        <div id="omieProdutosResultadoPanel" class="panel" style="margin-top:12px;border-left:4px solid #64748b">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <div>
+              <strong>Itens ignorados da obra (${ignorados.length})</strong>
+              <div class="hint">Os dados originais da obra permanecem intactos. Você pode recuperar qualquer item como pendente.</div>
+            </div>
+            <div class="omieActions" style="margin:0">
+              ${ignorados.length ? `<button id="omieBtnRecuperarTodosIgnorados" type="button" class="btn secondary" ${!canSync || busy ? 'disabled' : ''}>Recuperar todos como pendentes</button>` : ''}
+              <button id="omieBtnFecharPainelProdutos" type="button" class="btn secondary">Fechar</button>
+            </div>
+          </div>
+          ${ignorados.length ? `
+            <div style="margin:10px 0">
+              <input id="omieBuscaPendencias" type="search" value="${esc(state.filtroPendencias || '')}" placeholder="Pesquisar por código, descrição ou motivo…" style="width:100%;max-width:420px;box-sizing:border-box">
+            </div>
+            ${[...gruposMap.entries()].map(([cat, itens]) => `
+              <details class="omieDisclosure omieProdGroup" open style="margin-top:8px">
+                <summary style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                  <span><strong>${esc(cat)}</strong> · ${itens.length} ignorado(s)</span>
+                </summary>
+                <div style="padding:8px 0">
+                  <div class="omieActions" style="margin:0 0 8px">
+                    <button type="button" class="btn secondary" data-omie-recuperar-grupo="${esc(cat)}" ${!canSync || busy ? 'disabled' : ''}>Recuperar grupo (${itens.length})</button>
+                  </div>
+                  <div style="display:flex;flex-direction:column;gap:6px">
+                    ${itens.map(it => `
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:8px;border:1px solid #e2e8f0;border-radius:8px;overflow-wrap:anywhere">
+                        <div style="min-width:0;flex:1 1 200px">
+                          <strong>${esc(it.codigo)}</strong> · ${esc(it.descricao || '')}
+                          ${it.motivo ? `<div class="hint">${esc(it.motivo)}</div>` : ''}
+                        </div>
+                        <button type="button" class="btn secondary" data-omie-recuperar-item="${esc(it.codigo)}" ${!canSync || busy ? 'disabled' : ''}>Recuperar</button>
+                      </div>
+                    `).join('')}
+                  </div>
+                </div>
+              </details>
+            `).join('') || '<p class="hint">Nenhum item ignorado corresponde à pesquisa.</p>'}
+          ` : '<p class="hint" style="margin-top:8px">Nenhum item ignorado para esta obra.</p>'}
+        </div>
+      `;
+    }
+
+    // Visão 'resultado' (após transmissão) ou 'pendencias' (consulta de pendências salvas)
+    const isResultado = visao === 'resultado' && Boolean(rel);
+    const itensDecisao = isResultado
+      ? (rel.naoConcluidos || [])
+      : (estadoProd?.pendentes || []).map(p => ({
+        codigo: p.codigo,
+        categoria: p.categoria,
+        descricao: p.descricao,
+        status: p.confirmacao_incerta ? 'incerto' : (p.ncmConfirmado === false ? 'sem_ncm' : 'restante'),
+        motivo: p.motivo || 'Aguardando envio ao OMIE.',
+        categoria_erro: p.categoria_erro || '',
+        confirmacao_incerta: p.confirmacao_incerta === true,
+        decisao: 'pendente',
+      }));
+
+    const decisaoDe = (cod) => state.decisoesRascunho.get(String(cod || '').trim().toUpperCase()) || 'pendente';
+    const filtrados = itensDecisao.filter(matchFiltro);
+    const gruposResumo = isResultado
+      ? (rel.grupos || [])
+      : (() => {
+        const gm = new Map();
+        for (const it of itensDecisao) {
+          if (!gm.has(it.categoria)) gm.set(it.categoria, { categoria: it.categoria, previsto: 0, enviados: 0, existentes: 0, rejeitados: 0, restantes: 0, naoConcluidos: [] });
+          const g = gm.get(it.categoria);
+          g.previsto++;
+          g.restantes++;
+          g.naoConcluidos.push(it);
+        }
+        return [...gm.values()];
+      })();
+
+    const countPendSel = itensDecisao.filter(x => decisaoDe(x.codigo) === 'pendente').length;
+    const countIgnSel = itensDecisao.filter(x => decisaoDe(x.codigo) === 'ignorado').length;
+
+    return `
+      <div id="omieProdutosResultadoPanel" class="panel" style="margin-top:12px;border-left:4px solid ${isResultado && rel.interrompido ? '#d97706' : (isResultado && rel.concluidoIntegralmente ? '#15803d' : '#1571bb')}">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap">
+          <div>
+            <strong>${isResultado ? 'Resultado da transmissão de produtos ao OMIE' : `Pendências de produtos da obra (${itensDecisao.length})`}</strong>
+            <div class="hint">${isResultado
+              ? (rel.concluidoIntegralmente ? 'Todos os produtos previstos foram confirmados no OMIE.' : 'Itens não concluídos ficam registrados automaticamente como pendentes caso você feche a tela.')
+              : 'Escolha "Criar pendência" ou "Ignorar" por grupo, individualmente ou para todos e clique em "Salvar decisões".'}</div>
+          </div>
+          <button id="omieBtnFecharPainelProdutos" type="button" class="btn secondary">Fechar</button>
+        </div>
+
+        ${isResultado ? `
+          <div id="omieProdutosMetricas" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin-top:10px">
+            <div style="padding:8px 10px;border:1px solid #dbe5ec;border-radius:8px"><div class="hint">Previsto</div><strong id="omieMetPrevisto">${rel.totalPrevisto}</strong></div>
+            <div style="padding:8px 10px;border:1px solid #bbf7d0;border-radius:8px;background:#f0fdf4"><div class="hint">Enviados</div><strong id="omieMetEnviados">${rel.enviados.length}</strong></div>
+            <div style="padding:8px 10px;border:1px solid #dbeafe;border-radius:8px;background:#eff6ff"><div class="hint">Existentes</div><strong id="omieMetExistentes">${rel.existentes.length}</strong></div>
+            <div style="padding:8px 10px;border:1px solid #fecaca;border-radius:8px;background:#fef2f2"><div class="hint">Rejeitados</div><strong id="omieMetRejeitados">${rel.rejeitados.length}</strong></div>
+            <div style="padding:8px 10px;border:1px solid #fde68a;border-radius:8px;background:#fffbeb"><div class="hint">Restantes</div><strong id="omieMetRestantes">${rel.totalRestantes}</strong></div>
+          </div>
+          ${rel.motivoInterrupcao ? `
+            <div id="omieMotivoInterrupcao" style="margin-top:10px;padding:10px 12px;border-radius:8px;background:#fffbeb;border:1px solid #f59e0b;color:#78350f;overflow-wrap:anywhere">
+              <strong>Motivo da interrupção:</strong> ${esc(rel.motivoInterrupcao)}
+            </div>
+          ` : ''}
+        ` : ''}
+
+        ${itensDecisao.length ? `
+          <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <input id="omieBuscaPendencias" type="search" value="${esc(state.filtroPendencias || '')}" placeholder="Pesquisar por código, descrição ou motivo…" style="flex:1 1 220px;min-width:0;max-width:360px;box-sizing:border-box">
+            <button id="omieBtnDecisaoTodosPend" type="button" class="btn secondary" ${!canSync || busy ? 'disabled' : ''}>Criar pendência (todos)</button>
+            <button id="omieBtnDecisaoTodosIgn" type="button" class="btn secondary" ${!canSync || busy ? 'disabled' : ''}>Ignorar (todos)</button>
+            ${filtro ? `<button id="omieBtnDecisaoFiltradosPend" type="button" class="btn secondary" ${!canSync || busy ? 'disabled' : ''}>Pendência nos filtrados (${filtrados.length})</button>` : ''}
+            ${filtro ? `<button id="omieBtnDecisaoFiltradosIgn" type="button" class="btn secondary" ${!canSync || busy ? 'disabled' : ''}>Ignorar filtrados (${filtrados.length})</button>` : ''}
+          </div>
+          <div class="hint" style="margin-top:6px">Selecionado: <strong>${countPendSel}</strong> para criar pendência · <strong>${countIgnSel}</strong> para ignorar.</div>
+        ` : ''}
+
+        <div id="omieProdutosGruposWrap" style="margin-top:10px">
+          ${gruposResumo.map(g => {
+            const itensGrupo = (g.naoConcluidos || []).filter(matchFiltro);
+            if (filtro && !itensGrupo.length) return '';
+            return `
+              <details class="omieDisclosure omieProdGroup" data-omie-grupo="${esc(g.categoria)}" ${itensGrupo.length ? 'open' : ''} style="margin-top:8px">
+                <summary style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                  <span><strong>${esc(g.categoria)}</strong></span>
+                  <span class="hint">Previsto: ${g.previsto} · Enviados: ${g.enviados} · Existentes: ${g.existentes} · Rejeitados: ${g.rejeitados} · Restantes: ${g.restantes}</span>
+                </summary>
+                <div style="padding:8px 0">
+                  ${itensGrupo.length ? `
+                    <div class="omieActions" style="margin:0 0 8px">
+                      <button type="button" class="btn secondary" data-omie-grupo-acao="pendente" data-omie-grupo-nome="${esc(g.categoria)}" ${!canSync || busy ? 'disabled' : ''}>Criar pendência no grupo (${itensGrupo.length})</button>
+                      <button type="button" class="btn secondary" data-omie-grupo-acao="ignorado" data-omie-grupo-nome="${esc(g.categoria)}" ${!canSync || busy ? 'disabled' : ''}>Ignorar grupo (${itensGrupo.length})</button>
+                    </div>
+                    <div style="display:flex;flex-direction:column;gap:6px">
+                      ${itensGrupo.map(it => {
+                        const dec = decisaoDe(it.codigo);
+                        const statusLbl = it.status === 'rejeitado' ? 'Rejeitado' : (it.confirmacao_incerta ? 'Confirmação incerta' : (it.status === 'sem_ncm' ? 'Sem NCM' : 'Restante'));
+                        return `
+                          <div class="omiePendItemRow" data-omie-item-cod="${esc(it.codigo)}" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:8px;border:1px solid #e2e8f0;border-radius:8px;overflow-wrap:anywhere">
+                            <div style="min-width:0;flex:1 1 210px">
+                              <div><strong>${esc(it.codigo)}</strong> · ${esc(it.descricao || '')} <span class="omieBadge ${it.status === 'rejeitado' ? 'err' : 'warn'}">${esc(statusLbl)}</span></div>
+                              ${it.motivo ? `<div class="hint">${esc(it.motivo)}</div>` : ''}
+                            </div>
+                            <select aria-label="Decisão para ${esc(it.codigo)}" data-omie-item-decisao="${esc(it.codigo)}" ${!canSync || busy ? 'disabled' : ''} style="min-width:155px;max-width:100%">
+                              <option value="pendente" ${dec === 'pendente' ? 'selected' : ''}>Criar pendência</option>
+                              <option value="ignorado" ${dec === 'ignorado' ? 'selected' : ''}>Ignorar</option>
+                            </select>
+                          </div>
+                        `;
+                      }).join('')}
+                    </div>
+                  ` : '<p class="hint" style="margin:4px 0">Todos os itens deste grupo foram confirmados no OMIE.</p>'}
+                </div>
+              </details>
+            `;
+          }).join('')}
+        </div>
+
+        ${itensDecisao.length ? `
+          <div class="omieActions" style="margin-top:12px">
+            <button id="omieBtnSalvarDecisoesProdutos" type="button" class="btn primary" ${!canSync || busy ? 'disabled' : ''}>${state.decisoesBusy ? 'Salvando decisões…' : 'Salvar decisões'}</button>
+            ${countPendSel > 0 ? `<button id="omieBtnEnviarPendenciasPainel" type="button" class="btn secondary" ${!canSync || !envioReal || busy ? 'disabled' : ''}>Enviar pendências (${countPendSel})</button>` : ''}
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
   function renderTabApi(obraAtual, canSync, canCred) {
     canCred = canCred && OMIE_CONEXAO_REAL_LIBERADA;
     const api = state.apiEstado || defaultApiEstado();
@@ -667,6 +871,10 @@
     const conectado = estaConectadoOmie();
     const temCred = temCredencialConfigurada();
     const envioReal = usaApiReal();
+    const estadoProd = obterEstadoProdutosObra();
+    const qtdPendPersistidas = estadoProd?.pendentes?.length || 0;
+    const qtdIgnorados = estadoProd?.ignorados?.length || 0;
+    const qtdConfirmados = estadoProd?.confirmados?.length || 0;
 
     const prog = state.syncProgresso;
     const progHtml = prog?.etapas?.length ? `
@@ -685,6 +893,22 @@
             }).join('')}
           </tbody>
         </table>
+      </div>
+    ` : '';
+
+    const pendenciasBarHtml = (qtdPendPersistidas > 0 || qtdIgnorados > 0 || qtdConfirmados > 0) ? `
+      <div id="omieProdutosPendenciasBar" style="margin-top:10px;padding:10px 12px;border:1px solid ${qtdPendPersistidas > 0 ? '#f59e0b' : '#cbd5e1'};border-radius:10px;background:${qtdPendPersistidas > 0 ? '#fffbeb' : '#f8fafc'};display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <div style="min-width:0;flex:1 1 220px">
+          ${qtdPendPersistidas > 0
+            ? `<strong>${qtdPendPersistidas} produto(s) pendente(s) de envio ao OMIE</strong>`
+            : `<strong>${qtdConfirmados} produto(s) confirmado(s) no OMIE</strong>`}
+          <div class="hint">Confirmados: ${qtdConfirmados}${qtdPendPersistidas ? ` · Pendentes: ${qtdPendPersistidas}` : ''}${qtdIgnorados ? ` · Ignorados: ${qtdIgnorados}` : ''}</div>
+        </div>
+        <div class="omieActions" style="margin:0">
+          ${qtdPendPersistidas > 0 ? `<button id="omieBtnEnviarPendencias" type="button" class="btn primary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>Enviar pendências (${qtdPendPersistidas})</button>` : ''}
+          ${qtdPendPersistidas > 0 ? `<button id="omieBtnConsultarPendencias" type="button" class="btn secondary" ${state.syncBusy ? 'disabled' : ''}>Consultar pendências</button>` : ''}
+          ${qtdIgnorados > 0 ? `<button id="omieBtnVerIgnorados" type="button" class="btn secondary" ${state.syncBusy ? 'disabled' : ''}>Ver ignorados (${qtdIgnorados})</button>` : ''}
+        </div>
       </div>
     ` : '';
 
@@ -740,6 +964,8 @@
           ${prog?.parcial ? `<button id="omieBtnRetomarSyncObra" type="button" class="btn secondary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>Retomar etapas pendentes (sem duplicar)</button>` : ''}
           <button id="omieBtnConsultarRetorno" type="button" class="btn secondary" ${!canSync || !usaConexaoRealLeitura() || state.syncBusy ? 'disabled' : ''}>Consultar retorno / faturamentos (OMIE → EWGEST)</button>
         </div>
+        ${pendenciasBarHtml}
+        ${renderPainelProdutosOmie(estadoProd, canSync, envioReal)}
         ${progHtml}
         <details id="omieApiAdvanced" class="omieDisclosure" ${state.apiAdvanced ? 'open' : ''}>
           <summary>Operações individuais</summary>
@@ -977,6 +1203,10 @@
       if (state.syncBusy) return;
       state.obraId = e.target.value;
       state.syncProgresso = null;
+      state.relatorioProdutos = null;
+      state.decisoesRascunho = new Map();
+      state.visaoPendencias = null;
+      state.filtroPendencias = '';
       state.feedback = null;
       state.tab = null;
       state.etapaValidada = false;
@@ -1589,34 +1819,197 @@
       res = await enviar({call:p.call,payload:p.param});
       if (!Number(res.omie_id)) throw Error('OMIE não retornou o ID do projeto.');
     } else if (acao === 'cadastrar_produtos_obra') {
+      const normCod = c => String(c || '').trim().toUpperCase();
       const loteCompleto = core.prepararLoteProdutosObraOmie(ctx, []);
+      const estadoProd = obterEstadoProdutosObra();
+      const confirmadosSet = new Set((estadoProd?.confirmados || []).map(x => normCod(x.codigo)));
+      const ignoradosSet = new Set((estadoProd?.ignorados || []).map(x => normCod(x.codigo)));
+      const incertosSet = new Set((estadoProd?.pendentes || []).filter(x => x.confirmacao_incerta).map(x => normCod(x.codigo)));
       const somente = Array.isArray(extra.somenteCodigos) && extra.somenteCodigos.length
-        ? new Set(extra.somenteCodigos.map(c=>String(c).trim().toUpperCase()))
-        : null;
+        ? new Set(extra.somenteCodigos.map(normCod))
+        : (extra.modoPendencias
+          ? new Set((estadoProd?.pendentes || []).map(x => normCod(x.codigo)))
+          : null);
+
       const lote = somente
-        ? { prontos: loteCompleto.prontos.filter(p=>somente.has(String(p.payload.param.codigo || '').trim().toUpperCase())),
-            pendentesNcm: loteCompleto.pendentesNcm.filter(p=>somente.has(String(p.codigo || '').trim().toUpperCase())) }
-        : loteCompleto;
-      if (!lote.prontos.length) throw Error(somente
-        ? 'Nenhum dos retidos possui NCM confirmado ainda. Corrija o cadastro fiscal (NCM/CFOP) e tente novamente.'
-        : 'Nenhum produto com NCM confirmado. Confirme o cadastro fiscal antes de enviar.');
+        ? {
+          prontos: loteCompleto.prontos.filter(p => somente.has(normCod(p.payload.param.codigo))),
+          pendentesNcm: loteCompleto.pendentesNcm.filter(p => somente.has(normCod(p.codigo))),
+        }
+        : {
+          prontos: loteCompleto.prontos.filter(p => !ignoradosSet.has(normCod(p.payload.param.codigo))),
+          pendentesNcm: loteCompleto.pendentesNcm.filter(p => !ignoradosSet.has(normCod(p.codigo))),
+        };
+
+      const jaConfirmadosNoEscopo = lote.prontos.filter(p => confirmadosSet.has(normCod(p.payload.param.codigo)));
+      const aEnviar = lote.prontos.filter(p => !confirmadosSet.has(normCod(p.payload.param.codigo)));
+
+      if (!lote.prontos.length) throw Error(extra.modoPendencias
+        ? 'Nenhuma pendência elegível com NCM confirmado. Revise o cadastro fiscal ou as pendências.'
+        : (somente
+          ? 'Nenhum dos retidos possui NCM confirmado ainda. Corrija o cadastro fiscal (NCM/CFOP) e tente novamente.'
+          : 'Nenhum produto com NCM confirmado. Confirme o cadastro fiscal antes de enviar.'));
+
       let vinculosConfirmados = 0;
-      const resultadosTodos = [];
-      for (let i=0; i<lote.prontos.length; i+=5) {
-        const itens = lote.prontos.slice(i,i+5).map(p=>p.payload.param);
-        state.etapaEnvio='Enviando produtos '+(i+1)+' a '+(i+itens.length)+' de '+lote.prontos.length+'…';
+      const resultadosTodos = jaConfirmadosNoEscopo.map(p => {
+        const conf = (estadoProd?.confirmados || []).find(x => normCod(x.codigo) === normCod(p.payload.param.codigo));
+        return { codigo: p.payload.param.codigo, grupo: p.item.grupo, omie_id: conf?.omie_id || 1, call: 'Preservado', origem_reconciliacao: 'supabase' };
+      });
+      const rejeitadosTodos = [];
+      const incertosTodos = [];
+      const restantesTodos = [];
+      let interrompido = false;
+      let motivoInterrupcao = '';
+      let categoriaInterrupcao = '';
+      let catalogoConciliado = false;
+      const TAMANHO_LOTE = 20;
+
+      for (let i = 0; i < aEnviar.length; i += TAMANHO_LOTE) {
+        const fatia = aEnviar.slice(i, i + TAMANHO_LOTE);
+        if (interrompido) {
+          for (const p of fatia) {
+            restantesTodos.push({
+              codigo: p.payload.param.codigo,
+              grupo: p.item.grupo,
+              descricao: p.item.descricao,
+              motivo: motivoInterrupcao || 'Aguardando retomada do envio.',
+              categoria_erro: categoriaInterrupcao,
+            });
+          }
+          continue;
+        }
+        const itens = fatia.map(p => ({
+          ...p.payload.param,
+          _grupo: p.item.grupo,
+          _confirmacao_incerta: incertosSet.has(normCod(p.payload.param.codigo)),
+        }));
+        const codigosIncertosFatia = itens.filter(x => x._confirmacao_incerta).map(x => x.codigo);
+        state.etapaEnvio = `Enviando produtos ${i + 1} a ${i + itens.length} de ${aEnviar.length}…`;
         avisoEnvio();
-        const esperados = lote.prontos.slice(i,i+5).filter(p=>p.item.compraFiscal).length;
-        const r = await enviar({itens,incluir_fornecedores:true});
-        state.etapaEnvio=null;
-        if (!Array.isArray(r.resultados) || r.resultados.length !== itens.length || r.resultados.some(x=>!Number(x.omie_id))) throw Error('O OMIE não confirmou todos os produtos do lote.');
-        if (esperados && Number(r.vinculados || 0) !== esperados) throw Error('Produto processado, mas o CFOP de entrada não foi confirmado. Confira os vínculos no OMIE.');
-        vinculosConfirmados += Number(r.vinculados || 0);
-        resultadosTodos.push(...r.resultados);
+        const esperados = fatia.filter(p => p.item.compraFiscal).length;
+        try {
+          const r = await enviar({
+            itens,
+            incluir_fornecedores: true,
+            catalogo_ja_conciliado: catalogoConciliado,
+            codigos_incertos: codigosIncertosFatia,
+          });
+          state.etapaEnvio = null;
+          if (r.catalogo_conciliado) catalogoConciliado = true;
+          const resLote = Array.isArray(r.resultados) ? r.resultados : [];
+          const rejLote = Array.isArray(r.rejeitados) ? r.rejeitados : [];
+          const incLote = Array.isArray(r.incertos) ? r.incertos : [];
+          const restLote = Array.isArray(r.restantes) ? r.restantes : [];
+          const totalContabilizado = resLote.length + rejLote.length + incLote.length + restLote.length;
+          if (!r.interrompido && !r.parcial && (resLote.length !== itens.length || resLote.some(x => !Number(x.omie_id)))) {
+            throw Error('O OMIE não confirmou todos os produtos do lote.');
+          }
+          if (!r.interrompido && !rejLote.length && esperados && Number(r.vinculados || 0) !== esperados) {
+            throw Error('Produto processado, mas o CFOP de entrada não foi confirmado. Confira os vínculos no OMIE.');
+          }
+          vinculosConfirmados += Number(r.vinculados || 0);
+          resultadosTodos.push(...resLote);
+          rejeitadosTodos.push(...rejLote);
+          incertosTodos.push(...incLote);
+          restantesTodos.push(...restLote);
+          if (r.interrompido) {
+            interrompido = true;
+            motivoInterrupcao = String(r.motivo_interrupcao || r.mensagem || 'Transmissão interrompida temporariamente pela API do OMIE.');
+            categoriaInterrupcao = String(r.categoria_interrupcao || '');
+          } else if (totalContabilizado < itens.length) {
+            const vistos = new Set([...resLote, ...rejLote, ...incLote, ...restLote].map(x => normCod(x.codigo)));
+            for (const p of fatia) {
+              if (!vistos.has(normCod(p.payload.param.codigo))) {
+                incertosTodos.push({
+                  codigo: p.payload.param.codigo,
+                  grupo: p.item.grupo,
+                  descricao: p.item.descricao,
+                  motivo: 'Sem confirmação de resposta do OMIE; será verificado antes de reenviar.',
+                  categoria_erro: 'indisponivel_timeout',
+                  confirmacao_incerta: true,
+                });
+              }
+            }
+          }
+        } catch (errLote) {
+          state.etapaEnvio = null;
+          interrompido = true;
+          motivoInterrupcao = core.traduzirErroOmie(errLote);
+          categoriaInterrupcao = /timeout|AbortError|Failed to fetch|NetworkError/i.test(String(errLote?.message || errLote)) ? 'indisponivel_timeout' : 'limite_consumo';
+          for (const p of fatia) {
+            if (categoriaInterrupcao === 'indisponivel_timeout') {
+              incertosTodos.push({
+                codigo: p.payload.param.codigo,
+                grupo: p.item.grupo,
+                descricao: p.item.descricao,
+                motivo: motivoInterrupcao,
+                categoria_erro: categoriaInterrupcao,
+                confirmacao_incerta: true,
+              });
+            } else {
+              restantesTodos.push({
+                codigo: p.payload.param.codigo,
+                grupo: p.item.grupo,
+                descricao: p.item.descricao,
+                motivo: motivoInterrupcao,
+                categoria_erro: categoriaInterrupcao,
+              });
+            }
+          }
+        }
       }
+
+      const previstosTodos = [...lote.prontos, ...lote.pendentesNcm];
+      const relatorio = core.construirRelatorioEnvioProdutos({
+        previstos: previstosTodos,
+        resultados: resultadosTodos,
+        rejeitados: rejeitadosTodos,
+        incertos: incertosTodos,
+        restantes: restantesTodos,
+        pendentesNcm: lote.pendentesNcm,
+        motivoInterrupcao,
+        categoriaInterrupcao,
+        interrompido,
+        vinculosConfirmados,
+      });
+
+      // Persistir automaticamente todos os itens não concluídos como pendentes no servidor
+      // (garante que fechar a tela antes de decidir preserve integralmente as pendências).
+      if (relatorio.naoConcluidos.length || resultadosTodos.length) {
+        try {
+          const decisoesAuto = [
+            ...resultadosTodos.filter(x => x.codigo).map(x => ({ codigo: x.codigo, decisao: 'remover' })),
+            ...relatorio.naoConcluidos.map(x => ({
+              codigo: x.codigo,
+              grupo: x.categoria,
+              descricao: x.descricao,
+              decisao: 'pendente',
+              motivo: x.motivo,
+              categoria_erro: x.categoria_erro,
+              confirmacao_incerta: x.confirmacao_incerta === true,
+            })),
+          ];
+          await omieEdgeCall({ acao: 'salvar_decisoes_produtos', empresa_id: empresa, obra_id: obra, decisoes: decisoesAuto });
+        } catch { /* já persistido lote a lote no servidor */ }
+      }
+
+      state.relatorioProdutos = relatorio;
+      state.decisoesRascunho = new Map(relatorio.naoConcluidos.map(x => [normCod(x.codigo), 'pendente']));
+      state.visaoPendencias = 'resultado';
+      state.filtroPendencias = '';
+
       const resumo = core.montarResumoEnvioProdutos(lote, resultadosTodos, vinculosConfirmados);
-      state.ultimoEnvioProdutos = resumo.retidos.length ? { retidos: resumo.retidos.map(p=>p.codigo) } : null;
-      res = {ok:true,mensagem: resumo.mensagem};
+      state.ultimoEnvioProdutos = resumo.retidos.length ? { retidos: resumo.retidos.map(p => p.codigo) } : null;
+      const msgFinal = (relatorio.interrompido || relatorio.rejeitados.length || relatorio.restantes.length || relatorio.incertos.length)
+        ? relatorio.mensagem
+        : resumo.mensagem;
+      res = {
+        ok: true,
+        parcial: !relatorio.concluidoIntegralmente,
+        interrompido: relatorio.interrompido,
+        mensagem: msgFinal,
+        relatorio,
+      };
     } else if (acao === 'enviar_pedido_venda') {
       if (!vinc('cliente') || !vinc('projeto')) throw Error('Cadastre primeiro o cliente e o projeto da obra.');
       const p = core.buildPayloadPedidoVendaOmie(ctx,vinc('cliente'),vinc('projeto'),null);
@@ -1638,6 +2031,39 @@
     await carregarStatusApi(empresa, obra);
     if (!state.edgeDisponivel) throw Error('OMIE respondeu, mas não foi possível conferir os vínculos no EWGEST. Confira o histórico antes de repetir.');
     return res;
+  }
+
+  async function salvarDecisoesProdutosServidor(decisoes, mensagemSucesso) {
+    if (!podeSincronizar() || state.decisoesBusy || !state.companyId || !state.obraId || !decisoes.length) return;
+    const empresa = state.companyId, obra = state.obraId;
+    state.decisoesBusy = true;
+    render();
+    try {
+      const r = await omieEdgeCall({ acao: 'salvar_decisoes_produtos', empresa_id: empresa, obra_id: obra, decisoes });
+      if (r?.ok !== true) throw Error(r?.error || 'Não foi possível salvar as decisões.');
+      if (Array.isArray(r.produtos_pendencias)) {
+        state.apiEstado = { ...state.apiEstado, produtos_pendencias: r.produtos_pendencias };
+      } else {
+        await carregarStatusApi(empresa, obra);
+      }
+      if (state.relatorioProdutos) {
+        const ignCod = new Set((state.apiEstado.produtos_pendencias || []).filter(x => x.decisao === 'ignorado').map(x => String(x.codigo || '').trim().toUpperCase()));
+        state.relatorioProdutos = {
+          ...state.relatorioProdutos,
+          naoConcluidos: (state.relatorioProdutos.naoConcluidos || []).filter(x => !ignCod.has(String(x.codigo || '').trim().toUpperCase())),
+          grupos: (state.relatorioProdutos.grupos || []).map(g => ({
+            ...g,
+            naoConcluidos: (g.naoConcluidos || []).filter(x => !ignCod.has(String(x.codigo || '').trim().toUpperCase())),
+          })),
+        };
+      }
+      setFeedback(mensagemSucesso || 'Decisões salvas permanentemente para esta obra.');
+    } catch (err) {
+      setFeedback(state.apiCore?.traduzirErroOmie ? state.apiCore.traduzirErroOmie(err) : (err.message || String(err)), true);
+    } finally {
+      state.decisoesBusy = false;
+      render();
+    }
   }
 
   async function executarAcaoApi(acao, extra = {}) {
@@ -1822,6 +2248,7 @@
         quantidade: 1,
         valor_unitario: totalInst > 0 ? totalInst : Number(ctx.obraDados?.os_valor_unitario || 1),
       };
+      let produtosParciais = false;
       const fluxo = await state.apiCore.executarFluxoComRecuperacao(
         etapasDef.filter(e=>!pendencias.has(e.id)),
         async etapa => {
@@ -1830,23 +2257,32 @@
           render();
           const res = real ? await executarAcaoReal(etapa.acao,{...ctx,osDados},{osDados},empresa,obra) : state.apiCore.executarSimulacaoOmie(etapa.acao, { ...ctx, osDados }, state.apiEstado);
           if (!real) { state.apiEstado = res.estado; writeSimStateMem(state.companyId, state.apiEstado); }
-          if (ui) { ui.status = 'concluida'; ui.detalhe = res.mensagem || (real ? 'Confirmada pelo OMIE.' : 'Simulada (nenhum dado enviado).'); }
+          if (real && etapa.id === 'produtos' && (res?.parcial || res?.interrompido)) {
+            produtosParciais = true;
+            if (ui) { ui.status = 'pendente'; ui.detalhe = res.mensagem || 'Envio parcial de produtos — há pendências restantes.'; }
+          } else if (ui) {
+            ui.status = 'concluida';
+            ui.detalhe = res.mensagem || (real ? 'Confirmada pelo OMIE.' : 'Simulada (nenhum dado enviado).');
+          }
           render();
           return res;
         },
         concluidasIniciais
       );
+      const estadoProdPos = obterEstadoProdutosObra();
+      const temPendenciasProdutos = real && (produtosParciais || (estadoProdPos?.pendentes?.length || 0) > 0);
       if (!fluxo.ok) {
         const uiErr = etapasUi.find(x => x.id === fluxo.etapaFalha?.id);
         if (uiErr) { uiErr.status = 'erro'; uiErr.detalhe = fluxo.erro; }
         state.syncProgresso = { ativo: false, parcial: fluxo.parcial, modoSimulado: !real, etapas: etapasUi, concluidas: fluxo.concluidas };
         state.processo = { ativo: false, etapa: `Falha na etapa: ${fluxo.etapaFalha?.label || ''}`, erro: fluxo.erro, retryFn: () => executarSyncObraCompleta(true) };
         setFeedback(fluxo.erro, true);
-      } else if (real && (pendencias.size || retidos)) {
-        state.syncProgresso = { ativo:false, parcial:true, modoSimulado: false, etapas:etapasUi, concluidas:fluxo.concluidas };
+      } else if (real && (pendencias.size || retidos || temPendenciasProdutos)) {
+        const concluidasReais = temPendenciasProdutos ? fluxo.concluidas.filter(id => id !== 'produtos') : fluxo.concluidas;
+        state.syncProgresso = { ativo:false, parcial:true, modoSimulado: false, etapas:etapasUi, concluidas:concluidasReais };
         state.processo=null;
         state.confirmacao=null;
-        setFeedback('Sincronização parcial no OMIE. '+fluxo.concluidas.length+' de '+etapasDef.length+' etapas concluídas. '+(retidos ? retidos+' itens aguardam NCM. ' : '')+'Confira as pendências na tabela. Tetos e níveis adicionais não enviados.');
+        setFeedback('Sincronização parcial no OMIE. '+concluidasReais.length+' de '+etapasDef.length+' etapas concluídas integralmente. '+(estadoProdPos?.pendentes?.length ? estadoProdPos.pendentes.length+' produto(s) pendente(s). ' : '')+(retidos ? retidos+' itens aguardam NCM. ' : '')+'Confira as pendências abaixo. Tetos e níveis adicionais não enviados.');
       } else {
         state.syncProgresso = { ativo: false, parcial: false, modoSimulado: !real, etapas: etapasUi, concluidas: fluxo.concluidas };
         state.processo = null;
@@ -1880,6 +2316,135 @@
     el('omieBtnCadProjeto')?.addEventListener('click', () => void executarAcaoApi('cadastrar_obra_projeto'));
     el('omieBtnCadProdutos')?.addEventListener('click', () => void executarAcaoApi('cadastrar_produtos_obra'));
     el('omieBtnReenviarRetidos')?.addEventListener('click', () => void executarAcaoApi('cadastrar_produtos_obra', { somenteCodigos: [...(state.ultimoEnvioProdutos?.retidos || [])] }));
+    el('omieBtnEnviarPendencias')?.addEventListener('click', () => void executarAcaoApi('cadastrar_produtos_obra', { modoPendencias: true }));
+    el('omieBtnEnviarPendenciasPainel')?.addEventListener('click', async () => {
+      const codsPend = [];
+      const listaAtual = state.visaoPendencias === 'resultado' && state.relatorioProdutos
+        ? (state.relatorioProdutos.naoConcluidos || [])
+        : (obterEstadoProdutosObra()?.pendentes || []);
+      const decisoesParaSalvar = [];
+      for (const it of listaAtual) {
+        const k = String(it.codigo || '').trim().toUpperCase();
+        const dec = state.decisoesRascunho.get(k) || 'pendente';
+        decisoesParaSalvar.push({
+          codigo: it.codigo,
+          grupo: it.categoria || 'Outros',
+          descricao: it.descricao || '',
+          decisao: dec,
+          motivo: it.motivo || '',
+          categoria_erro: it.categoria_erro || '',
+          confirmacao_incerta: it.confirmacao_incerta === true,
+        });
+        if (dec === 'pendente') codsPend.push(it.codigo);
+      }
+      if (decisoesParaSalvar.some(d => d.decisao === 'ignorado')) {
+        await salvarDecisoesProdutosServidor(decisoesParaSalvar, 'Decisões aplicadas antes do reenvio.');
+      }
+      if (codsPend.length) void executarAcaoApi('cadastrar_produtos_obra', { somenteCodigos: codsPend, modoPendencias: true });
+    });
+    el('omieBtnConsultarPendencias')?.addEventListener('click', () => {
+      const est = obterEstadoProdutosObra();
+      state.visaoPendencias = state.visaoPendencias === 'pendencias' ? null : 'pendencias';
+      state.filtroPendencias = '';
+      if (state.visaoPendencias === 'pendencias') {
+        state.decisoesRascunho = new Map((est?.pendentes || []).map(x => [String(x.codigo || '').trim().toUpperCase(), 'pendente']));
+      }
+      render();
+    });
+    el('omieBtnVerIgnorados')?.addEventListener('click', () => {
+      state.visaoPendencias = state.visaoPendencias === 'ignorados' ? null : 'ignorados';
+      state.filtroPendencias = '';
+      render();
+    });
+    el('omieBtnFecharPainelProdutos')?.addEventListener('click', () => {
+      state.visaoPendencias = null;
+      state.relatorioProdutos = null;
+      state.filtroPendencias = '';
+      render();
+    });
+    el('omieBuscaPendencias')?.addEventListener('input', e => {
+      const pos = e.target.selectionStart;
+      state.filtroPendencias = e.target.value;
+      render();
+      const inp = el('omieBuscaPendencias');
+      if (inp) { inp.focus(); if (typeof pos === 'number') inp.setSelectionRange(pos, pos); }
+    });
+
+    const itensVisaoAtual = () => {
+      if (state.visaoPendencias === 'resultado' && state.relatorioProdutos) return state.relatorioProdutos.naoConcluidos || [];
+      return obterEstadoProdutosObra()?.pendentes || [];
+    };
+    const aplicarDecisaoLista = (lista, dec) => {
+      for (const it of lista) {
+        const k = String(it.codigo || '').trim().toUpperCase();
+        if (k) state.decisoesRascunho.set(k, dec);
+      }
+      render();
+    };
+    el('omieBtnDecisaoTodosPend')?.addEventListener('click', () => aplicarDecisaoLista(itensVisaoAtual(), 'pendente'));
+    el('omieBtnDecisaoTodosIgn')?.addEventListener('click', () => aplicarDecisaoLista(itensVisaoAtual(), 'ignorado'));
+    el('omieBtnDecisaoFiltradosPend')?.addEventListener('click', () => {
+      const f = String(state.filtroPendencias || '').trim().toLowerCase();
+      aplicarDecisaoLista(itensVisaoAtual().filter(it => `${it.codigo || ''} ${it.descricao || ''} ${it.motivo || ''} ${it.categoria || ''}`.toLowerCase().includes(f)), 'pendente');
+    });
+    el('omieBtnDecisaoFiltradosIgn')?.addEventListener('click', () => {
+      const f = String(state.filtroPendencias || '').trim().toLowerCase();
+      aplicarDecisaoLista(itensVisaoAtual().filter(it => `${it.codigo || ''} ${it.descricao || ''} ${it.motivo || ''} ${it.categoria || ''}`.toLowerCase().includes(f)), 'ignorado');
+    });
+    el('omieProdutosResultadoPanel')?.querySelectorAll('[data-omie-grupo-acao]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const acaoG = btn.getAttribute('data-omie-grupo-acao') === 'ignorado' ? 'ignorado' : 'pendente';
+        const nomeG = btn.getAttribute('data-omie-grupo-nome') || '';
+        const f = String(state.filtroPendencias || '').trim().toLowerCase();
+        aplicarDecisaoLista(itensVisaoAtual().filter(it => it.categoria === nomeG && (!f || `${it.codigo || ''} ${it.descricao || ''} ${it.motivo || ''} ${it.categoria || ''}`.toLowerCase().includes(f))), acaoG);
+      });
+    });
+    el('omieProdutosResultadoPanel')?.querySelectorAll('[data-omie-item-decisao]').forEach(sel => {
+      sel.addEventListener('change', () => {
+        const k = String(sel.getAttribute('data-omie-item-decisao') || '').trim().toUpperCase();
+        if (k) state.decisoesRascunho.set(k, sel.value === 'ignorado' ? 'ignorado' : 'pendente');
+        render();
+      });
+    });
+    el('omieBtnSalvarDecisoesProdutos')?.addEventListener('click', () => {
+      const lista = itensVisaoAtual();
+      const decisoes = lista.map(it => {
+        const k = String(it.codigo || '').trim().toUpperCase();
+        return {
+          codigo: it.codigo,
+          grupo: it.categoria || 'Outros',
+          descricao: it.descricao || '',
+          decisao: state.decisoesRascunho.get(k) === 'ignorado' ? 'ignorado' : 'pendente',
+          motivo: it.motivo || '',
+          categoria_erro: it.categoria_erro || '',
+          confirmacao_incerta: it.confirmacao_incerta === true,
+        };
+      });
+      const qtdIgn = decisoes.filter(d => d.decisao === 'ignorado').length;
+      const qtdPend = decisoes.length - qtdIgn;
+      void salvarDecisoesProdutosServidor(decisoes, `Decisões salvas permanentemente: ${qtdPend} pendente(s) e ${qtdIgn} ignorado(s).`);
+    });
+    el('omieBtnRecuperarTodosIgnorados')?.addEventListener('click', () => {
+      const igs = obterEstadoProdutosObra()?.ignorados || [];
+      const decisoes = igs.map(it => ({ codigo: it.codigo, grupo: it.categoria, descricao: it.descricao, decisao: 'pendente', motivo: it.motivo, categoria_erro: it.categoria_erro, confirmacao_incerta: it.confirmacao_incerta === true }));
+      void salvarDecisoesProdutosServidor(decisoes, `${decisoes.length} item(ns) recuperado(s) como pendente(s).`);
+    });
+    el('omieProdutosResultadoPanel')?.querySelectorAll('[data-omie-recuperar-grupo]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const cat = btn.getAttribute('data-omie-recuperar-grupo') || '';
+        const igs = (obterEstadoProdutosObra()?.ignorados || []).filter(it => it.categoria === cat);
+        const decisoes = igs.map(it => ({ codigo: it.codigo, grupo: it.categoria, descricao: it.descricao, decisao: 'pendente', motivo: it.motivo, categoria_erro: it.categoria_erro, confirmacao_incerta: it.confirmacao_incerta === true }));
+        void salvarDecisoesProdutosServidor(decisoes, `${decisoes.length} item(ns) de ${cat} recuperado(s) como pendente(s).`);
+      });
+    });
+    el('omieProdutosResultadoPanel')?.querySelectorAll('[data-omie-recuperar-item]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const cod = btn.getAttribute('data-omie-recuperar-item') || '';
+        const it = (obterEstadoProdutosObra()?.ignorados || []).find(x => x.codigo === cod);
+        if (!it) return;
+        void salvarDecisoesProdutosServidor([{ codigo: it.codigo, grupo: it.categoria, descricao: it.descricao, decisao: 'pendente', motivo: it.motivo, categoria_erro: it.categoria_erro, confirmacao_incerta: it.confirmacao_incerta === true }], `Produto ${it.codigo} recuperado como pendente.`);
+      });
+    });
     el('omieBtnEnviarPV')?.addEventListener('click', () => void executarAcaoApi('enviar_pedido_venda'));
     el('omieBtnImportarPC')?.addEventListener('click', () => void executarAcaoApi('importar_pedidos_compra'));
 

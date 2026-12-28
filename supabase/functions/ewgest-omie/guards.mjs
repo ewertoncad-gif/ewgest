@@ -88,3 +88,132 @@ export function assertDbOk(result, contexto) {
   }
   return result?.data;
 }
+
+/**
+ * Classifica falhas retornadas pela API OMIE distinguindo:
+ * - bloqueio_temporario (HTTP 425 / 406 / bloqueio por repetição excessiva)
+ * - limite_consumo (HTTP 429 / Client-8020 / limite por minuto ou dia)
+ * - indisponivel_timeout (HTTP 408 / 502 / 503 / 504 / AbortError / rede) -> confirmação incerta
+ * - credenciais (HTTP 401 / 403 / Client-101)
+ * - duplicidade_produto (já cadastrado)
+ * - erro_cadastral (HTTP 500 de negócio/validação de parâmetro do item)
+ */
+export function classificarErroOmie(err) {
+  const httpStatus = Number(err?.httpStatus || err?.status || 0);
+  const faultcode = String(err?.faultcode || '');
+  const faultstring = String(err?.faultstring || err?.message || err || '').trim();
+  const txt = `${faultcode} ${faultstring}`;
+
+  if (httpStatus === 401 || httpStatus === 403 || /Client-101|APP_KEY|APP_SECRET|autentica|pacote de api|sem permiss[aã]o/i.test(txt)) {
+    return {
+      categoria: 'credenciais',
+      interromperLote: true,
+      confirmacaoIncerta: false,
+      mensagemSimples: 'As credenciais ou a permissão da API do OMIE precisam ser verificadas antes de continuar.',
+      detalheTecnico: faultstring,
+    };
+  }
+
+  if (httpStatus === 425 || httpStatus === 406 || /bloquead|repetid[ao]s?\s+demais|muitas\s+chamadas\s+iguais|425/i.test(txt)) {
+    return {
+      categoria: 'bloqueio_temporario',
+      interromperLote: true,
+      confirmacaoIncerta: false,
+      mensagemSimples: 'O OMIE aplicou um bloqueio temporário por excesso de chamadas em sequência. Os produtos já confirmados foram preservados; aguarde alguns instantes e clique em "Enviar pendências".',
+      detalheTecnico: faultstring,
+    };
+  }
+
+  if (httpStatus === 429 || /Client-8020|too many requests|limite\s+de|consumo|requisi[cç][oõ]es\s+por|simult[aâ]ne/i.test(txt)) {
+    return {
+      categoria: 'limite_consumo',
+      interromperLote: true,
+      confirmacaoIncerta: false,
+      mensagemSimples: 'O limite de uso da API do OMIE foi atingido temporariamente. Os produtos já confirmados foram preservados; aguarde alguns instantes e clique em "Enviar pendências".',
+      detalheTecnico: faultstring,
+    };
+  }
+
+  if (
+    err?.isTimeout === true
+    || httpStatus === 408 || httpStatus === 502 || httpStatus === 503 || httpStatus === 504
+    || /AbortError|TimeoutError|timed out|tempo limite|fetch failed|network|ECONN|ENOTFOUND|indispon[ií]vel|ocupado/i.test(txt)
+  ) {
+    return {
+      categoria: 'indisponivel_timeout',
+      interromperLote: true,
+      confirmacaoIncerta: true,
+      mensagemSimples: 'O OMIE demorou ou ficou indisponível durante o envio. Itens sem confirmação serão verificados no OMIE antes de qualquer reenvio para evitar duplicidade.',
+      detalheTecnico: faultstring,
+    };
+  }
+
+  if (/Client-5113|j[aá]\s+(cadastrad|exist)|duplicad/i.test(txt) && !/outro\s+produto/i.test(txt)) {
+    return {
+      categoria: 'duplicidade_produto',
+      interromperLote: false,
+      confirmacaoIncerta: false,
+      mensagemSimples: 'Produto já cadastrado no OMIE (preservado sem duplicidade).',
+      detalheTecnico: faultstring,
+    };
+  }
+
+  const motivoLimpo = faultstring
+    .replace(/^ERROR:\s*/i, '')
+    .replace(/^SOAP-ENV:\S+\s*/i, '')
+    .trim();
+
+  return {
+    categoria: 'erro_cadastral',
+    interromperLote: false,
+    confirmacaoIncerta: false,
+    mensagemSimples: motivoLimpo || 'O OMIE recusou os dados cadastrais deste produto. Confira NCM, código, unidade e descrição.',
+    detalheTecnico: faultstring,
+  };
+}
+
+/**
+ * Indexa produtos retornados por ListarProdutosResumido / ListarProdutos do OMIE
+ * por código de integração e por código do produto para comparação local sem consultas individuais.
+ */
+export function indexarCatalogoProdutosOmie(registros = []) {
+  const porCodInt = new Map();
+  const porCodigo = new Map();
+  if (!Array.isArray(registros)) return { porCodInt, porCodigo, total: 0 };
+  for (const r of registros) {
+    if (!r || typeof r !== 'object') continue;
+    const omieId = Number(r.codigo_produto || 0);
+    if (!Number.isFinite(omieId) || omieId <= 0) continue;
+    const codInt = String(r.codigo_produto_integracao || '').trim();
+    const codigo = String(r.codigo || '').trim();
+    const item = {
+      omie_id: omieId,
+      codigo,
+      codigo_integracao: codInt,
+      descricao: String(r.descricao || '').trim(),
+    };
+    if (codInt) porCodInt.set(codInt.toUpperCase(), item);
+    if (codigo) porCodigo.set(codigo.toUpperCase(), item);
+  }
+  return { porCodInt, porCodigo, total: Math.max(porCodInt.size, porCodigo.size) };
+}
+
+/**
+ * Gera UUID determinístico (formato v4 válido) a partir de uma chave textual,
+ * usado para chavear o estado persistente por (empresa, obra) sem duplicar registros.
+ */
+export function gerarUuidDeterministico(chave) {
+  const bytes = new TextEncoder().encode(String(chave || ''));
+  let h1 = 0x6c62272e07bb0142n;
+  let h2 = 0x62b821756295c58dn;
+  const mask64 = (1n << 64n) - 1n;
+  for (let i = 0; i < bytes.length; i++) {
+    const b = BigInt(bytes[i]);
+    h1 = ((h1 ^ b) * 0x100000001b3n) & mask64;
+    h2 = ((h2 ^ (b + BigInt(i + 1))) * 0x100000001b3n) & mask64;
+  }
+  const hex = h1.toString(16).padStart(16, '0') + h2.toString(16).padStart(16, '0');
+  const v4 = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+  return v4;
+}
+
