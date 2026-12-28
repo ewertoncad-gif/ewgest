@@ -341,6 +341,81 @@ export function reconciliacaoCatalogoCobreLote(marcaServidor, itensNaoVinculados
 }
 
 /**
+ * Gera atualizações de pendência no servidor para os lotes futuros (fora do `itensLote` atual)
+ * já na primeira chamada da transmissão, garantindo:
+ * 1) que o fechamento abrupto do navegador não perca os lotes futuros; e
+ * 2) que produtos encontrados antecipadamente no catálogo OMIE (já gravados em `ew_omie_vinculos`)
+ *    que ainda dependem de vínculo Produto × Fornecedor permaneçam pendentes de forma independente.
+ */
+export function montarPendenciasLotesFuturosObra({
+  itensLote = [],
+  todosCodigosObra = [],
+  vinculosPorCodigo = new Map(),
+  vinculosPorCodInt = new Map(),
+  requerFornecedorSet = new Set(),
+  motivoLotePendente = 'Aguardando processamento dos próximos lotes da transmissão.',
+} = {}) {
+  const atualizacoes = [];
+  const reconciliadosFuturos = [];
+  const loteKeys = new Set();
+  for (const raw of (Array.isArray(itensLote) ? itensLote : [])) {
+    const kCod = String(raw?.codigo || '').trim().toUpperCase();
+    const kInt = String(raw?.codigo_produto_integracao || raw?.codigo_integracao || '').trim().toUpperCase();
+    if (kCod) loteKeys.add(kCod);
+    if (kInt) loteKeys.add(kInt);
+  }
+  const vistos = new Set();
+  for (const c of (Array.isArray(todosCodigosObra) ? todosCodigosObra : [])) {
+    const codigo = String(c?.codigo || '').trim();
+    const codInt = String(c?.codigo_integracao || c?.codigo_produto_integracao || '').trim();
+    const kCod = codigo.toUpperCase();
+    const kInt = codInt.toUpperCase();
+    const chave = kCod || kInt;
+    if (!chave || vistos.has(chave) || (kCod && loteKeys.has(kCod)) || (kInt && loteKeys.has(kInt))) continue;
+    vistos.add(chave);
+    const omieId = Number((kInt && vinculosPorCodInt.get(kInt)) || (kCod && vinculosPorCodigo.get(kCod)) || 0);
+    const requerForn = c?.requer_vinculo_fornecedor === true || (kCod && requerFornecedorSet.has(kCod));
+    const grupo = String(c?.grupo || 'Outros').trim();
+    const descricao = String(c?.descricao || codigo || '').trim();
+    if (omieId > 0) {
+      reconciliadosFuturos.push({
+        codigo: codigo || codInt,
+        omie_id: omieId,
+        grupo,
+        descricao,
+        vinculo_fornecedor_pendente: Boolean(requerForn),
+      });
+      if (requerForn) {
+        atualizacoes.push({
+          codigo: codigo || codInt,
+          grupo,
+          descricao,
+          decisao: 'pendente',
+          motivo: `Produto já existente no OMIE (conciliado no catálogo); vínculo Produto × Fornecedor ainda pendente para ${codigo || codInt}.`,
+          categoria_erro: 'vinculo_fornecedor',
+          confirmacao_incerta: false,
+          vinculo_fornecedor_pendente: true,
+        });
+      } else {
+        atualizacoes.push({ codigo: codigo || codInt, decisao: 'remover' });
+      }
+    } else {
+      atualizacoes.push({
+        codigo: codigo || codInt,
+        grupo,
+        descricao,
+        decisao: 'pendente',
+        motivo: motivoLotePendente,
+        categoria_erro: 'lote_pendente',
+        confirmacao_incerta: false,
+        vinculo_fornecedor_pendente: false,
+      });
+    }
+  }
+  return { atualizacoes, reconciliadosFuturos };
+}
+
+/**
  * Filtra decisões persistidas preservando pendências independentes de vínculo Produto × Fornecedor
  * mesmo quando o produto já possui vínculo sincronizado em ew_omie_vinculos.
  */

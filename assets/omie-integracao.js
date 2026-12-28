@@ -1878,10 +1878,13 @@
       let motivoInterrupcao = '';
       let categoriaInterrupcao = '';
       const TAMANHO_LOTE = 20;
+      const reconciliadosFuturosMap = new Map();
       const todosCodigosObra = aEnviar.map(p => ({
         codigo: p.payload.param.codigo,
         codigo_integracao: p.payload.param.codigo_produto_integracao,
+        grupo: p.item.grupo,
         descricao: p.item.descricao,
+        requer_vinculo_fornecedor: Boolean(p.item.compraFiscal),
       }));
 
       for (let i = 0; i < aEnviar.length; i += TAMANHO_LOTE) {
@@ -1889,7 +1892,26 @@
         if (interrompido) {
           for (const p of fatia) {
             const k = normCod(p.payload.param.codigo);
-            if (vinculosPendentesSet.has(k)) {
+            const recFut = reconciliadosFuturosMap.get(k);
+            if (recFut && recFut.omie_id > 0) {
+              resultadosTodos.push({
+                codigo: p.payload.param.codigo,
+                grupo: p.item.grupo,
+                omie_id: recFut.omie_id,
+                call: 'Preservado',
+                origem_reconciliacao: 'catalogo_omie',
+              });
+              if (recFut.vinculo_fornecedor_pendente || vinculosPendentesSet.has(k)) {
+                vinculosPendentesTodos.push({
+                  codigo: p.payload.param.codigo,
+                  grupo: p.item.grupo,
+                  descricao: p.item.descricao,
+                  motivo: motivoInterrupcao || 'Produto já existente no OMIE; vínculo Produto × Fornecedor aguardando retomada.',
+                  categoria_erro: 'vinculo_fornecedor',
+                  vinculo_fornecedor_pendente: true,
+                });
+              }
+            } else if (vinculosPendentesSet.has(k)) {
               vinculosPendentesTodos.push({
                 codigo: p.payload.param.codigo,
                 grupo: p.item.grupo,
@@ -1927,6 +1949,14 @@
             ...(i === 0 ? { todos_codigos_obra: todosCodigosObra } : {}),
           });
           state.etapaEnvio = null;
+          if (Array.isArray(r.reconciliados_futuros)) {
+            for (const rf of r.reconciliados_futuros) {
+              const kr = normCod(rf?.codigo);
+              if (!kr) continue;
+              reconciliadosFuturosMap.set(kr, rf);
+              if (rf.vinculo_fornecedor_pendente === true) vinculosPendentesSet.add(kr);
+            }
+          }
           const resLote = Array.isArray(r.resultados) ? r.resultados : [];
           const rejLote = Array.isArray(r.rejeitados) ? r.rejeitados : [];
           const incLote = Array.isArray(r.incertos) ? r.incertos : [];

@@ -19,6 +19,7 @@ import {
   indexarCatalogoProdutosOmie,
   MAX_PAGINAS_CATALOGO_OMIE,
   mesclarDecisoesComFallback,
+  montarPendenciasLotesFuturosObra,
   normalizarSecretRef,
   reconciliacaoCatalogoCobreLote,
   REGISTROS_POR_PAGINA_OMIE,
@@ -566,10 +567,15 @@ async function salvarDecisoesProdutosObra(
     const key = normalizarCodigoProduto(cod);
     if (!key) continue;
     const prev = mapa.get(key);
-    const vincFornPend = u.vinculo_fornecedor_pendente === true
-      ? true
-      : (u.vinculo_fornecedor_pendente === false ? false : Boolean(prev?.vinculo_fornecedor_pendente));
-    const removerPorSinc = Boolean(codigosSincronizados && codigosSincronizados.has(key) && !vincFornPend);
+    const jaSinc = Boolean(codigosSincronizados && codigosSincronizados.has(key));
+    const vincFornPend = u.decisao === 'remover'
+      ? false
+      : (u.vinculo_fornecedor_pendente === true
+        ? true
+        : (jaSinc && prev?.vinculo_fornecedor_pendente === true
+          ? true
+          : (u.vinculo_fornecedor_pendente === false ? false : Boolean(prev?.vinculo_fornecedor_pendente))));
+    const removerPorSinc = Boolean(jaSinc && !vincFornPend);
     if (u.decisao === 'remover' || removerPorSinc) {
       mapa.delete(key);
       upsertMap.delete(key);
@@ -1515,23 +1521,34 @@ Deno.serve(async req => {
       }
 
       // Todos os códigos da obra (enviados no 1º lote) para conciliar antecipadamente
-      // inclusive itens existentes após o 1º lote de 20 sem repetir a leitura integral do catálogo.
-      const todosCodigosObra: Array<{ codigo: string; codigo_integracao: string; descricao: string }> = [];
+      // inclusive itens existentes após o 1º lote de 20 e persistir lotes futuros no servidor
+      // (protegendo contra fechamento do navegador e preservando vínculos Produto × Fornecedor pendentes).
+      const temTodosCodigosObra = Array.isArray(body.todos_codigos_obra) && body.todos_codigos_obra.length > 0;
+      const todosCodigosObra: Array<{ codigo: string; codigo_integracao: string; grupo: string; descricao: string; requer_vinculo_fornecedor: boolean }> = [];
       const codigosObraVistos = new Set<string>();
-      const addCodigoObra = (codigoRaw: unknown, codIntRaw: unknown, descRaw: unknown) => {
+      const requerFornecedorObraSet = new Set<string>();
+      const addCodigoObra = (codigoRaw: unknown, codIntRaw: unknown, descRaw: unknown, grupoRaw?: unknown, requerFornRaw?: unknown) => {
         const codigo = String(codigoRaw || '').trim();
         const codigo_integracao = String(codIntRaw || '').trim();
         const key = normalizarCodigoProduto(codigo_integracao || codigo);
         if (!key || codigosObraVistos.has(key)) return;
         codigosObraVistos.add(key);
-        todosCodigosObra.push({ codigo, codigo_integracao, descricao: String(descRaw || codigo || '').trim() });
+        const requerForn = requerFornRaw === true;
+        if (requerForn && codigo) requerFornecedorObraSet.add(normalizarCodigoProduto(codigo));
+        todosCodigosObra.push({
+          codigo,
+          codigo_integracao,
+          grupo: String(grupoRaw || gruposPorCodigo.get(normalizarCodigoProduto(codigo)) || 'Outros').trim(),
+          descricao: String(descRaw || codigo || '').trim(),
+          requer_vinculo_fornecedor: requerForn,
+        });
       };
       for (const raw of itensLote) {
-        addCodigoObra(raw.codigo, raw.codigo_produto_integracao, raw.descricao);
+        addCodigoObra(raw.codigo, raw.codigo_produto_integracao, raw.descricao, raw._grupo, false);
       }
-      if (Array.isArray(body.todos_codigos_obra)) {
+      if (temTodosCodigosObra) {
         for (const c of (body.todos_codigos_obra as Array<Record<string, unknown>>).slice(0, 1000)) {
-          addCodigoObra(c?.codigo, c?.codigo_integracao || c?.codigo_produto_integracao, c?.descricao);
+          addCodigoObra(c?.codigo, c?.codigo_integracao || c?.codigo_produto_integracao, c?.descricao, c?.grupo, c?.requer_vinculo_fornecedor === true);
         }
       }
 
@@ -1540,6 +1557,15 @@ Deno.serve(async req => {
       if (body.incluir_fornecedores === true) {
         const {data:cfg,error} = await scoped.rpc('ew_omie_consultar',{p_empresa_id:empresaId,p_obra_id:obraId});
         if (error || !Array.isArray(cfg?.equivalencias)) throw Error('Não foi possível conferir os parâmetros fiscais da empresa.');
+        for (const eq of cfg.equivalencias as Array<Record<string, unknown>>) {
+          if (eq?.tipo !== 'tipologia_produto' || typeof eq?.chave_ewgest !== 'string' || !eq.chave_ewgest.startsWith('@FISCAL1:P:') || !eq?.observacao) continue;
+          try {
+            const rf = JSON.parse(String(eq.observacao));
+            if (rf?.ativo === true && rf?.forn) {
+              requerFornecedorObraSet.add(normalizarCodigoProduto(eq.chave_ewgest.slice('@FISCAL1:P:'.length)));
+            }
+          } catch { /* regra malformada ignorada na detecção antecipada */ }
+        }
         for (const raw of itensLote) {
           const codigo = String(raw.codigo || '').trim();
           const eq = cfg.equivalencias.find((e: Record<string,unknown>) => e.tipo==='tipologia_produto' && e.chave_ewgest==='@FISCAL1:P:'+codigo.toUpperCase());
@@ -1549,6 +1575,7 @@ Deno.serve(async req => {
           if (String(eq.ncm)!==String(raw.ncm) || !/^[123]\d{3}$/.test(r.cfop) || !String(r.ref||'').trim() || String(r.ref).length>60)
             throw Error('Recarregue a classificação fiscal de '+codigo+' antes do envio.');
           compras.push({codigo,cfop:r.cfop,fornecedor:r.forn,ref:r.ref});
+          requerFornecedorObraSet.add(normalizarCodigoProduto(codigo));
         }
       }
 
@@ -2035,6 +2062,31 @@ Deno.serve(async req => {
           vinculo_fornecedor_pendente: false,
         });
       }
+
+      // Persiste imediatamente no servidor as pendências dos lotes futuros (evita perda ao fechar
+      // o navegador) e marca independentemente vinculo_fornecedor_pendente para produtos já
+      // encontrados no catálogo OMIE que ainda dependem de IncluirProdutoFornecedor.
+      let reconciliadosFuturos: Array<{ codigo: string; omie_id: number; grupo: string; descricao: string; vinculo_fornecedor_pendente: boolean }> = [];
+      if (temTodosCodigosObra) {
+        const futuros = montarPendenciasLotesFuturosObra({
+          itensLote,
+          todosCodigosObra,
+          vinculosPorCodigo,
+          vinculosPorCodInt,
+          requerFornecedorSet: requerFornecedorObraSet,
+          motivoLotePendente: interrompido
+            ? (motivoInterrupcao || 'Transmissão interrompida antes deste lote.')
+            : 'Aguardando processamento dos próximos lotes da transmissão.',
+        });
+        reconciliadosFuturos = futuros.reconciliadosFuturos;
+        for (const af of futuros.atualizacoes) {
+          atualizacoesPend.push(af as typeof atualizacoesPend[number]);
+          if (af.decisao === 'remover') {
+            codigosConfirmadosCompletosSet.add(normalizarCodigoProduto(af.codigo));
+          }
+        }
+      }
+
       let produtosPendencias: DecisaoProdutoPersistida[] = [];
       try {
         produtosPendencias = await salvarDecisoesProdutosObra(empresaId, obraId, modo, user.id, atualizacoesPend, codigosConfirmadosCompletosSet);
@@ -2090,6 +2142,7 @@ Deno.serve(async req => {
         vinculados,
         vinculos_reconciliados: vinculosReconciliados,
         vinculos_pendentes: vinculosPendentes,
+        reconciliados_futuros: reconciliadosFuturos,
         produtos_pendencias: produtosPendencias,
       }, origin);
     }
