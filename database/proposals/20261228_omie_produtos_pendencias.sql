@@ -16,13 +16,66 @@ CREATE TABLE IF NOT EXISTS public.ew_omie_produtos_pendencias (
   motivo text NOT NULL DEFAULT '',
   categoria_erro text NOT NULL DEFAULT '',
   confirmacao_incerta boolean NOT NULL DEFAULT false,
+  vinculo_fornecedor_pendente boolean NOT NULL DEFAULT false,
   atualizado_por uuid NOT NULL,
   atualizado_em timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (empresa_id, obra_id, codigo_produto)
 );
 
+ALTER TABLE public.ew_omie_produtos_pendencias
+  ADD COLUMN IF NOT EXISTS vinculo_fornecedor_pendente boolean NOT NULL DEFAULT false;
+
 CREATE INDEX IF NOT EXISTS idx_ew_omie_prod_pend_obra
   ON public.ew_omie_produtos_pendencias(empresa_id, obra_id, decisao);
+
+-- Migração idempotente das decisões já salvas no fallback ew_omie_sync_historico
+-- (preserva integralmente pendências e itens ignorados anteriores à criação desta tabela).
+INSERT INTO public.ew_omie_produtos_pendencias (
+  empresa_id,
+  obra_id,
+  codigo_produto,
+  grupo,
+  descricao,
+  decisao,
+  motivo,
+  categoria_erro,
+  confirmacao_incerta,
+  vinculo_fornecedor_pendente,
+  atualizado_por,
+  atualizado_em
+)
+SELECT
+  h.empresa_id,
+  h.obra_id,
+  btrim(COALESCE(NULLIF(kv.value->>'codigo', ''), kv.key)) AS codigo_produto,
+  COALESCE(NULLIF(btrim(kv.value->>'grupo'), ''), 'Outros') AS grupo,
+  COALESCE(btrim(kv.value->>'descricao'), '') AS descricao,
+  CASE WHEN kv.value->>'decisao' = 'ignorado' THEN 'ignorado' ELSE 'pendente' END AS decisao,
+  COALESCE(btrim(kv.value->>'motivo'), '') AS motivo,
+  COALESCE(btrim(kv.value->>'categoria_erro'), '') AS categoria_erro,
+  COALESCE((kv.value->>'confirmacao_incerta')::boolean, false) AS confirmacao_incerta,
+  COALESCE((kv.value->>'vinculo_fornecedor_pendente')::boolean, false) AS vinculo_fornecedor_pendente,
+  h.executado_por AS atualizado_por,
+  COALESCE(NULLIF(kv.value->>'atualizado_em', '')::timestamptz, h.executado_em, now()) AS atualizado_em
+FROM public.ew_omie_sync_historico h
+CROSS JOIN LATERAL jsonb_each(COALESCE(h.detalhes->'itens', '{}'::jsonb)) AS kv(key, value)
+WHERE h.acao = 'pendencias_produtos_estado'
+  AND h.obra_id IS NOT NULL
+  AND jsonb_typeof(h.detalhes->'itens') = 'object'
+  AND COALESCE((h.detalhes->>'migrado_tabela')::boolean, false) = false
+  AND char_length(btrim(COALESCE(NULLIF(kv.value->>'codigo', ''), kv.key))) BETWEEN 1 AND 80
+ON CONFLICT (empresa_id, obra_id, codigo_produto) DO NOTHING;
+
+UPDATE public.ew_omie_sync_historico
+SET detalhes = jsonb_set(
+  COALESCE(detalhes, '{}'::jsonb),
+  '{migrado_tabela}',
+  'true'::jsonb,
+  true
+)
+WHERE acao = 'pendencias_produtos_estado'
+  AND obra_id IS NOT NULL
+  AND COALESCE((detalhes->>'migrado_tabela')::boolean, false) = false;
 
 ALTER TABLE public.ew_omie_produtos_pendencias ENABLE ROW LEVEL SECURITY;
 

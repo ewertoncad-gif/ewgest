@@ -1048,6 +1048,7 @@ export function construirRelatorioEnvioProdutos({
   categoriaInterrupcao = '',
   interrompido = false,
   vinculosConfirmados = 0,
+  vinculosPendentes = [],
 } = {}) {
   const norm = c => String(c || '').trim().toUpperCase();
   const metaPorCod = new Map();
@@ -1091,18 +1092,19 @@ export function construirRelatorioEnvioProdutos({
   }
 
   const naoConcluidosMap = new Map();
-  const addNaoConcluido = (item, status, motivoDefault, confirmacaoIncerta = false) => {
+  const addNaoConcluido = (item, status, motivoDefault, confirmacaoIncerta = false, permitirSeConfirmado = false) => {
     const m = getMeta(item);
     const k = norm(m.codigo);
-    if (!k || confirmadosSet.has(k) || naoConcluidosMap.has(k)) return;
+    if (!k || (!permitirSeConfirmado && confirmadosSet.has(k)) || naoConcluidosMap.has(k)) return;
     naoConcluidosMap.set(k, {
       codigo: m.codigo,
       categoria: m.categoria,
       descricao: m.descricao,
-      status, // 'rejeitado' | 'incerto' | 'restante' | 'sem_ncm'
+      status, // 'rejeitado' | 'incerto' | 'restante' | 'sem_ncm' | 'vinculo_fornecedor'
       motivo: String(item?.motivo || motivoDefault || '').trim(),
-      categoria_erro: String(item?.categoria_erro || (status === 'sem_ncm' ? 'sem_ncm' : categoriaInterrupcao) || ''),
+      categoria_erro: String(item?.categoria_erro || (status === 'sem_ncm' ? 'sem_ncm' : (status === 'vinculo_fornecedor' ? 'vinculo_fornecedor' : categoriaInterrupcao)) || ''),
       confirmacao_incerta: Boolean(confirmacaoIncerta || item?.confirmacao_incerta),
+      vinculo_fornecedor_pendente: status === 'vinculo_fornecedor' || item?.vinculo_fornecedor_pendente === true,
       decisao: 'pendente',
     });
   };
@@ -1147,6 +1149,22 @@ export function construirRelatorioEnvioProdutos({
     addNaoConcluido(reg, 'sem_ncm', reg.motivo, false);
   }
 
+  const listaVinculosPendentes = [];
+  for (const r of (vinculosPendentes || [])) {
+    const m = getMeta(r);
+    const k = norm(m.codigo);
+    if (!k || naoConcluidosMap.has(k)) continue;
+    const reg = {
+      ...m,
+      status: 'vinculo_fornecedor',
+      motivo: String(r?.motivo || 'Produto confirmado no OMIE; vínculo Produto × Fornecedor pendente.'),
+      categoria_erro: String(r?.categoria_erro || 'vinculo_fornecedor'),
+      vinculo_fornecedor_pendente: true,
+    };
+    listaVinculosPendentes.push(reg);
+    addNaoConcluido(reg, 'vinculo_fornecedor', reg.motivo, false, true);
+  }
+
   const naoConcluidos = [...naoConcluidosMap.values()];
   const gruposMap = new Map();
   const ensureGrupo = (cat) => {
@@ -1168,20 +1186,22 @@ export function construirRelatorioEnvioProdutos({
   for (const item of existentes) { const g = ensureGrupo(item.categoria); g.previsto++; g.existentes++; }
   for (const item of naoConcluidos) {
     const g = ensureGrupo(item.categoria);
-    g.previsto++;
+    const jaContadoComoConfirmado = item.vinculo_fornecedor_pendente === true && confirmadosSet.has(norm(item.codigo));
+    if (!jaContadoComoConfirmado) g.previsto++;
     if (item.status === 'rejeitado') g.rejeitados++;
     else g.restantes++;
     g.naoConcluidos.push(item);
   }
 
-  const totalRestantes = listaRestantes.length + listaIncertos.length + listaRetidosNcm.length;
-  const totalPrevisto = Math.max(previstos.length, enviados.length + existentes.length + listaRejeitados.length + totalRestantes);
+  const totalRestantes = listaRestantes.length + listaIncertos.length + listaRetidosNcm.length + listaVinculosPendentes.length;
+  const unicosContados = enviados.length + existentes.length + listaRejeitados.length + listaRestantes.length + listaIncertos.length + listaRetidosNcm.length;
+  const totalPrevisto = Math.max(previstos.length, unicosContados);
   const concluidoIntegralmente = !interrompido && naoConcluidos.length === 0;
 
   const linhasMsg = [
     interrompido
       ? `Transmissão interrompida: ${enviados.length} enviado(s), ${existentes.length} existente(s), ${listaRejeitados.length} rejeitado(s), ${totalRestantes} restante(s) de ${totalPrevisto} previsto(s).`
-      : `Produtos confirmados pelo OMIE: ${enviados.length + existentes.length} de ${totalPrevisto} (${enviados.length} enviado(s), ${existentes.length} existente(s) sem duplicar${vinculosConfirmados ? `, ${vinculosConfirmados} vínculo(s) fiscal(is)` : ''})${listaRejeitados.length ? ` · ${listaRejeitados.length} rejeitado(s)` : ''}${totalRestantes ? ` · ${totalRestantes} restante(s)` : ''}.`,
+      : `Produtos confirmados pelo OMIE: ${enviados.length + existentes.length} de ${totalPrevisto} (${enviados.length} enviado(s), ${existentes.length} existente(s) sem duplicar${vinculosConfirmados ? `, ${vinculosConfirmados} vínculo(s) fiscal(is)` : ''})${listaRejeitados.length ? ` · ${listaRejeitados.length} rejeitado(s)` : ''}${listaVinculosPendentes.length ? ` · ${listaVinculosPendentes.length} vínculo(s) de fornecedor pendente(s)` : ''}${totalRestantes - listaVinculosPendentes.length > 0 ? ` · ${totalRestantes - listaVinculosPendentes.length} restante(s)` : ''}.`,
   ];
   if (motivoInterrupcao) linhasMsg.push(`Motivo: ${motivoInterrupcao}`);
 
@@ -1193,6 +1213,7 @@ export function construirRelatorioEnvioProdutos({
     incertos: listaIncertos,
     restantes: listaRestantes,
     retidosNcm: listaRetidosNcm,
+    vinculosPendentes: listaVinculosPendentes,
     totalRestantes,
     naoConcluidos,
     grupos: ordenarGruposProdutos(gruposMap),
@@ -1207,7 +1228,8 @@ export function construirRelatorioEnvioProdutos({
 
 /**
  * Concilia os produtos da obra com os vínculos já confirmados no Supabase e as decisões persistidas
- * (pendente vs ignorado), garantindo que produtos já sincronizados nunca sejam retransmitidos.
+ * (pendente vs ignorado), garantindo que produtos já sincronizados nunca sejam retransmitidos
+ * e preservando independentemente pendências de vínculo Produto × Fornecedor.
  */
 export function conciliarEstadoProdutosObra(ctx = {}, produtosVinculados = [], decisoesPersistidas = []) {
   const norm = c => String(c || '').trim().toUpperCase();
@@ -1235,6 +1257,7 @@ export function conciliarEstadoProdutosObra(ctx = {}, produtosVinculados = [], d
       motivo: String(d.motivo || '').trim(),
       categoria_erro: String(d.categoria_erro || '').trim(),
       confirmacao_incerta: d.confirmacao_incerta === true,
+      vinculo_fornecedor_pendente: d.vinculo_fornecedor_pendente === true,
       atualizado_em: String(d.atualizado_em || ''),
     });
   }
@@ -1252,11 +1275,27 @@ export function conciliarEstadoProdutosObra(ctx = {}, produtosVinculados = [], d
     const categoria = normalizarCategoriaProdutoOmie(grupo, descricao);
     const codInt = payload?.param?.codigo_produto_integracao || codigoIntegracao('produto', cod);
     const omieId = sincPorCod.get(k) || sincPorCod.get(norm(codInt)) || 0;
+    const dec = decisaoPorCod.get(k);
     if (omieId > 0) {
       confirmados.push({ codigo: cod, categoria, descricao, omie_id: omieId });
+      if (dec && dec.vinculo_fornecedor_pendente === true) {
+        const regForn = {
+          ...dec,
+          codigo: cod,
+          categoria,
+          descricao: descricao || dec.descricao,
+          omie_id: omieId,
+          produtoJaSincronizado: true,
+          vinculo_fornecedor_pendente: true,
+          ncmConfirmado: ncmOk,
+          motivo: dec.motivo || 'Produto confirmado no OMIE; vínculo Produto × Fornecedor pendente.',
+          payload,
+        };
+        if (dec.decisao === 'ignorado') ignorados.push(regForn);
+        else pendentes.push(regForn);
+      }
       return;
     }
-    const dec = decisaoPorCod.get(k);
     if (dec) {
       const reg = {
         ...dec,
@@ -1289,10 +1328,14 @@ export function conciliarEstadoProdutosObra(ctx = {}, produtosVinculados = [], d
   }
 
   // Preservar também decisões persistidas de itens que saíram temporariamente da obra sem perda
+  let orfaos = 0;
   for (const [k, dec] of decisaoPorCod.entries()) {
-    if (codigosObra.has(k) || sincPorCod.has(k)) continue;
-    if (dec.decisao === 'ignorado') ignorados.push({ ...dec, ncmConfirmado: false, payload: null });
-    else pendentes.push({ ...dec, ncmConfirmado: false, payload: null });
+    if (codigosObra.has(k)) continue;
+    if (sincPorCod.has(k) && dec.vinculo_fornecedor_pendente !== true) continue;
+    orfaos++;
+    const regOrf = { ...dec, ncmConfirmado: false, produtoJaSincronizado: sincPorCod.has(k), payload: null };
+    if (dec.decisao === 'ignorado') ignorados.push(regOrf);
+    else pendentes.push(regOrf);
   }
 
   const agrupar = (lista) => {
@@ -1305,7 +1348,7 @@ export function conciliarEstadoProdutosObra(ctx = {}, produtosVinculados = [], d
   };
 
   return {
-    totalObra: confirmados.length + pendentes.length + ignorados.length + novosNaoEnviados.length,
+    totalObra: codigosObra.size + orfaos,
     confirmados,
     pendentes,
     ignorados,
@@ -1315,4 +1358,5 @@ export function conciliarEstadoProdutosObra(ctx = {}, produtosVinculados = [], d
     integracaoProdutosConcluida: confirmados.length > 0 && pendentes.length === 0 && novosNaoEnviados.length === 0,
   };
 }
+
 

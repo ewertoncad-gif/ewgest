@@ -172,6 +172,10 @@ export function classificarErroOmie(err) {
   };
 }
 
+export const REGISTROS_POR_PAGINA_OMIE = 100;
+export const MAX_PAGINAS_CATALOGO_OMIE = 20;
+export const TTL_CONCILIACAO_CATALOGO_MS = 10 * 60 * 1000;
+
 /**
  * Indexa produtos retornados por ListarProdutosResumido / ListarProdutos do OMIE
  * por código de integração e por código do produto para comparação local sem consultas individuais.
@@ -199,6 +203,203 @@ export function indexarCatalogoProdutosOmie(registros = []) {
 }
 
 /**
+ * Coleta páginas do catálogo de produtos do OMIE respeitando o limite oficial de
+ * 100 registros por página. Só marca `completo: true` quando todas as páginas foram
+ * lidas integralmente, sem falhas, sem páginas restantes e sem truncamento pelo limite.
+ */
+export async function coletarCatalogoProdutosOmiePaginado(chamarPagina, opcoes = {}) {
+  const registrosPorPagina = Math.max(1, Math.min(REGISTROS_POR_PAGINA_OMIE, Number(opcoes.registrosPorPagina || REGISTROS_POR_PAGINA_OMIE)));
+  const maxPaginas = Math.max(1, Number(opcoes.maxPaginas || MAX_PAGINAS_CATALOGO_OMIE));
+  const todos = [];
+  let pagina = 1;
+  let totalPaginas = 1;
+  let paginasLidas = 0;
+  let metodo = 'ListarProdutosResumido';
+  let truncado = false;
+  let falhou = false;
+  let leuUltimaPagina = false;
+  let erro = null;
+  let erroInterrupcao = null;
+
+  while (pagina <= totalPaginas && paginasLidas < maxPaginas) {
+    try {
+      const resp = await chamarPagina(metodo, {
+        pagina,
+        registros_por_pagina: registrosPorPagina,
+        apenas_importado_api: 'N',
+        filtrar_apenas_omiepdv: 'N',
+      });
+      const data = resp?.data ?? resp ?? {};
+      const lista = Array.isArray(data?.produto_servico_resumido)
+        ? data.produto_servico_resumido
+        : (Array.isArray(data?.produto_servico_cadastro) ? data.produto_servico_cadastro : []);
+      todos.push(...lista);
+      paginasLidas++;
+
+      const totalInformado = Number(data?.total_de_paginas || 0);
+      if (Number.isInteger(totalInformado) && totalInformado > 0) {
+        totalPaginas = totalInformado;
+        if (pagina >= totalPaginas) {
+          leuUltimaPagina = true;
+          break;
+        }
+        if (!lista.length) {
+          // Há páginas restantes segundo total_de_paginas, mas retornou lista vazia — não marcar completo.
+          falhou = true;
+          break;
+        }
+      } else if (!lista.length || lista.length < registrosPorPagina) {
+        totalPaginas = pagina;
+        leuUltimaPagina = true;
+        break;
+      } else {
+        // Página cheia sem total_de_paginas informado — não pode assumir completude.
+        totalPaginas = pagina + 1;
+      }
+
+      if (paginasLidas >= maxPaginas) {
+        truncado = true;
+        break;
+      }
+      pagina++;
+    } catch (err) {
+      if (metodo === 'ListarProdutosResumido' && pagina === 1) {
+        const cls = classificarErroOmie(err);
+        if (!cls.interromperLote) {
+          metodo = 'ListarProdutos';
+          continue;
+        }
+      }
+      falhou = true;
+      erro = err;
+      if (classificarErroOmie(err).interromperLote) {
+        erroInterrupcao = err;
+      }
+      break;
+    }
+  }
+
+  const completo = !falhou && !truncado && leuUltimaPagina && paginasLidas > 0 && pagina >= totalPaginas;
+  return {
+    ...indexarCatalogoProdutosOmie(todos),
+    completo,
+    truncado,
+    falhou,
+    paginasLidas,
+    totalPaginas,
+    registrosPorPagina,
+    erro,
+    erroInterrupcao,
+  };
+}
+
+/**
+ * Compara todos os códigos informados da obra contra o catálogo indexado do OMIE
+ * para conciliar antecipadamente itens existentes (inclusive após o 1º lote de 20).
+ */
+export function conciliarCodigosObraNoCatalogo(catalogo, codigosObra = []) {
+  const encontrados = [];
+  const vistos = new Set();
+  if (!catalogo || !Array.isArray(codigosObra)) return encontrados;
+  for (const item of codigosObra) {
+    const codigo = String(item?.codigo || '').trim();
+    const codInt = String(item?.codigo_integracao || item?.codigo_produto_integracao || '').trim();
+    const kCod = codigo.toUpperCase();
+    const kInt = codInt.toUpperCase();
+    const chaveUnica = kInt || kCod;
+    if (!chaveUnica || vistos.has(chaveUnica)) continue;
+    const match = (kInt && catalogo.porCodInt?.get(kInt)) || (kCod && catalogo.porCodigo?.get(kCod)) || null;
+    if (match && Number(match.omie_id) > 0) {
+      vistos.add(chaveUnica);
+      encontrados.push({
+        codigo: codigo || match.codigo || codInt,
+        codigo_integracao: codInt || match.codigo_integracao || codigo,
+        omie_id: Number(match.omie_id),
+        descricao: String(match.descricao || item?.descricao || codigo || '').trim(),
+      });
+    }
+  }
+  return encontrados;
+}
+
+/**
+ * Verifica no servidor se uma conciliação prévia completa do catálogo ainda é válida
+ * e cobre todos os itens não vinculados do lote atual (sem confiar em flag do navegador).
+ */
+export function reconciliacaoCatalogoCobreLote(marcaServidor, itensNaoVinculados = [], agoraMs = Date.now(), ttlMs = TTL_CONCILIACAO_CATALOGO_MS) {
+  if (!marcaServidor || marcaServidor.catalogo_completo !== true) return false;
+  const ts = Date.parse(String(marcaServidor.conciliado_em || ''));
+  if (!Number.isFinite(ts) || (agoraMs - ts) > ttlMs || (agoraMs - ts) < -60_000) return false;
+  if (!Array.isArray(itensNaoVinculados) || !itensNaoVinculados.length) return true;
+  const cods = new Set((Array.isArray(marcaServidor.codigos_conciliados) ? marcaServidor.codigos_conciliados : []).map(x => String(x || '').trim().toUpperCase()).filter(Boolean));
+  const codsInt = new Set((Array.isArray(marcaServidor.codigos_integracao_conciliados) ? marcaServidor.codigos_integracao_conciliados : []).map(x => String(x || '').trim().toUpperCase()).filter(Boolean));
+  return itensNaoVinculados.every(item => {
+    const kCod = String(item?.codigo || '').trim().toUpperCase();
+    const kInt = String(item?.codigo_produto_integracao || item?.codigo_integracao || '').trim().toUpperCase();
+    return (kInt && codsInt.has(kInt)) || (kCod && cods.has(kCod));
+  });
+}
+
+/**
+ * Filtra decisões persistidas preservando pendências independentes de vínculo Produto × Fornecedor
+ * mesmo quando o produto já possui vínculo sincronizado em ew_omie_vinculos.
+ */
+export function filtrarDecisoesProdutosAtivas(lista = [], codigosSincronizados) {
+  if (!Array.isArray(lista)) return [];
+  return lista.filter(x => {
+    const cod = String(x?.codigo || '').trim();
+    if (!cod) return false;
+    if (x.vinculo_fornecedor_pendente === true) return true;
+    if (!codigosSincronizados) return true;
+    return !codigosSincronizados.has(cod.toUpperCase());
+  });
+}
+
+/**
+ * Mescla decisões lidas da tabela dedicada ew_omie_produtos_pendencias com decisões ainda
+ * não migradas salvas no fallback ew_omie_sync_historico, dando precedência à tabela dedicada.
+ */
+export function mesclarDecisoesComFallback(itensTabela = [], fallbackDetalhes = null) {
+  const mapa = new Map();
+  const migrado = fallbackDetalhes?.migrado_tabela === true;
+  if (!migrado && fallbackDetalhes && typeof fallbackDetalhes.itens === 'object' && fallbackDetalhes.itens) {
+    for (const r of Object.values(fallbackDetalhes.itens)) {
+      const cod = String(r?.codigo || '').trim();
+      const key = cod.toUpperCase();
+      if (!key) continue;
+      mapa.set(key, {
+        codigo: cod,
+        grupo: String(r.grupo || 'Outros').trim(),
+        descricao: String(r.descricao || '').trim(),
+        decisao: r.decisao === 'ignorado' ? 'ignorado' : 'pendente',
+        motivo: String(r.motivo || '').trim(),
+        categoria_erro: String(r.categoria_erro || '').trim(),
+        confirmacao_incerta: r.confirmacao_incerta === true,
+        vinculo_fornecedor_pendente: r.vinculo_fornecedor_pendente === true,
+        atualizado_em: String(r.atualizado_em || ''),
+      });
+    }
+  }
+  for (const r of (Array.isArray(itensTabela) ? itensTabela : [])) {
+    const cod = String(r?.codigo || '').trim();
+    const key = cod.toUpperCase();
+    if (!key) continue;
+    mapa.set(key, {
+      codigo: cod,
+      grupo: String(r.grupo || 'Outros').trim(),
+      descricao: String(r.descricao || '').trim(),
+      decisao: r.decisao === 'ignorado' ? 'ignorado' : 'pendente',
+      motivo: String(r.motivo || '').trim(),
+      categoria_erro: String(r.categoria_erro || '').trim(),
+      confirmacao_incerta: r.confirmacao_incerta === true,
+      vinculo_fornecedor_pendente: r.vinculo_fornecedor_pendente === true,
+      atualizado_em: String(r.atualizado_em || ''),
+    });
+  }
+  return [...mapa.values()];
+}
+
+/**
  * Gera UUID determinístico (formato v4 válido) a partir de uma chave textual,
  * usado para chavear o estado persistente por (empresa, obra) sem duplicar registros.
  */
@@ -216,4 +417,5 @@ export function gerarUuidDeterministico(chave) {
   const v4 = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
   return v4;
 }
+
 

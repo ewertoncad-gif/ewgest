@@ -11,10 +11,17 @@ import {
   assertDbOk,
   calcularTotalCentavosOs,
   classificarErroOmie,
+  coletarCatalogoProdutosOmiePaginado,
+  conciliarCodigosObraNoCatalogo,
   ehAusenciaConfirmadaOmie,
+  filtrarDecisoesProdutosAtivas,
   gerarUuidDeterministico,
   indexarCatalogoProdutosOmie,
+  MAX_PAGINAS_CATALOGO_OMIE,
+  mesclarDecisoesComFallback,
   normalizarSecretRef,
+  reconciliacaoCatalogoCobreLote,
+  REGISTROS_POR_PAGINA_OMIE,
   validarSecretRefPorModo,
 } from './guards.mjs';
 
@@ -435,6 +442,7 @@ async function logSync(params: {
 }
 
 const ACAO_ESTADO_PENDENCIAS = 'pendencias_produtos_estado';
+const ACAO_CONCILIACAO_CATALOGO = 'catalogo_produtos_conciliacao';
 
 interface DecisaoProdutoPersistida {
   codigo: string;
@@ -444,7 +452,17 @@ interface DecisaoProdutoPersistida {
   motivo: string;
   categoria_erro: string;
   confirmacao_incerta: boolean;
+  vinculo_fornecedor_pendente: boolean;
   atualizado_em: string;
+}
+
+interface MarcaConciliacaoCatalogo {
+  catalogo_completo: boolean;
+  conciliado_em: string;
+  paginas_lidas: number;
+  total_paginas: number;
+  codigos_conciliados: string[];
+  codigos_integracao_conciliados: string[];
 }
 
 function normalizarCodigoProduto(v: unknown): string {
@@ -468,6 +486,18 @@ async function carregarVinculosProdutosEmpresa(empresaId: string): Promise<Recor
   return Array.isArray(data) ? data : [];
 }
 
+async function lerFallbackDecisoesObra(empresaId: string, obraId: string): Promise<{ opId: string; detalhes: Record<string, unknown> | null }> {
+  const opId = gerarUuidDeterministico(`${empresaId}:${obraId}:${ACAO_ESTADO_PENDENCIAS}`);
+  const { data: rowFb, error: errFb } = await admin
+    .from('ew_omie_sync_historico')
+    .select('detalhes')
+    .eq('empresa_id', empresaId)
+    .eq('operacao_id', opId)
+    .maybeSingle();
+  if (errFb) throw new Error('Falha ao consultar estado persistido de pendências: ' + errFb.message);
+  return { opId, detalhes: (rowFb?.detalhes as Record<string, unknown> | null) || null };
+}
+
 async function carregarDecisoesProdutosObra(
   empresaId: string,
   obraId: string | null,
@@ -477,45 +507,32 @@ async function carregarDecisoesProdutosObra(
   let lista: DecisaoProdutoPersistida[] = [];
   const { data: rowsTbl, error: errTbl } = await admin
     .from('ew_omie_produtos_pendencias')
-    .select('codigo_produto,grupo,descricao,decisao,motivo,categoria_erro,confirmacao_incerta,atualizado_em')
+    .select('codigo_produto,grupo,descricao,decisao,motivo,categoria_erro,confirmacao_incerta,vinculo_fornecedor_pendente,atualizado_em')
     .eq('empresa_id', empresaId)
     .eq('obra_id', obraId)
     .limit(5000);
   if (!errTbl && Array.isArray(rowsTbl)) {
-    lista = rowsTbl.map((r: Record<string, unknown>) => ({
+    const itensTabela = rowsTbl.map((r: Record<string, unknown>) => ({
       codigo: String(r.codigo_produto || '').trim(),
       grupo: String(r.grupo || 'Outros').trim(),
       descricao: String(r.descricao || '').trim(),
-      decisao: r.decisao === 'ignorado' ? 'ignorado' : 'pendente',
+      decisao: (r.decisao === 'ignorado' ? 'ignorado' : 'pendente') as 'pendente' | 'ignorado',
       motivo: String(r.motivo || '').trim(),
       categoria_erro: String(r.categoria_erro || '').trim(),
       confirmacao_incerta: r.confirmacao_incerta === true,
+      vinculo_fornecedor_pendente: r.vinculo_fornecedor_pendente === true,
       atualizado_em: String(r.atualizado_em || ''),
     }));
+    // Preserva e reaproveita decisões ainda não migradas do fallback ew_omie_sync_historico
+    const { detalhes: fbDetalhes } = await lerFallbackDecisoesObra(empresaId, obraId);
+    lista = mesclarDecisoesComFallback(itensTabela, fbDetalhes) as DecisaoProdutoPersistida[];
   } else if (errTbl && !tabelaPendenciasAusente(errTbl)) {
     throw new Error('Falha ao consultar pendências de produtos: ' + errTbl.message);
   } else {
-    const opId = gerarUuidDeterministico(`${empresaId}:${obraId}:${ACAO_ESTADO_PENDENCIAS}`);
-    const { data: rowFb, error: errFb } = await admin
-      .from('ew_omie_sync_historico')
-      .select('detalhes')
-      .eq('empresa_id', empresaId)
-      .eq('operacao_id', opId)
-      .maybeSingle();
-    if (errFb) throw new Error('Falha ao consultar estado persistido de pendências: ' + errFb.message);
-    const itensObj = (rowFb?.detalhes as { itens?: Record<string, Record<string, unknown>> } | null)?.itens || {};
-    lista = Object.values(itensObj).map(r => ({
-      codigo: String(r.codigo || '').trim(),
-      grupo: String(r.grupo || 'Outros').trim(),
-      descricao: String(r.descricao || '').trim(),
-      decisao: r.decisao === 'ignorado' ? 'ignorado' : 'pendente',
-      motivo: String(r.motivo || '').trim(),
-      categoria_erro: String(r.categoria_erro || '').trim(),
-      confirmacao_incerta: r.confirmacao_incerta === true,
-      atualizado_em: String(r.atualizado_em || ''),
-    }));
+    const { detalhes: fbDetalhes } = await lerFallbackDecisoesObra(empresaId, obraId);
+    lista = mesclarDecisoesComFallback([], fbDetalhes) as DecisaoProdutoPersistida[];
   }
-  return lista.filter(x => x.codigo && (!codigosSincronizados || !codigosSincronizados.has(normalizarCodigoProduto(x.codigo))));
+  return filtrarDecisoesProdutosAtivas(lista, codigosSincronizados) as DecisaoProdutoPersistida[];
 }
 
 async function salvarDecisoesProdutosObra(
@@ -531,6 +548,7 @@ async function salvarDecisoesProdutosObra(
     motivo?: string;
     categoria_erro?: string;
     confirmacao_incerta?: boolean;
+    vinculo_fornecedor_pendente?: boolean;
   }>,
   codigosSincronizados?: Set<string>,
 ): Promise<DecisaoProdutoPersistida[]> {
@@ -541,18 +559,23 @@ async function salvarDecisoesProdutosObra(
   }
   const agora = new Date().toISOString();
   const removerCodigos: string[] = [];
-  const upsertRows: DecisaoProdutoPersistida[] = [];
+  const upsertMap = new Map<string, DecisaoProdutoPersistida>();
 
   for (const u of atualizacoes) {
     const cod = String(u.codigo || '').trim();
     const key = normalizarCodigoProduto(cod);
     if (!key) continue;
-    if (u.decisao === 'remover' || (codigosSincronizados && codigosSincronizados.has(key))) {
+    const prev = mapa.get(key);
+    const vincFornPend = u.vinculo_fornecedor_pendente === true
+      ? true
+      : (u.vinculo_fornecedor_pendente === false ? false : Boolean(prev?.vinculo_fornecedor_pendente));
+    const removerPorSinc = Boolean(codigosSincronizados && codigosSincronizados.has(key) && !vincFornPend);
+    if (u.decisao === 'remover' || removerPorSinc) {
       mapa.delete(key);
+      upsertMap.delete(key);
       removerCodigos.push(cod);
       continue;
     }
-    const prev = mapa.get(key);
     const reg: DecisaoProdutoPersistida = {
       codigo: cod,
       grupo: String(u.grupo ?? prev?.grupo ?? 'Outros').trim().slice(0, 60),
@@ -561,14 +584,25 @@ async function salvarDecisoesProdutosObra(
       motivo: String(u.motivo ?? prev?.motivo ?? '').trim().slice(0, 260),
       categoria_erro: String(u.categoria_erro ?? prev?.categoria_erro ?? '').trim().slice(0, 40),
       confirmacao_incerta: u.confirmacao_incerta === true ? true : (u.confirmacao_incerta === false ? false : Boolean(prev?.confirmacao_incerta)),
+      vinculo_fornecedor_pendente: vincFornPend,
       atualizado_em: agora,
     };
     mapa.set(key, reg);
-    upsertRows.push(reg);
+    upsertMap.set(key, reg);
   }
 
   let salvouTabela = false;
-  if (upsertRows.length || removerCodigos.length) {
+  const { opId: opIdFb, detalhes: fbDetalhes } = await lerFallbackDecisoesObra(empresaId, obraId);
+  const temFallbackNaoMigrado = Boolean(
+    fbDetalhes
+    && fbDetalhes.migrado_tabela !== true
+    && fbDetalhes.itens
+    && typeof fbDetalhes.itens === 'object'
+    && Object.keys(fbDetalhes.itens as Record<string, unknown>).length > 0,
+  );
+  const upsertRows = temFallbackNaoMigrado ? [...mapa.values()] : [...upsertMap.values()];
+
+  if (upsertRows.length || removerCodigos.length || temFallbackNaoMigrado) {
     const probe = await admin
       .from('ew_omie_produtos_pendencias')
       .select('codigo_produto')
@@ -589,6 +623,7 @@ async function salvarDecisoesProdutosObra(
               motivo: r.motivo,
               categoria_erro: r.categoria_erro,
               confirmacao_incerta: r.confirmacao_incerta,
+              vinculo_fornecedor_pendente: r.vinculo_fornecedor_pendente === true,
               atualizado_por: userId,
               atualizado_em: agora,
             })),
@@ -605,6 +640,13 @@ async function salvarDecisoesProdutosObra(
           .eq('obra_id', obraId)
           .in('codigo_produto', removerCodigos);
       }
+      if (temFallbackNaoMigrado) {
+        await admin
+          .from('ew_omie_sync_historico')
+          .update({ detalhes: { versao: 1, itens: {}, migrado_tabela: true, migrado_em: agora } })
+          .eq('empresa_id', empresaId)
+          .eq('operacao_id', opIdFb);
+      }
       salvouTabela = true;
     } else if (!tabelaPendenciasAusente(probe.error)) {
       throw new Error('Falha ao gravar pendências de produtos: ' + probe.error.message);
@@ -612,7 +654,6 @@ async function salvarDecisoesProdutosObra(
   }
 
   if (!salvouTabela) {
-    const opId = gerarUuidDeterministico(`${empresaId}:${obraId}:${ACAO_ESTADO_PENDENCIAS}`);
     const itensObj: Record<string, DecisaoProdutoPersistida> = {};
     let totalPendentes = 0;
     for (const [k, v] of mapa.entries()) {
@@ -623,7 +664,7 @@ async function salvarDecisoesProdutosObra(
     assertDbOk(
       await admin.from('ew_omie_sync_historico').upsert(
         {
-          operacao_id: opId,
+          operacao_id: opIdFb,
           empresa_id: empresaId,
           obra_id: obraId,
           acao: ACAO_ESTADO_PENDENCIAS,
@@ -635,7 +676,7 @@ async function salvarDecisoesProdutosObra(
           mensagem: totalPendentes > 0
             ? `${totalPendentes} produto(s) pendente(s) de transmissão para o OMIE.`
             : 'Sem pendências abertas de produtos.',
-          detalhes: { versao: 1, itens: itensObj },
+          detalhes: { versao: 1, itens: itensObj, migrado_tabela: false },
           executado_por: userId,
           executado_em: agora,
         },
@@ -648,44 +689,55 @@ async function salvarDecisoesProdutosObra(
   return [...mapa.values()];
 }
 
+async function carregarMarcaConciliacaoCatalogo(empresaId: string, obraId: string): Promise<MarcaConciliacaoCatalogo | null> {
+  const opId = gerarUuidDeterministico(`${empresaId}:${obraId}:${ACAO_CONCILIACAO_CATALOGO}`);
+  const { data, error } = await admin
+    .from('ew_omie_sync_historico')
+    .select('detalhes')
+    .eq('empresa_id', empresaId)
+    .eq('operacao_id', opId)
+    .maybeSingle();
+  if (error || !data?.detalhes || typeof data.detalhes !== 'object') return null;
+  return data.detalhes as MarcaConciliacaoCatalogo;
+}
+
+async function salvarMarcaConciliacaoCatalogo(
+  empresaId: string,
+  obraId: string,
+  modo: string,
+  userId: string,
+  marca: MarcaConciliacaoCatalogo,
+): Promise<void> {
+  const opId = gerarUuidDeterministico(`${empresaId}:${obraId}:${ACAO_CONCILIACAO_CATALOGO}`);
+  const modoSeguro = ['simulado', 'homologacao', 'producao'].includes(modo) ? modo : 'homologacao';
+  await admin.from('ew_omie_sync_historico').upsert(
+    {
+      operacao_id: opId,
+      empresa_id: empresaId,
+      obra_id: obraId,
+      acao: ACAO_CONCILIACAO_CATALOGO,
+      direcao: 'omie_para_ewgest',
+      modo_operacao: modoSeguro,
+      status: marca.catalogo_completo ? 'sucesso' : 'parcial',
+      total_processados: marca.codigos_conciliados.length,
+      mensagem: marca.catalogo_completo
+        ? `Catálogo OMIE conciliado (${marca.paginas_lidas}/${marca.total_paginas} página(s)).`
+        : `Leitura parcial do catálogo OMIE (${marca.paginas_lidas}/${marca.total_paginas} página(s)).`,
+      detalhes: marca,
+      executado_por: userId,
+      executado_em: marca.conciliado_em,
+    },
+    { onConflict: 'empresa_id,operacao_id' },
+  );
+}
+
 async function listarCatalogoProdutosOmiePaginado(
   creds: { auth_tipo: string; app_key?: string; app_secret?: string; bearer_token?: string },
 ) {
-  const todos: Record<string, unknown>[] = [];
-  let pagina = 1;
-  let totalPaginas = 1;
-  let metodo: 'ListarProdutosResumido' | 'ListarProdutos' = 'ListarProdutosResumido';
-  const maxPaginas = 20;
-
-  while (pagina <= totalPaginas && pagina <= maxPaginas) {
-    try {
-      const { data } = await callOmieApi(
-        '/geral/produtos/',
-        metodo,
-        { pagina, registros_por_pagina: 500, apenas_importado_api: 'N', filtrar_apenas_omiepdv: 'N' },
-        creds,
-      );
-      const lista = (
-        Array.isArray(data?.produto_servico_resumido)
-          ? data.produto_servico_resumido
-          : (Array.isArray(data?.produto_servico_cadastro) ? data.produto_servico_cadastro : [])
-      ) as Record<string, unknown>[];
-      todos.push(...lista);
-      totalPaginas = Math.max(1, Number(data?.total_de_paginas || 1));
-      if (!lista.length || pagina >= totalPaginas) break;
-      pagina++;
-    } catch (err) {
-      if (metodo === 'ListarProdutosResumido' && pagina === 1) {
-        const cls = classificarErroOmie(err);
-        if (!cls.interromperLote) {
-          metodo = 'ListarProdutos';
-          continue;
-        }
-      }
-      throw err;
-    }
-  }
-  return indexarCatalogoProdutosOmie(todos);
+  return await coletarCatalogoProdutosOmiePaginado(
+    (metodo: string, param: Record<string, unknown>) => callOmieApi('/geral/produtos/', metodo, param, creds),
+    { registrosPorPagina: REGISTROS_POR_PAGINA_OMIE, maxPaginas: MAX_PAGINAS_CATALOGO_OMIE },
+  );
 }
 
 Deno.serve(async req => {
@@ -735,7 +787,7 @@ Deno.serve(async req => {
       );
       const produtosPendencias = await carregarDecisoesProdutosObra(empresaId, obraId, codigosSinc);
       const historicoFiltrado = Array.isArray(data?.historico)
-        ? data.historico.filter((h: Record<string, unknown>) => h?.acao !== ACAO_ESTADO_PENDENCIAS)
+        ? data.historico.filter((h: Record<string, unknown>) => h?.acao !== ACAO_ESTADO_PENDENCIAS && h?.acao !== ACAO_CONCILIACAO_CATALOGO)
         : [];
       return reply(200, {
         ...data,
@@ -764,6 +816,7 @@ Deno.serve(async req => {
         motivo?: string;
         categoria_erro?: string;
         confirmacao_incerta?: boolean;
+        vinculo_fornecedor_pendente?: boolean;
       }> : [];
       const connRow = assertDbOk(
         await admin.from('ew_omie_conexoes').select('modo_operacao').eq('empresa_id', empresaId).maybeSingle(),
@@ -1461,6 +1514,27 @@ Deno.serve(async req => {
         }
       }
 
+      // Todos os códigos da obra (enviados no 1º lote) para conciliar antecipadamente
+      // inclusive itens existentes após o 1º lote de 20 sem repetir a leitura integral do catálogo.
+      const todosCodigosObra: Array<{ codigo: string; codigo_integracao: string; descricao: string }> = [];
+      const codigosObraVistos = new Set<string>();
+      const addCodigoObra = (codigoRaw: unknown, codIntRaw: unknown, descRaw: unknown) => {
+        const codigo = String(codigoRaw || '').trim();
+        const codigo_integracao = String(codIntRaw || '').trim();
+        const key = normalizarCodigoProduto(codigo_integracao || codigo);
+        if (!key || codigosObraVistos.has(key)) return;
+        codigosObraVistos.add(key);
+        todosCodigosObra.push({ codigo, codigo_integracao, descricao: String(descRaw || codigo || '').trim() });
+      };
+      for (const raw of itensLote) {
+        addCodigoObra(raw.codigo, raw.codigo_produto_integracao, raw.descricao);
+      }
+      if (Array.isArray(body.todos_codigos_obra)) {
+        for (const c of (body.todos_codigos_obra as Array<Record<string, unknown>>).slice(0, 1000)) {
+          addCodigoObra(c?.codigo, c?.codigo_integracao || c?.codigo_produto_integracao, c?.descricao);
+        }
+      }
+
       // O Omie aceita CFOP de entrada no vínculo Produto × Fornecedor, nunca em IncluirProduto.
       const compras: {codigo:string;cfop:string;fornecedor:string;ref:string}[] = [];
       if (body.incluir_fornecedores === true) {
@@ -1494,29 +1568,107 @@ Deno.serve(async req => {
         if (ew) vinculosPorCodigo.set(ew, omieId);
       }
 
-      // Verificar se há itens pendentes de conciliação com o catálogo remoto do OMIE
-      const haNaoVinculados = itensLote.some(raw => {
+      // Verificar quais itens do lote atual ainda não têm vínculo confirmado no Supabase
+      const itensNaoVinculadosLote = itensLote.filter(raw => {
         const ci = normalizarCodigoProduto(raw.codigo_produto_integracao);
         const cd = normalizarCodigoProduto(raw.codigo);
         return !(vinculosPorCodInt.get(ci) || vinculosPorCodigo.get(cd));
       });
 
-      // 2. Listagem paginada única do catálogo OMIE (ListarProdutosResumido) e comparação local
-      // Elimina chamadas individuais ConsultarProduto e erros 103/HTTP 500 por item inexistente.
-      // Nota: a documentação oficial /geral/produtos/ não oferece IncluirProdutosPorLote.
-      let catalogoRemoto: ReturnType<typeof indexarCatalogoProdutosOmie> = { porCodInt: new Map(), porCodigo: new Map(), total: 0 };
-      let catalogoConciliado = body.catalogo_ja_conciliado === true;
+      // 2. Listagem paginada do catálogo OMIE (ListarProdutosResumido, 100/página) e conciliação no servidor.
+      // Compatibilidade com IncluirProdutosPorLote (/geral/produtos/): embora o método exista na API OMIE,
+      // seu retorno de lote (lote/cCodStatus/cDesStatus) não fornece o codigo_produto individual por item
+      // nem isolamento granular de erros cadastrais necessários para gravar ew_omie_vinculos, vincular
+      // IncluirProdutoFornecedor e prevenir duplicidades com segurança; por isso a inclusão efetiva de
+      // itens inéditos utiliza IncluirProduto após a conciliação paginada do catálogo.
+      let catalogoRemoto: Awaited<ReturnType<typeof listarCatalogoProdutosOmiePaginado>> = {
+        ...indexarCatalogoProdutosOmie([]),
+        completo: false,
+        truncado: false,
+        falhou: false,
+        paginasLidas: 0,
+        totalPaginas: 0,
+        registrosPorPagina: REGISTROS_POR_PAGINA_OMIE,
+        erro: null,
+        erroInterrupcao: null,
+      };
+      let catalogoCompleto = false;
       let motivoInterrupcao = '';
       let categoriaInterrupcao = '';
       let interrompido = false;
+      const reconciliadosNoCatalogoAgora = new Set<string>();
 
-      if (haNaoVinculados && !catalogoConciliado) {
-        try {
+      if (itensNaoVinculadosLote.length > 0) {
+        // Verifica marca de conciliação persistida no servidor (nunca confia isoladamente em flag do navegador)
+        const marcaServidor = await carregarMarcaConciliacaoCatalogo(empresaId, obraId);
+        const cobertoNoServidor = reconciliacaoCatalogoCobreLote(marcaServidor, itensNaoVinculadosLote);
+        if (cobertoNoServidor) {
+          catalogoCompleto = true;
+        } else {
           catalogoRemoto = await listarCatalogoProdutosOmiePaginado(creds);
-          catalogoConciliado = true;
-        } catch (errCat) {
-          const cls = classificarErroOmie(errCat);
-          if (cls.interromperLote) {
+          catalogoCompleto = catalogoRemoto.completo === true;
+
+          // Concilia e persiste no Supabase TODOS os produtos da obra encontrados no catálogo
+          // (inclusive itens após o 1º lote de 20), evitando perda do catálogo entre chamadas.
+          const encontradosObra = conciliarCodigosObraNoCatalogo(catalogoRemoto, todosCodigosObra);
+          if (encontradosObra.length > 0) {
+            const agoraSync = new Date().toISOString();
+            const novosVinculos = encontradosObra.filter(e => {
+              const kInt = normalizarCodigoProduto(e.codigo_integracao);
+              const kCod = normalizarCodigoProduto(e.codigo);
+              return !(vinculosPorCodInt.get(kInt) || vinculosPorCodigo.get(kCod));
+            });
+            if (novosVinculos.length > 0) {
+              assertDbOk(
+                await admin.from('ew_omie_vinculos').upsert(
+                  novosVinculos.map(e => ({
+                    empresa_id: empresaId,
+                    entidade: 'produto',
+                    ewgest_id: e.codigo || e.codigo_integracao,
+                    codigo_integracao: e.codigo_integracao,
+                    omie_id: e.omie_id,
+                    nome_referencia: e.descricao,
+                    status: 'sincronizado',
+                    ultimo_erro: '',
+                    ultima_sync_em: agoraSync,
+                    atualizado_por: user.id,
+                  })),
+                  { onConflict: 'empresa_id,entidade,codigo_integracao' },
+                ),
+                'reconciliar vinculos obra no catalogo omie',
+              );
+            }
+            for (const e of encontradosObra) {
+              const kInt = normalizarCodigoProduto(e.codigo_integracao);
+              const kCod = normalizarCodigoProduto(e.codigo);
+              if (kInt) {
+                vinculosPorCodInt.set(kInt, e.omie_id);
+                reconciliadosNoCatalogoAgora.add(kInt);
+              }
+              if (kCod) {
+                vinculosPorCodigo.set(kCod, e.omie_id);
+                reconciliadosNoCatalogoAgora.add(kCod);
+              }
+            }
+          }
+
+          if (catalogoCompleto) {
+            try {
+              await salvarMarcaConciliacaoCatalogo(empresaId, obraId, modo, user.id, {
+                catalogo_completo: true,
+                conciliado_em: new Date().toISOString(),
+                paginas_lidas: catalogoRemoto.paginasLidas,
+                total_paginas: catalogoRemoto.totalPaginas,
+                codigos_conciliados: todosCodigosObra.map(x => normalizarCodigoProduto(x.codigo)).filter(Boolean),
+                codigos_integracao_conciliados: todosCodigosObra.map(x => normalizarCodigoProduto(x.codigo_integracao)).filter(Boolean),
+              });
+            } catch {
+              // Não bloqueia envio se a gravação da marca auxiliar falhar
+            }
+          }
+
+          if (catalogoRemoto.erroInterrupcao) {
+            const cls = classificarErroOmie(catalogoRemoto.erroInterrupcao);
             interrompido = true;
             motivoInterrupcao = cls.mensagemSimples;
             categoriaInterrupcao = cls.categoria;
@@ -1549,6 +1701,7 @@ Deno.serve(async req => {
         delete payload._grupo;
         delete payload._confirmacao_incerta;
         const codIntProd = String(payload.codigo_produto_integracao || '').trim();
+        const codIntKey = normalizarCodigoProduto(codIntProd);
         const ncm = String(payload.ncm || '').replace(/\D+/g, '');
         if (!codIntProd) {
           rejeitados.push({ codigo, grupo, descricao, motivo: 'Código de integração obrigatório não informado.', categoria_erro: 'erro_cadastral' });
@@ -1560,33 +1713,18 @@ Deno.serve(async req => {
         }
         payload.ncm = ncm;
 
-        // 2a. Checagem rápida em memória nos vínculos já sincronizados do Supabase (zero chamadas OMIE)
-        const omieIdLocal = vinculosPorCodInt.get(normalizarCodigoProduto(codIntProd)) || vinculosPorCodigo.get(codKey) || 0;
+        // 2a. Checagem rápida em memória nos vínculos já sincronizados (Supabase ou catálogo conciliado agora)
+        const omieIdLocal = vinculosPorCodInt.get(codIntKey) || vinculosPorCodigo.get(codKey) || 0;
         if (omieIdLocal > 0 && !permitirAtualizacao) {
           reconciliados++;
-          resultados.push({ codigo, grupo, omie_id: omieIdLocal, call: 'Preservado', origem_reconciliacao: 'supabase', reconciliado_idempotente: true, preservado_sem_sobrescrita: true });
+          const origemRec = (reconciliadosNoCatalogoAgora.has(codIntKey) || reconciliadosNoCatalogoAgora.has(codKey))
+            ? 'catalogo_omie'
+            : 'supabase';
+          resultados.push({ codigo, grupo, omie_id: omieIdLocal, call: 'Preservado', origem_reconciliacao: origemRec, reconciliado_idempotente: true, preservado_sem_sobrescrita: true });
           continue;
         }
-
-        // 2b. Comparação local contra o catálogo paginado do OMIE (zero ConsultarProduto individual!)
-        const prodCatalogo = catalogoRemoto.porCodInt.get(normalizarCodigoProduto(codIntProd)) || catalogoRemoto.porCodigo.get(codKey) || null;
-        if (prodCatalogo && prodCatalogo.omie_id > 0) {
-          assertDbOk(
-            await admin.from('ew_omie_vinculos').upsert({
-              empresa_id: empresaId, entidade: 'produto', ewgest_id: codigo || codIntProd,
-              codigo_integracao: codIntProd, omie_id: prodCatalogo.omie_id, nome_referencia: prodCatalogo.descricao || descricao,
-              status: 'sincronizado', ultimo_erro: '', ultima_sync_em: new Date().toISOString(), atualizado_por: user.id,
-            }, { onConflict: 'empresa_id,entidade,codigo_integracao' }),
-            'reconciliar vinculo produto catalogo',
-          );
-          vinculosPorCodInt.set(normalizarCodigoProduto(codIntProd), prodCatalogo.omie_id);
-          vinculosPorCodigo.set(codKey, prodCatalogo.omie_id);
-          if (!permitirAtualizacao) {
-            reconciliados++;
-            resultados.push({ codigo, grupo, omie_id: prodCatalogo.omie_id, call: 'Preservado', origem_reconciliacao: 'catalogo_omie', reconciliado_idempotente: true, preservado_sem_sobrescrita: true });
-            continue;
-          }
-          payload.codigo_produto = prodCatalogo.omie_id;
+        if (omieIdLocal > 0 && permitirAtualizacao) {
+          payload.codigo_produto = omieIdLocal;
         }
 
         const lock = await adquirirLockDistribuido(empresaId, 'produto', codIntProd, codigo || codIntProd, user.id, permitirAtualizacao);
@@ -1601,8 +1739,11 @@ Deno.serve(async req => {
           if (lock.existenteOmieId) payload.codigo_produto = lock.existenteOmieId;
           let reconciliado = false;
 
-          // 2c. Reconciliação pontual SOMENTE para registros previamente marcados com confirmação incerta
-          if (callName === 'IncluirProduto' && incertosSolicitados.has(codKey) && !prodCatalogo) {
+          // 2b. Reconciliação pontual via ConsultarProduto SOMENTE quando:
+          // - o item teve confirmação incerta anterior, OU
+          // - o catálogo paginado não pôde ser lido integralmente (incompleto/truncado/falha).
+          const precisaVerificacaoPontual = callName === 'IncluirProduto' && (incertosSolicitados.has(codKey) || !catalogoCompleto);
+          if (precisaVerificacaoPontual) {
             try {
               const { data: prodRemoto } = await callOmieApi('/geral/produtos/', 'ConsultarProduto', { codigo_produto_integracao: codIntProd }, creds);
               const omieProdRemoto = Number(prodRemoto?.codigo_produto || 0);
@@ -1613,11 +1754,13 @@ Deno.serve(async req => {
                     codigo_integracao: codIntProd, omie_id: omieProdRemoto, nome_referencia: String(prodRemoto?.descricao || descricao),
                     status: 'sincronizado', ultimo_erro: '', ultima_sync_em: new Date().toISOString(), atualizado_por: user.id,
                   }, { onConflict: 'empresa_id,entidade,codigo_integracao' }),
-                  'reconciliar vinculo produto incerto',
+                  'reconciliar vinculo produto pontual',
                 );
+                vinculosPorCodInt.set(codIntKey, omieProdRemoto);
+                vinculosPorCodigo.set(codKey, omieProdRemoto);
                 if (!permitirAtualizacao) {
                   reconciliados++;
-                  resultados.push({ codigo, grupo, omie_id: omieProdRemoto, call: 'Preservado', origem_reconciliacao: 'reconciliacao_incerta', reconciliado_idempotente: true, preservado_sem_sobrescrita: true });
+                  resultados.push({ codigo, grupo, omie_id: omieProdRemoto, call: 'Preservado', origem_reconciliacao: incertosSolicitados.has(codKey) ? 'reconciliacao_incerta' : 'catalogo_incompleto_consulta', reconciliado_idempotente: true, preservado_sem_sobrescrita: true });
                   continue;
                 }
                 payload.codigo_produto = omieProdRemoto;
@@ -1627,14 +1770,14 @@ Deno.serve(async req => {
             } catch (errConsulta) {
               if (!ehAusenciaConfirmadaOmie(errConsulta)) {
                 const clsCons = classificarErroOmie(errConsulta);
+                errMsgLock = clsCons.mensagemSimples;
                 if (clsCons.interromperLote) {
                   interrompido = true;
                   motivoInterrupcao = clsCons.mensagemSimples;
                   categoriaInterrupcao = clsCons.categoria;
-                  incertos.push({ codigo, grupo, descricao, motivo: clsCons.mensagemSimples, categoria_erro: clsCons.categoria, confirmacao_incerta: true });
-                  errMsgLock = clsCons.mensagemSimples;
-                  continue;
                 }
+                incertos.push({ codigo, grupo, descricao, motivo: clsCons.mensagemSimples, categoria_erro: clsCons.categoria, confirmacao_incerta: true });
+                continue;
               }
             }
           }
@@ -1668,7 +1811,7 @@ Deno.serve(async req => {
             }, { onConflict: 'empresa_id,entidade,codigo_integracao' }),
             'upsert vinculo produto',
           );
-          vinculosPorCodInt.set(normalizarCodigoProduto(codIntProd), omieProdId);
+          vinculosPorCodInt.set(codIntKey, omieProdId);
           vinculosPorCodigo.set(codKey, omieProdId);
           resultados.push({ codigo, grupo, omie_id: omieProdId, call: callName, reconciliado_idempotente: reconciliado });
         } catch (e) {
@@ -1688,6 +1831,8 @@ Deno.serve(async req => {
                   }, { onConflict: 'empresa_id,entidade,codigo_integracao' }),
                   'reconciliar produto duplicado',
                 );
+                vinculosPorCodInt.set(codIntKey, omieExistId);
+                vinculosPorCodigo.set(codKey, omieExistId);
                 reconciliados++;
                 errMsgLock = undefined;
                 resultados.push({ codigo, grupo, omie_id: omieExistId, call: 'Preservado', origem_reconciliacao: 'duplicidade', reconciliado_idempotente: true, preservado_sem_sobrescrita: true });
@@ -1712,24 +1857,75 @@ Deno.serve(async req => {
         }
       }
 
-      // 3. Vínculos Produto × Fornecedor (CFOP de entrada) apenas para produtos confirmados
+      // 3. Vínculos Produto × Fornecedor (CFOP de entrada) para produtos confirmados,
+      // preservando pendências de vínculo de forma independente do cadastro do produto.
       let vinculados = 0;
       let vinculosReconciliados = 0;
+      const vinculosPendentes: Array<{
+        codigo: string;
+        grupo: string;
+        descricao: string;
+        motivo: string;
+        categoria_erro: string;
+        vinculo_fornecedor_pendente: true;
+      }> = [];
       const confirmadosPorCod = new Map(resultados.map(p => [normalizarCodigoProduto(p.codigo), Number(p.omie_id)]));
       for (const c of compras) {
-        if (interrompido) break;
-        const nCodProd = Number(confirmadosPorCod.get(normalizarCodigoProduto(c.codigo)) || 0);
+        const codKey = normalizarCodigoProduto(c.codigo);
+        const nCodProd = Number(confirmadosPorCod.get(codKey) || 0);
         if (!Number.isSafeInteger(nCodProd) || nCodProd <= 0) continue;
+        const grupo = String(gruposPorCodigo.get(codKey) || 'Outros');
+        const descricao = String(descPorCodigo.get(codKey) || c.codigo);
+        if (interrompido) {
+          vinculosPendentes.push({
+            codigo: c.codigo,
+            grupo,
+            descricao,
+            motivo: motivoInterrupcao || 'Produto confirmado no OMIE; vínculo Produto × Fornecedor aguardando retomada.',
+            categoria_erro: categoriaInterrupcao || 'vinculo_fornecedor',
+            vinculo_fornecedor_pendente: true,
+          });
+          continue;
+        }
         const f = assertDbOk(await scoped.from('ew_fornecedores').select('id').eq('empresa_id',empresaId).eq('id',c.fornecedor).eq('ativo',true).maybeSingle(),'conferir fornecedor');
-        if (!f?.id) throw Error('Produto processado. Confira o fornecedor de '+c.codigo+'.');
+        if (!f?.id) {
+          vinculosPendentes.push({
+            codigo: c.codigo,
+            grupo,
+            descricao,
+            motivo: `Produto confirmado no OMIE. Confira o fornecedor ativo de ${c.codigo} para concluir apenas o vínculo Produto × Fornecedor.`,
+            categoria_erro: 'vinculo_fornecedor',
+            vinculo_fornecedor_pendente: true,
+          });
+          continue;
+        }
         const v = assertDbOk(await admin.from('ew_omie_vinculos').select('omie_id').eq('empresa_id',empresaId).eq('entidade','fornecedor').eq('ewgest_id',f.id).eq('status','sincronizado').maybeSingle(),'conferir vínculo');
-        const nCodForn=Number(v?.omie_id);
-        if (!Number.isSafeInteger(nCodForn) || nCodForn<=0) throw Error('Produtos processados. Sincronize os fornecedores no Omie e retome o envio de '+c.codigo+'.');
-        const param = {nCodProd,nCodForn,cCodigo:c.ref,cCFOP:c.cfop};
+        const nCodForn = Number(v?.omie_id);
+        if (!Number.isSafeInteger(nCodForn) || nCodForn <= 0) {
+          vinculosPendentes.push({
+            codigo: c.codigo,
+            grupo,
+            descricao,
+            motivo: `Produto confirmado no OMIE. Sincronize os fornecedores no OMIE e clique em "Enviar pendências" para concluir apenas o vínculo Produto × Fornecedor de ${c.codigo}.`,
+            categoria_erro: 'vinculo_fornecedor',
+            vinculo_fornecedor_pendente: true,
+          });
+          continue;
+        }
+        const param = { nCodProd, nCodForn, cCodigo: c.ref, cCFOP: c.cfop };
         try {
-          const {data} = await callOmieApi('/estoque/produtofornecedor/','IncluirProdutoFornecedor',param,creds);
-          if (Number(data.nCodProd)!==nCodProd || Number(data.nCodForn)!==nCodForn || !/^0+$/.test(String(data.cCodStatus ?? '')))
-            throw Error('Produto processado. Vínculo fiscal sem confirmação para '+c.codigo+'. Confira no Omie antes de repetir.');
+          const { data } = await callOmieApi('/estoque/produtofornecedor/', 'IncluirProdutoFornecedor', param, creds);
+          if (Number(data.nCodProd) !== nCodProd || Number(data.nCodForn) !== nCodForn || !/^0+$/.test(String(data.cCodStatus ?? ''))) {
+            vinculosPendentes.push({
+              codigo: c.codigo,
+              grupo,
+              descricao,
+              motivo: `Produto confirmado no OMIE, mas o vínculo Produto × Fornecedor de ${c.codigo} ficou sem confirmação. Retome o envio para concluir apenas o vínculo.`,
+              categoria_erro: 'vinculo_fornecedor',
+              vinculo_fornecedor_pendente: true,
+            });
+            continue;
+          }
           vinculados++;
         } catch (errVinc) {
           const det = `${(errVinc as {faultcode?:string;faultstring?:string})?.faultcode || ''} ${(errVinc as {faultstring?:string})?.faultstring || ''} ${errVinc instanceof Error ? errVinc.message : String(errVinc)}`;
@@ -1740,14 +1936,30 @@ Deno.serve(async req => {
               interrompido = true;
               motivoInterrupcao = clsV.mensagemSimples;
               categoriaInterrupcao = clsV.categoria;
-              break;
             }
-            throw errVinc;
+            vinculosPendentes.push({
+              codigo: c.codigo,
+              grupo,
+              descricao,
+              motivo: `Produto confirmado no OMIE; vínculo Produto × Fornecedor pendente: ${clsV.mensagemSimples}`,
+              categoria_erro: clsV.interromperLote ? clsV.categoria : 'vinculo_fornecedor',
+              vinculo_fornecedor_pendente: true,
+            });
+            continue;
           }
           if (permitirAtualizacao) {
-            const {data} = await callOmieApi('/estoque/produtofornecedor/','AlterarProdutoFornecedor',param,creds);
-            if (Number(data.nCodProd)!==nCodProd || Number(data.nCodForn)!==nCodForn || !/^0+$/.test(String(data.cCodStatus ?? '')))
-              throw Error('Produto processado. Atualização do vínculo fiscal sem confirmação para '+c.codigo+'. Confira no Omie antes de repetir.');
+            const { data } = await callOmieApi('/estoque/produtofornecedor/', 'AlterarProdutoFornecedor', param, creds);
+            if (Number(data.nCodProd) !== nCodProd || Number(data.nCodForn) !== nCodForn || !/^0+$/.test(String(data.cCodStatus ?? ''))) {
+              vinculosPendentes.push({
+                codigo: c.codigo,
+                grupo,
+                descricao,
+                motivo: `Produto confirmado no OMIE; atualização do vínculo Produto × Fornecedor sem confirmação para ${c.codigo}.`,
+                categoria_erro: 'vinculo_fornecedor',
+                vinculo_fornecedor_pendente: true,
+              });
+              continue;
+            }
           }
           vinculados++;
           vinculosReconciliados++;
@@ -1763,14 +1975,29 @@ Deno.serve(async req => {
         motivo?: string;
         categoria_erro?: string;
         confirmacao_incerta?: boolean;
+        vinculo_fornecedor_pendente?: boolean;
       }> = [];
-      const codigosConfirmadosSet = new Set<string>();
+      const vinculosPendentesCodSet = new Set(vinculosPendentes.map(v => normalizarCodigoProduto(v.codigo)));
+      const codigosConfirmadosCompletosSet = new Set<string>();
       for (const r of resultados) {
         const cod = String(r.codigo || '').trim();
-        if (cod) {
-          codigosConfirmadosSet.add(normalizarCodigoProduto(cod));
+        const k = normalizarCodigoProduto(cod);
+        if (cod && !vinculosPendentesCodSet.has(k)) {
+          codigosConfirmadosCompletosSet.add(k);
           atualizacoesPend.push({ codigo: cod, decisao: 'remover' });
         }
+      }
+      for (const vp of vinculosPendentes) {
+        atualizacoesPend.push({
+          codigo: vp.codigo,
+          grupo: vp.grupo,
+          descricao: vp.descricao,
+          decisao: 'pendente',
+          motivo: vp.motivo,
+          categoria_erro: vp.categoria_erro,
+          confirmacao_incerta: false,
+          vinculo_fornecedor_pendente: true,
+        });
       }
       for (const r of rejeitados) {
         atualizacoesPend.push({
@@ -1781,6 +2008,7 @@ Deno.serve(async req => {
           motivo: String(r.motivo || ''),
           categoria_erro: String(r.categoria_erro || 'erro_cadastral'),
           confirmacao_incerta: false,
+          vinculo_fornecedor_pendente: false,
         });
       }
       for (const r of incertos) {
@@ -1792,6 +2020,7 @@ Deno.serve(async req => {
           motivo: String(r.motivo || ''),
           categoria_erro: String(r.categoria_erro || 'indisponivel_timeout'),
           confirmacao_incerta: true,
+          vinculo_fornecedor_pendente: false,
         });
       }
       for (const r of restantes) {
@@ -1803,20 +2032,21 @@ Deno.serve(async req => {
           motivo: String(r.motivo || ''),
           categoria_erro: String(r.categoria_erro || categoriaInterrupcao || ''),
           confirmacao_incerta: false,
+          vinculo_fornecedor_pendente: false,
         });
       }
       let produtosPendencias: DecisaoProdutoPersistida[] = [];
       try {
-        produtosPendencias = await salvarDecisoesProdutosObra(empresaId, obraId, modo, user.id, atualizacoesPend, codigosConfirmadosSet);
+        produtosPendencias = await salvarDecisoesProdutosObra(empresaId, obraId, modo, user.id, atualizacoesPend, codigosConfirmadosCompletosSet);
       } catch {
         // Não descarta produtos já confirmados no OMIE se o log auxiliar de pendências falhar
       }
 
-      const parcial = interrompido || rejeitados.length > 0 || incertos.length > 0 || restantes.length > 0;
+      const parcial = interrompido || rejeitados.length > 0 || incertos.length > 0 || restantes.length > 0 || vinculosPendentes.length > 0;
       const statusSync: 'sucesso' | 'parcial' | 'erro' = !parcial ? 'sucesso' : (resultados.length > 0 ? 'parcial' : 'erro');
       const msg = interrompido
-        ? `Transmissão interrompida: ${criados + atualizados} enviado(s), ${reconciliados} já existente(s), ${rejeitados.length} rejeitado(s), ${restantes.length + incertos.length} restante(s). ${motivoInterrupcao}`
-        : `Produtos sincronizados no OMIE: ${criados} criado(s), ${atualizados} atualizado(s)${reconciliados ? ` (${reconciliados} reconciliado(s) sem duplicidade)` : ''}${vinculados ? ` · ${vinculados} vínculo(s) fiscal(is)` : ''}${rejeitados.length ? ` · ${rejeitados.length} rejeitado(s)` : ''}.`;
+        ? `Transmissão interrompida: ${criados + atualizados} enviado(s), ${reconciliados} já existente(s), ${rejeitados.length} rejeitado(s), ${restantes.length + incertos.length + vinculosPendentes.length} restante(s). ${motivoInterrupcao}`
+        : `Produtos sincronizados no OMIE: ${criados} criado(s), ${atualizados} atualizado(s)${reconciliados ? ` (${reconciliados} reconciliado(s) sem duplicidade)` : ''}${vinculados ? ` · ${vinculados} vínculo(s) fiscal(is)` : ''}${vinculosPendentes.length ? ` · ${vinculosPendentes.length} vínculo(s) de fornecedor pendente(s)` : ''}${rejeitados.length ? ` · ${rejeitados.length} rejeitado(s)` : ''}.`;
       await logSync({
         operacaoId,
         empresaId,
@@ -1829,9 +2059,16 @@ Deno.serve(async req => {
         criados,
         atualizados,
         duplicados: reconciliados + vinculosReconciliados,
-        erros: rejeitados.length + incertos.length,
+        erros: rejeitados.length + incertos.length + vinculosPendentes.length,
         mensagem: msg,
-        detalhes: { interrompido, categoria_interrupcao: categoriaInterrupcao, restantes: restantes.length, incertos: incertos.length },
+        detalhes: {
+          interrompido,
+          categoria_interrupcao: categoriaInterrupcao,
+          catalogo_completo: catalogoCompleto,
+          restantes: restantes.length,
+          incertos: incertos.length,
+          vinculos_pendentes: vinculosPendentes.length,
+        },
         userId: user.id,
       });
       return reply(200, {
@@ -1840,7 +2077,8 @@ Deno.serve(async req => {
         interrompido,
         motivo_interrupcao: motivoInterrupcao,
         categoria_interrupcao: categoriaInterrupcao,
-        catalogo_conciliado: catalogoConciliado,
+        catalogo_conciliado: catalogoCompleto,
+        catalogo_completo: catalogoCompleto,
         mensagem: msg,
         criados,
         atualizados,
@@ -1851,6 +2089,7 @@ Deno.serve(async req => {
         restantes,
         vinculados,
         vinculos_reconciliados: vinculosReconciliados,
+        vinculos_pendentes: vinculosPendentes,
         produtos_pendencias: produtosPendencias,
       }, origin);
     }

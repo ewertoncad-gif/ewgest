@@ -744,10 +744,11 @@
         codigo: p.codigo,
         categoria: p.categoria,
         descricao: p.descricao,
-        status: p.confirmacao_incerta ? 'incerto' : (p.ncmConfirmado === false ? 'sem_ncm' : 'restante'),
+        status: p.vinculo_fornecedor_pendente ? 'vinculo_fornecedor' : (p.confirmacao_incerta ? 'incerto' : (p.ncmConfirmado === false ? 'sem_ncm' : 'restante')),
         motivo: p.motivo || 'Aguardando envio ao OMIE.',
         categoria_erro: p.categoria_erro || '',
         confirmacao_incerta: p.confirmacao_incerta === true,
+        vinculo_fornecedor_pendente: p.vinculo_fornecedor_pendente === true,
         decisao: 'pendente',
       }));
 
@@ -827,7 +828,11 @@
                     <div style="display:flex;flex-direction:column;gap:6px">
                       ${itensGrupo.map(it => {
                         const dec = decisaoDe(it.codigo);
-                        const statusLbl = it.status === 'rejeitado' ? 'Rejeitado' : (it.confirmacao_incerta ? 'Confirmação incerta' : (it.status === 'sem_ncm' ? 'Sem NCM' : 'Restante'));
+                        const statusLbl = it.status === 'rejeitado'
+                          ? 'Rejeitado'
+                          : (it.vinculo_fornecedor_pendente || it.status === 'vinculo_fornecedor'
+                            ? 'Vínculo fornecedor'
+                            : (it.confirmacao_incerta ? 'Confirmação incerta' : (it.status === 'sem_ncm' ? 'Sem NCM' : 'Restante')));
                         return `
                           <div class="omiePendItemRow" data-omie-item-cod="${esc(it.codigo)}" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:8px;border:1px solid #e2e8f0;border-radius:8px;overflow-wrap:anywhere">
                             <div style="min-width:0;flex:1 1 210px">
@@ -1825,6 +1830,7 @@
       const confirmadosSet = new Set((estadoProd?.confirmados || []).map(x => normCod(x.codigo)));
       const ignoradosSet = new Set((estadoProd?.ignorados || []).map(x => normCod(x.codigo)));
       const incertosSet = new Set((estadoProd?.pendentes || []).filter(x => x.confirmacao_incerta).map(x => normCod(x.codigo)));
+      const vinculosPendentesSet = new Set((estadoProd?.pendentes || []).filter(x => x.vinculo_fornecedor_pendente).map(x => normCod(x.codigo)));
       const somente = Array.isArray(extra.somenteCodigos) && extra.somenteCodigos.length
         ? new Set(extra.somenteCodigos.map(normCod))
         : (extra.modoPendencias
@@ -1841,8 +1847,17 @@
           pendentesNcm: loteCompleto.pendentesNcm.filter(p => !ignoradosSet.has(normCod(p.codigo))),
         };
 
-      const jaConfirmadosNoEscopo = lote.prontos.filter(p => confirmadosSet.has(normCod(p.payload.param.codigo)));
-      const aEnviar = lote.prontos.filter(p => !confirmadosSet.has(normCod(p.payload.param.codigo)));
+      // Produtos já confirmados que NÃO têm pendência de vínculo Produto × Fornecedor são preservados sem reenvio.
+      // Produtos já confirmados COM vínculo Produto × Fornecedor pendente entram em aEnviar para o servidor
+      // preservar o produto (0 IncluirProduto) e concluir somente IncluirProdutoFornecedor.
+      const jaConfirmadosNoEscopo = lote.prontos.filter(p => {
+        const k = normCod(p.payload.param.codigo);
+        return confirmadosSet.has(k) && !vinculosPendentesSet.has(k);
+      });
+      const aEnviar = lote.prontos.filter(p => {
+        const k = normCod(p.payload.param.codigo);
+        return !confirmadosSet.has(k) || vinculosPendentesSet.has(k);
+      });
 
       if (!lote.prontos.length) throw Error(extra.modoPendencias
         ? 'Nenhuma pendência elegível com NCM confirmado. Revise o cadastro fiscal ou as pendências.'
@@ -1858,23 +1873,40 @@
       const rejeitadosTodos = [];
       const incertosTodos = [];
       const restantesTodos = [];
+      const vinculosPendentesTodos = [];
       let interrompido = false;
       let motivoInterrupcao = '';
       let categoriaInterrupcao = '';
-      let catalogoConciliado = false;
       const TAMANHO_LOTE = 20;
+      const todosCodigosObra = aEnviar.map(p => ({
+        codigo: p.payload.param.codigo,
+        codigo_integracao: p.payload.param.codigo_produto_integracao,
+        descricao: p.item.descricao,
+      }));
 
       for (let i = 0; i < aEnviar.length; i += TAMANHO_LOTE) {
         const fatia = aEnviar.slice(i, i + TAMANHO_LOTE);
         if (interrompido) {
           for (const p of fatia) {
-            restantesTodos.push({
-              codigo: p.payload.param.codigo,
-              grupo: p.item.grupo,
-              descricao: p.item.descricao,
-              motivo: motivoInterrupcao || 'Aguardando retomada do envio.',
-              categoria_erro: categoriaInterrupcao,
-            });
+            const k = normCod(p.payload.param.codigo);
+            if (vinculosPendentesSet.has(k)) {
+              vinculosPendentesTodos.push({
+                codigo: p.payload.param.codigo,
+                grupo: p.item.grupo,
+                descricao: p.item.descricao,
+                motivo: motivoInterrupcao || 'Produto confirmado no OMIE; vínculo Produto × Fornecedor aguardando retomada.',
+                categoria_erro: categoriaInterrupcao || 'vinculo_fornecedor',
+                vinculo_fornecedor_pendente: true,
+              });
+            } else {
+              restantesTodos.push({
+                codigo: p.payload.param.codigo,
+                grupo: p.item.grupo,
+                descricao: p.item.descricao,
+                motivo: motivoInterrupcao || 'Aguardando retomada do envio.',
+                categoria_erro: categoriaInterrupcao,
+              });
+            }
           }
           continue;
         }
@@ -1891,20 +1923,20 @@
           const r = await enviar({
             itens,
             incluir_fornecedores: true,
-            catalogo_ja_conciliado: catalogoConciliado,
             codigos_incertos: codigosIncertosFatia,
+            ...(i === 0 ? { todos_codigos_obra: todosCodigosObra } : {}),
           });
           state.etapaEnvio = null;
-          if (r.catalogo_conciliado) catalogoConciliado = true;
           const resLote = Array.isArray(r.resultados) ? r.resultados : [];
           const rejLote = Array.isArray(r.rejeitados) ? r.rejeitados : [];
           const incLote = Array.isArray(r.incertos) ? r.incertos : [];
           const restLote = Array.isArray(r.restantes) ? r.restantes : [];
+          const vincPendLote = Array.isArray(r.vinculos_pendentes) ? r.vinculos_pendentes : [];
           const totalContabilizado = resLote.length + rejLote.length + incLote.length + restLote.length;
           if (!r.interrompido && !r.parcial && (resLote.length !== itens.length || resLote.some(x => !Number(x.omie_id)))) {
             throw Error('O OMIE não confirmou todos os produtos do lote.');
           }
-          if (!r.interrompido && !rejLote.length && esperados && Number(r.vinculados || 0) !== esperados) {
+          if (!r.interrompido && !r.parcial && !rejLote.length && !vincPendLote.length && esperados && Number(r.vinculados || 0) !== esperados) {
             throw Error('Produto processado, mas o CFOP de entrada não foi confirmado. Confira os vínculos no OMIE.');
           }
           vinculosConfirmados += Number(r.vinculados || 0);
@@ -1912,6 +1944,7 @@
           rejeitadosTodos.push(...rejLote);
           incertosTodos.push(...incLote);
           restantesTodos.push(...restLote);
+          vinculosPendentesTodos.push(...vincPendLote);
           if (r.interrompido) {
             interrompido = true;
             motivoInterrupcao = String(r.motivo_interrupcao || r.mensagem || 'Transmissão interrompida temporariamente pela API do OMIE.');
@@ -1937,7 +1970,17 @@
           motivoInterrupcao = core.traduzirErroOmie(errLote);
           categoriaInterrupcao = /timeout|AbortError|Failed to fetch|NetworkError/i.test(String(errLote?.message || errLote)) ? 'indisponivel_timeout' : 'limite_consumo';
           for (const p of fatia) {
-            if (categoriaInterrupcao === 'indisponivel_timeout') {
+            const k = normCod(p.payload.param.codigo);
+            if (vinculosPendentesSet.has(k)) {
+              vinculosPendentesTodos.push({
+                codigo: p.payload.param.codigo,
+                grupo: p.item.grupo,
+                descricao: p.item.descricao,
+                motivo: motivoInterrupcao,
+                categoria_erro: categoriaInterrupcao || 'vinculo_fornecedor',
+                vinculo_fornecedor_pendente: true,
+              });
+            } else if (categoriaInterrupcao === 'indisponivel_timeout') {
               incertosTodos.push({
                 codigo: p.payload.param.codigo,
                 grupo: p.item.grupo,
@@ -1967,6 +2010,7 @@
         incertos: incertosTodos,
         restantes: restantesTodos,
         pendentesNcm: lote.pendentesNcm,
+        vinculosPendentes: vinculosPendentesTodos,
         motivoInterrupcao,
         categoriaInterrupcao,
         interrompido,
@@ -1977,8 +2021,9 @@
       // (garante que fechar a tela antes de decidir preserve integralmente as pendências).
       if (relatorio.naoConcluidos.length || resultadosTodos.length) {
         try {
+          const naoConclCodSet = new Set(relatorio.naoConcluidos.map(x => normCod(x.codigo)));
           const decisoesAuto = [
-            ...resultadosTodos.filter(x => x.codigo).map(x => ({ codigo: x.codigo, decisao: 'remover' })),
+            ...resultadosTodos.filter(x => x.codigo && !naoConclCodSet.has(normCod(x.codigo))).map(x => ({ codigo: x.codigo, decisao: 'remover' })),
             ...relatorio.naoConcluidos.map(x => ({
               codigo: x.codigo,
               grupo: x.categoria,
@@ -1987,6 +2032,7 @@
               motivo: x.motivo,
               categoria_erro: x.categoria_erro,
               confirmacao_incerta: x.confirmacao_incerta === true,
+              vinculo_fornecedor_pendente: x.vinculo_fornecedor_pendente === true,
             })),
           ];
           await omieEdgeCall({ acao: 'salvar_decisoes_produtos', empresa_id: empresa, obra_id: obra, decisoes: decisoesAuto });
@@ -2000,7 +2046,7 @@
 
       const resumo = core.montarResumoEnvioProdutos(lote, resultadosTodos, vinculosConfirmados);
       state.ultimoEnvioProdutos = resumo.retidos.length ? { retidos: resumo.retidos.map(p => p.codigo) } : null;
-      const msgFinal = (relatorio.interrompido || relatorio.rejeitados.length || relatorio.restantes.length || relatorio.incertos.length)
+      const msgFinal = (relatorio.interrompido || relatorio.rejeitados.length || relatorio.restantes.length || relatorio.incertos.length || relatorio.vinculosPendentes.length)
         ? relatorio.mensagem
         : resumo.mensagem;
       res = {
@@ -2334,6 +2380,7 @@
           motivo: it.motivo || '',
           categoria_erro: it.categoria_erro || '',
           confirmacao_incerta: it.confirmacao_incerta === true,
+          vinculo_fornecedor_pendente: it.vinculo_fornecedor_pendente === true,
         });
         if (dec === 'pendente') codsPend.push(it.codigo);
       }
@@ -2418,6 +2465,7 @@
           motivo: it.motivo || '',
           categoria_erro: it.categoria_erro || '',
           confirmacao_incerta: it.confirmacao_incerta === true,
+          vinculo_fornecedor_pendente: it.vinculo_fornecedor_pendente === true,
         };
       });
       const qtdIgn = decisoes.filter(d => d.decisao === 'ignorado').length;
@@ -2426,14 +2474,14 @@
     });
     el('omieBtnRecuperarTodosIgnorados')?.addEventListener('click', () => {
       const igs = obterEstadoProdutosObra()?.ignorados || [];
-      const decisoes = igs.map(it => ({ codigo: it.codigo, grupo: it.categoria, descricao: it.descricao, decisao: 'pendente', motivo: it.motivo, categoria_erro: it.categoria_erro, confirmacao_incerta: it.confirmacao_incerta === true }));
+      const decisoes = igs.map(it => ({ codigo: it.codigo, grupo: it.categoria, descricao: it.descricao, decisao: 'pendente', motivo: it.motivo, categoria_erro: it.categoria_erro, confirmacao_incerta: it.confirmacao_incerta === true, vinculo_fornecedor_pendente: it.vinculo_fornecedor_pendente === true }));
       void salvarDecisoesProdutosServidor(decisoes, `${decisoes.length} item(ns) recuperado(s) como pendente(s).`);
     });
     el('omieProdutosResultadoPanel')?.querySelectorAll('[data-omie-recuperar-grupo]').forEach(btn => {
       btn.addEventListener('click', () => {
         const cat = btn.getAttribute('data-omie-recuperar-grupo') || '';
         const igs = (obterEstadoProdutosObra()?.ignorados || []).filter(it => it.categoria === cat);
-        const decisoes = igs.map(it => ({ codigo: it.codigo, grupo: it.categoria, descricao: it.descricao, decisao: 'pendente', motivo: it.motivo, categoria_erro: it.categoria_erro, confirmacao_incerta: it.confirmacao_incerta === true }));
+        const decisoes = igs.map(it => ({ codigo: it.codigo, grupo: it.categoria, descricao: it.descricao, decisao: 'pendente', motivo: it.motivo, categoria_erro: it.categoria_erro, confirmacao_incerta: it.confirmacao_incerta === true, vinculo_fornecedor_pendente: it.vinculo_fornecedor_pendente === true }));
         void salvarDecisoesProdutosServidor(decisoes, `${decisoes.length} item(ns) de ${cat} recuperado(s) como pendente(s).`);
       });
     });
@@ -2442,7 +2490,7 @@
         const cod = btn.getAttribute('data-omie-recuperar-item') || '';
         const it = (obterEstadoProdutosObra()?.ignorados || []).find(x => x.codigo === cod);
         if (!it) return;
-        void salvarDecisoesProdutosServidor([{ codigo: it.codigo, grupo: it.categoria, descricao: it.descricao, decisao: 'pendente', motivo: it.motivo, categoria_erro: it.categoria_erro, confirmacao_incerta: it.confirmacao_incerta === true }], `Produto ${it.codigo} recuperado como pendente.`);
+        void salvarDecisoesProdutosServidor([{ codigo: it.codigo, grupo: it.categoria, descricao: it.descricao, decisao: 'pendente', motivo: it.motivo, categoria_erro: it.categoria_erro, confirmacao_incerta: it.confirmacao_incerta === true, vinculo_fornecedor_pendente: it.vinculo_fornecedor_pendente === true }], `Produto ${it.codigo} recuperado como pendente.`);
       });
     });
     el('omieBtnEnviarPV')?.addEventListener('click', () => void executarAcaoApi('enviar_pedido_venda'));
