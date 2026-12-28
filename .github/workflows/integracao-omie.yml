@@ -66,6 +66,8 @@ jobs:
         run: node scripts/test-omie-pacote-browser.mjs
       - name: Executar teste E2E Chromium — API Direta OMIE
         run: node scripts/test-omie-api-browser.mjs
+      - name: Executar teste focado — Otimização, interrupção após 10 produtos, pendências e retomada OMIE
+        run: node scripts/test-omie-lote-pendencias.mjs
 
   omie-postgres:
     runs-on: ubuntu-latest

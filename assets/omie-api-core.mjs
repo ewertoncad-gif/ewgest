@@ -388,8 +388,14 @@ export function traduzirErroOmie(errOrBody) {
   if (/Client-101|APP_KEY|APP_SECRET|autentica/i.test(full)) {
     return 'Credenciais OMIE inválidas ou revogadas. Revise App Key / App Secret ou Token no painel de configuração segura.';
   }
+  if (/425|406|bloqueio tempor[aá]rio|repetid[ao]s?\s+demais/i.test(full)) {
+    return 'O OMIE aplicou um bloqueio temporário por excesso de chamadas em sequência. Os produtos já confirmados foram preservados; aguarde alguns instantes e clique em "Enviar pendências".';
+  }
   if (/Client-8020|429|limite|consumo|simult/i.test(full)) {
     return 'Limite de requisições da API OMIE atingido temporariamente (rate limit). Aguarde 60 segundos antes de tentar novamente.';
+  }
+  if (/503|ocupado|indispon[ií]vel/i.test(full)) {
+    return 'O OMIE está temporariamente ocupado. Os itens já confirmados foram preservados; aguarde alguns instantes e retome o envio.';
   }
   if (/n[aã]o existem registros/i.test(full)) {
     return 'Nenhum registro encontrado no OMIE para os filtros consultados.';
@@ -1001,3 +1007,356 @@ export async function executarFluxoComRecuperacao(etapas, executor, concluidasIn
     resultados,
   };
 }
+
+const ORDEM_CATEGORIAS_PRODUTO = ['Esquadrias', 'Perfis', 'Acessórios', 'Vidros', 'Outros insumos'];
+
+export function normalizarCategoriaProdutoOmie(grupo = '', descricao = '') {
+  const g = normalizarTexto(grupo);
+  const d = normalizarTexto(descricao);
+  if (g.includes('esquadria')) return 'Esquadrias';
+  if (g.includes('perfil')) return 'Perfis';
+  if (g.includes('vidro') || /\bvidro\b/.test(d)) return 'Vidros';
+  if (g.includes('acessorio') || g.includes('ferragem') || g.includes('borracha') || g.includes('guarnicao')) return 'Acessórios';
+  if (g.includes('insumo') || g.includes('selante') || g.includes('silicone')) return 'Outros insumos';
+  if (grupo && String(grupo).trim()) return String(grupo).trim();
+  return 'Outros insumos';
+}
+
+function ordenarGruposProdutos(gruposMap) {
+  return [...gruposMap.values()].sort((a, b) => {
+    const ia = ORDEM_CATEGORIAS_PRODUTO.indexOf(a.categoria);
+    const ib = ORDEM_CATEGORIAS_PRODUTO.indexOf(b.categoria);
+    if (ia !== -1 || ib !== -1) return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    return a.categoria.localeCompare(b.categoria, 'pt-BR');
+  });
+}
+
+/**
+ * Monta relatório estruturado e agrupado da transmissão de produtos ao OMIE:
+ * - Contadores: totalPrevisto, enviados, existentes, rejeitados, restantes, incertos, retidosNcm
+ * - Agrupamento por Esquadrias, Perfis, Acessórios, Vidros e demais categorias aplicáveis
+ * - Lista unificada de itens não concluídos (padrão decisao: 'pendente') para decisão em lote ou individual
+ */
+export function construirRelatorioEnvioProdutos({
+  previstos = [],
+  resultados = [],
+  rejeitados = [],
+  incertos = [],
+  restantes = [],
+  pendentesNcm = [],
+  motivoInterrupcao = '',
+  categoriaInterrupcao = '',
+  interrompido = false,
+  vinculosConfirmados = 0,
+  vinculosPendentes = [],
+} = {}) {
+  const norm = c => String(c || '').trim().toUpperCase();
+  const metaPorCod = new Map();
+  for (const p of previstos) {
+    const cod = String(p?.codigo || p?.payload?.param?.codigo || p?.item?.codigo_omie || p?.item?.codigo || '').trim();
+    const k = norm(cod);
+    if (!k) continue;
+    const grupo = p?.grupo || p?.item?.grupo || '';
+    const descricao = p?.descricao || p?.item?.descricao || p?.payload?.param?.descricao || cod;
+    metaPorCod.set(k, {
+      codigo: cod,
+      categoria: normalizarCategoriaProdutoOmie(grupo, descricao),
+      descricao,
+    });
+  }
+
+  const getMeta = (item) => {
+    const cod = String(item?.codigo || '').trim();
+    const k = norm(cod);
+    const base = metaPorCod.get(k);
+    if (base) return base;
+    const desc = String(item?.descricao || cod);
+    return {
+      codigo: cod,
+      categoria: normalizarCategoriaProdutoOmie(item?.grupo || '', desc),
+      descricao: desc,
+    };
+  };
+
+  const enviados = [];
+  const existentes = [];
+  const confirmadosSet = new Set();
+  for (const r of (resultados || [])) {
+    if (!Number(r?.omie_id)) continue;
+    const m = getMeta(r);
+    const k = norm(m.codigo);
+    if (k) confirmadosSet.add(k);
+    const reg = { ...m, omie_id: Number(r.omie_id), call: r.call || 'IncluirProduto', status: r.call === 'Preservado' ? 'existente' : 'enviado' };
+    if (r.call === 'Preservado') existentes.push(reg);
+    else enviados.push(reg);
+  }
+
+  const naoConcluidosMap = new Map();
+  const addNaoConcluido = (item, status, motivoDefault, confirmacaoIncerta = false, permitirSeConfirmado = false) => {
+    const m = getMeta(item);
+    const k = norm(m.codigo);
+    if (!k || (!permitirSeConfirmado && confirmadosSet.has(k)) || naoConcluidosMap.has(k)) return;
+    naoConcluidosMap.set(k, {
+      codigo: m.codigo,
+      categoria: m.categoria,
+      descricao: m.descricao,
+      status, // 'rejeitado' | 'incerto' | 'restante' | 'sem_ncm' | 'vinculo_fornecedor'
+      motivo: String(item?.motivo || motivoDefault || '').trim(),
+      categoria_erro: String(item?.categoria_erro || (status === 'sem_ncm' ? 'sem_ncm' : (status === 'vinculo_fornecedor' ? 'vinculo_fornecedor' : categoriaInterrupcao)) || ''),
+      confirmacao_incerta: Boolean(confirmacaoIncerta || item?.confirmacao_incerta),
+      vinculo_fornecedor_pendente: status === 'vinculo_fornecedor' || item?.vinculo_fornecedor_pendente === true,
+      decisao: 'pendente',
+    });
+  };
+
+  const listaRejeitados = [];
+  for (const r of (rejeitados || [])) {
+    const m = getMeta(r);
+    const k = norm(m.codigo);
+    if (!k || confirmadosSet.has(k)) continue;
+    const reg = { ...m, status: 'rejeitado', motivo: String(r?.motivo || 'Rejeitado pelo OMIE.'), categoria_erro: String(r?.categoria_erro || 'erro_cadastral') };
+    listaRejeitados.push(reg);
+    addNaoConcluido(reg, 'rejeitado', reg.motivo, false);
+  }
+
+  const listaIncertos = [];
+  for (const r of (incertos || [])) {
+    const m = getMeta(r);
+    const k = norm(m.codigo);
+    if (!k || confirmadosSet.has(k)) continue;
+    const reg = { ...m, status: 'incerto', motivo: String(r?.motivo || 'Sem confirmação de resposta do OMIE; será verificado antes de reenviar.'), categoria_erro: String(r?.categoria_erro || 'indisponivel_timeout'), confirmacao_incerta: true };
+    listaIncertos.push(reg);
+    addNaoConcluido(reg, 'incerto', reg.motivo, true);
+  }
+
+  const listaRestantes = [];
+  for (const r of (restantes || [])) {
+    const m = getMeta(r);
+    const k = norm(m.codigo);
+    if (!k || confirmadosSet.has(k) || naoConcluidosMap.has(k)) continue;
+    const reg = { ...m, status: 'restante', motivo: String(r?.motivo || motivoInterrupcao || 'Aguardando retomada do envio.'), categoria_erro: String(r?.categoria_erro || categoriaInterrupcao || '') };
+    listaRestantes.push(reg);
+    addNaoConcluido(reg, 'restante', reg.motivo, false);
+  }
+
+  const listaRetidosNcm = [];
+  for (const r of (pendentesNcm || [])) {
+    const m = getMeta(r);
+    const k = norm(m.codigo);
+    if (!k || confirmadosSet.has(k) || naoConcluidosMap.has(k)) continue;
+    const reg = { ...m, status: 'sem_ncm', motivo: String(r?.motivo || 'Sem NCM fiscal confirmado (8 dígitos)'), categoria_erro: 'sem_ncm' };
+    listaRetidosNcm.push(reg);
+    addNaoConcluido(reg, 'sem_ncm', reg.motivo, false);
+  }
+
+  const listaVinculosPendentes = [];
+  for (const r of (vinculosPendentes || [])) {
+    const m = getMeta(r);
+    const k = norm(m.codigo);
+    if (!k || naoConcluidosMap.has(k)) continue;
+    const reg = {
+      ...m,
+      status: 'vinculo_fornecedor',
+      motivo: String(r?.motivo || 'Produto confirmado no OMIE; vínculo Produto × Fornecedor pendente.'),
+      categoria_erro: String(r?.categoria_erro || 'vinculo_fornecedor'),
+      vinculo_fornecedor_pendente: true,
+    };
+    listaVinculosPendentes.push(reg);
+    addNaoConcluido(reg, 'vinculo_fornecedor', reg.motivo, false, true);
+  }
+
+  const naoConcluidos = [...naoConcluidosMap.values()];
+  const gruposMap = new Map();
+  const ensureGrupo = (cat) => {
+    if (!gruposMap.has(cat)) {
+      gruposMap.set(cat, {
+        categoria: cat,
+        previsto: 0,
+        enviados: 0,
+        existentes: 0,
+        rejeitados: 0,
+        restantes: 0,
+        naoConcluidos: [],
+      });
+    }
+    return gruposMap.get(cat);
+  };
+
+  for (const item of enviados) { const g = ensureGrupo(item.categoria); g.previsto++; g.enviados++; }
+  for (const item of existentes) { const g = ensureGrupo(item.categoria); g.previsto++; g.existentes++; }
+  for (const item of naoConcluidos) {
+    const g = ensureGrupo(item.categoria);
+    const jaContadoComoConfirmado = item.vinculo_fornecedor_pendente === true && confirmadosSet.has(norm(item.codigo));
+    if (!jaContadoComoConfirmado) g.previsto++;
+    if (item.status === 'rejeitado') g.rejeitados++;
+    else g.restantes++;
+    g.naoConcluidos.push(item);
+  }
+
+  const totalRestantes = listaRestantes.length + listaIncertos.length + listaRetidosNcm.length + listaVinculosPendentes.length;
+  const unicosContados = enviados.length + existentes.length + listaRejeitados.length + listaRestantes.length + listaIncertos.length + listaRetidosNcm.length;
+  const totalPrevisto = Math.max(previstos.length, unicosContados);
+  const concluidoIntegralmente = !interrompido && naoConcluidos.length === 0;
+
+  const linhasMsg = [
+    interrompido
+      ? `Transmissão interrompida: ${enviados.length} enviado(s), ${existentes.length} existente(s), ${listaRejeitados.length} rejeitado(s), ${totalRestantes} restante(s) de ${totalPrevisto} previsto(s).`
+      : `Produtos confirmados pelo OMIE: ${enviados.length + existentes.length} de ${totalPrevisto} (${enviados.length} enviado(s), ${existentes.length} existente(s) sem duplicar${vinculosConfirmados ? `, ${vinculosConfirmados} vínculo(s) fiscal(is)` : ''})${listaRejeitados.length ? ` · ${listaRejeitados.length} rejeitado(s)` : ''}${listaVinculosPendentes.length ? ` · ${listaVinculosPendentes.length} vínculo(s) de fornecedor pendente(s)` : ''}${totalRestantes - listaVinculosPendentes.length > 0 ? ` · ${totalRestantes - listaVinculosPendentes.length} restante(s)` : ''}.`,
+  ];
+  if (motivoInterrupcao) linhasMsg.push(`Motivo: ${motivoInterrupcao}`);
+
+  return {
+    totalPrevisto,
+    enviados,
+    existentes,
+    rejeitados: listaRejeitados,
+    incertos: listaIncertos,
+    restantes: listaRestantes,
+    retidosNcm: listaRetidosNcm,
+    vinculosPendentes: listaVinculosPendentes,
+    totalRestantes,
+    naoConcluidos,
+    grupos: ordenarGruposProdutos(gruposMap),
+    interrompido: Boolean(interrompido),
+    concluidoIntegralmente,
+    motivoInterrupcao: String(motivoInterrupcao || ''),
+    categoriaInterrupcao: String(categoriaInterrupcao || ''),
+    vinculosConfirmados: Number(vinculosConfirmados || 0),
+    mensagem: linhasMsg.join('\n'),
+  };
+}
+
+/**
+ * Concilia os produtos da obra com os vínculos já confirmados no Supabase e as decisões persistidas
+ * (pendente vs ignorado), garantindo que produtos já sincronizados nunca sejam retransmitidos
+ * e preservando independentemente pendências de vínculo Produto × Fornecedor.
+ */
+export function conciliarEstadoProdutosObra(ctx = {}, produtosVinculados = [], decisoesPersistidas = []) {
+  const norm = c => String(c || '').trim().toUpperCase();
+  const lote = prepararLoteProdutosObraOmie(ctx, []);
+  const sincPorCod = new Map();
+  for (const v of (produtosVinculados || [])) {
+    if (v?.entidade && v.entidade !== 'produto') continue;
+    const omieId = Number(v?.omie_id || 0);
+    if (v?.status !== 'sincronizado' || !Number.isFinite(omieId) || omieId <= 0) continue;
+    const kEw = norm(v.ewgest_id);
+    const kCi = norm(v.codigo_integracao);
+    if (kEw) sincPorCod.set(kEw, omieId);
+    if (kCi) sincPorCod.set(kCi, omieId);
+  }
+
+  const decisaoPorCod = new Map();
+  for (const d of (decisoesPersistidas || [])) {
+    const k = norm(d?.codigo || d?.codigo_produto);
+    if (!k) continue;
+    decisaoPorCod.set(k, {
+      codigo: String(d.codigo || d.codigo_produto).trim(),
+      categoria: normalizarCategoriaProdutoOmie(d.grupo || '', d.descricao || ''),
+      descricao: String(d.descricao || '').trim(),
+      decisao: d.decisao === 'ignorado' ? 'ignorado' : 'pendente',
+      motivo: String(d.motivo || '').trim(),
+      categoria_erro: String(d.categoria_erro || '').trim(),
+      confirmacao_incerta: d.confirmacao_incerta === true,
+      vinculo_fornecedor_pendente: d.vinculo_fornecedor_pendente === true,
+      atualizado_em: String(d.atualizado_em || ''),
+    });
+  }
+
+  const confirmados = [];
+  const pendentes = [];
+  const ignorados = [];
+  const novosNaoEnviados = [];
+  const codigosObra = new Set();
+
+  const registrarItemObra = (cod, grupo, descricao, ncmOk, motivoBase, payload) => {
+    const k = norm(cod);
+    if (!k || codigosObra.has(k)) return;
+    codigosObra.add(k);
+    const categoria = normalizarCategoriaProdutoOmie(grupo, descricao);
+    const codInt = payload?.param?.codigo_produto_integracao || codigoIntegracao('produto', cod);
+    const omieId = sincPorCod.get(k) || sincPorCod.get(norm(codInt)) || 0;
+    const dec = decisaoPorCod.get(k);
+    if (omieId > 0) {
+      confirmados.push({ codigo: cod, categoria, descricao, omie_id: omieId });
+      if (dec && dec.vinculo_fornecedor_pendente === true) {
+        const regForn = {
+          ...dec,
+          codigo: cod,
+          categoria,
+          descricao: descricao || dec.descricao,
+          omie_id: omieId,
+          produtoJaSincronizado: true,
+          vinculo_fornecedor_pendente: true,
+          ncmConfirmado: ncmOk,
+          motivo: dec.motivo || 'Produto confirmado no OMIE; vínculo Produto × Fornecedor pendente.',
+          payload,
+        };
+        if (dec.decisao === 'ignorado') ignorados.push(regForn);
+        else pendentes.push(regForn);
+      }
+      return;
+    }
+    if (dec) {
+      const reg = {
+        ...dec,
+        codigo: cod,
+        categoria,
+        descricao: descricao || dec.descricao,
+        ncmConfirmado: ncmOk,
+        motivo: dec.motivo || motivoBase || '',
+        payload,
+      };
+      if (dec.decisao === 'ignorado') ignorados.push(reg);
+      else pendentes.push(reg);
+      return;
+    }
+    novosNaoEnviados.push({
+      codigo: cod,
+      categoria,
+      descricao,
+      ncmConfirmado: ncmOk,
+      motivo: motivoBase || '',
+      payload,
+    });
+  };
+
+  for (const p of lote.prontos) {
+    registrarItemObra(p.payload.param.codigo, p.item.grupo, p.item.descricao, true, '', p.payload);
+  }
+  for (const r of lote.pendentesNcm) {
+    registrarItemObra(r.codigo, r.grupo, r.descricao, false, r.motivo, null);
+  }
+
+  // Preservar também decisões persistidas de itens que saíram temporariamente da obra sem perda
+  let orfaos = 0;
+  for (const [k, dec] of decisaoPorCod.entries()) {
+    if (codigosObra.has(k)) continue;
+    if (sincPorCod.has(k) && dec.vinculo_fornecedor_pendente !== true) continue;
+    orfaos++;
+    const regOrf = { ...dec, ncmConfirmado: false, produtoJaSincronizado: sincPorCod.has(k), payload: null };
+    if (dec.decisao === 'ignorado') ignorados.push(regOrf);
+    else pendentes.push(regOrf);
+  }
+
+  const agrupar = (lista) => {
+    const m = new Map();
+    for (const item of lista) {
+      if (!m.has(item.categoria)) m.set(item.categoria, { categoria: item.categoria, itens: [] });
+      m.get(item.categoria).itens.push(item);
+    }
+    return ordenarGruposProdutos(m);
+  };
+
+  return {
+    totalObra: codigosObra.size + orfaos,
+    confirmados,
+    pendentes,
+    ignorados,
+    novosNaoEnviados,
+    gruposPendentes: agrupar(pendentes),
+    gruposIgnorados: agrupar(ignorados),
+    integracaoProdutosConcluida: confirmados.length > 0 && pendentes.length === 0 && novosNaoEnviados.length === 0,
+  };
+}
+
+
