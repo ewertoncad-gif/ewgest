@@ -178,17 +178,56 @@ assert.equal(loteComSessao.pendentesNcm.length, 0);
 
 console.log('PASS: test-omie-tetos-ncm (tetos orçamentários, vidros/insumos, NCM de sessão e CNPJ GVG de teste)');
 
+
+// Sugestões automáticas em homologação não passam a ser revisadas e não contaminam a produção.
+{
+  const core = await import('../assets/omie-xlsx.mjs');
+  const {resumirConferenciaObraOmie} = await import('../assets/omie-api-core.mjs');
+  const ctx = {
+    obra:{codigo:'TESTE-TREINAMENTO'}, homologacaoFiscal:true,
+    esquadrias:Array.from({length:6},(_,i)=>({codigo:'EA'+i,descricao:'Esquadria',quantidade:5})),
+    materiaisObra:[
+      ...Array.from({length:49},(_,i)=>({tipo:'perfil',codigo:'P-'+i,descricao:'Perfil',quantidade_prevista:10})),
+      ...Array.from({length:83},(_,i)=>({tipo:'acessorio',codigo:'A-'+i,descricao:'Acessório',quantidade_prevista:10})),
+    ],
+    equivalencias:[],
+  };
+  let itens=core.montarMateriaisNecessariosObra(ctx);
+  assert.equal(itens.length,138);
+  assert.equal(itens.filter(m=>m.ncm_sugerido && !m.ncm_confirmado).length,138);
+  assert.equal(prepararLoteProdutosObraOmie(ctx).prontos.length,138);
+  const conf=resumirConferenciaObraOmie(ctx);
+  assert.equal(conf.itensNcmPreenchido,138);
+  assert.equal(conf.itensNcmNaoRevisado,138);
+  assert.equal(conf.itensNcmAusente,0);
+  const reg=(id,ncm,extra={})=>({tipo:'tipologia_produto',chave_ewgest:core.prefixoFiscal+id,ncm,observacao:JSON.stringify({ativo:true,...extra})});
+  ctx.equivalencias.push(reg('F:grupo_perfis','76042920',{cfop:'2101'}));
+  const perfil=itens.find(m=>m.grupo==='Perfil de Alumínio');
+  ctx.equivalencias.push(reg('P:'+perfil.codigo_omie,'76042100',{cfop:'1101'}));
+  itens=core.montarMateriaisNecessariosObra(ctx);
+  assert.equal(itens.find(m=>m.codigo_omie===perfil.codigo_omie).ncm,'76042100');
+  assert.equal(itens.find(m=>m.codigo_omie===perfil.codigo_omie).cfop_entrada,'1101');
+  assert.equal(itens.filter(m=>m.grupo==='Perfil de Alumínio' && m.ncm_confirmado).length,49);
+  assert.equal(itens.filter(m=>m.cfop_entrada==='2101').length,48);
+  assert.ok(itens.every(m=>!m.compraFiscal),'Não inferir vínculo com fornecedor');
+  const real={...ctx,homologacaoFiscal:false};
+  assert.equal(prepararLoteProdutosObraOmie(real).prontos.length,49);
+  assert.equal(core.montarLinhasOmie('produtos',ctx).filter(r=>r.ncm).length,138);
+  console.log('OK: 138 NCMs sugeridos automaticamente em teste; regras revisadas prevalecem; CFOP reutilizado; sem fallback genérico em produção.');
+}
+
 // Anexo Produtos 1.9.9, confirmação da família e precedência por produto
 {
   const {readFileSync}=await import('node:fs');
   const core=await import('../assets/omie-xlsx.mjs');
-  const bytes=readFileSync(new URL('../assets/omie-templates/Omie_Produtos_v1_9_9.xlsx',import.meta.url));
   const ctx={obra:{codigo:'GVG'},esquadrias:[{codigo:'J1',descricao:'Janela de alumínio',quantidade:1},{codigo:'G1',descricao:'Guarda-corpo',quantidade:1}],fornecedores:[{id:'1',nome:'Fornecedor & Cia'}],equivalencias:[]};
   const itens=()=>core.montarLinhasOmie('produtos',ctx);
   const cod=itens()[0].codigo;
-  assert.equal(itens()[0].ncm,'');
+  assert.equal(itens()[0].ncm,'76101000');
   const matAntes=core.montarMateriaisNecessariosObra(ctx);
   assert.equal(matAntes[0].ncm_confirmado,false);
+  assert.equal(matAntes[0].ncm_sugerido,true);
+  assert.equal(prepararLoteProdutosObraOmie(ctx).prontos[0].payload.ncm_confirmado,false);
   assert.match(matAntes[0].ncm_status,/Revisar NCM 76101000.*pendente de validação fiscal/i);
   const regra=(chave,ncm,extra={})=>({tipo:'tipologia_produto',chave_ewgest:core.prefixoFiscal+chave,ncm,observacao:JSON.stringify({ativo:true,...extra})});
   ctx.equivalencias.push(regra('F:portas','76101000'));
@@ -197,6 +236,7 @@ console.log('PASS: test-omie-tetos-ncm (tetos orçamentários, vidros/insumos, N
   const lote=prepararLoteProdutosObraOmie(ctx);
   assert.equal(lote.prontos.length,1);
   assert.equal(lote.prontos[0].payload.param.ncm,'76109000');
+  const bytes=readFileSync(new URL('../assets/omie-templates/Omie_Produtos_v1_9_9.xlsx',import.meta.url));
   const {blob}=await core.injetarNoModeloOmie(bytes,'produtos',itens());
   const files=await core.unzipAll(new Uint8Array(await blob.arrayBuffer()));
   const xml=n=>new TextDecoder().decode(files.get('xl/worksheets/sheet'+n+'.xml'));

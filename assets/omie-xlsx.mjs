@@ -1145,7 +1145,7 @@ export function gerarPlanilhaConferenciaOmie(tipoId, meta, rows, pendencias = []
           Number(m.quantidade || 0),
           arredondar2(m.valor_unitario || 0),
           arredondar2(m.valor_total || 0),
-          m.ncm_confirmado ? (m.ncm || '') : '',
+          m.ncm || '',
           m.ncm_status || (m.ncm_confirmado ? 'Confirmado' : 'Sem NCM confirmado'),
         ]),
         ['texto', 'texto', 'texto', 'texto', 'texto', 'texto', 'numero', 'moeda', 'moeda', 'texto', 'texto']
@@ -1272,22 +1272,21 @@ export function analisarProntidaoObra(ctx) {
       addPend('CRITICA', 'Equivalências', `Categoria de Despesa OMIE (${semEq.join(', ')})`, 'Mapeie as categorias de despesa da obra ou defina uma Categoria de Despesa padrão do OMIE.', ['contas_pagar']);
     }
   }
-  if (!String(configEmpresa.ncm_esquadria_padrao || '').replace(/\D+/g, '').match(/^\d{8}$/)) {
-    addPend('ALERTA', 'Parâmetros OMIE', 'NCM padrão de esquadrias (8 dígitos)', 'Informe o NCM fiscal confirmado pela contabilidade para esquadrias.', ['produtos']);
-  }
-
   const materiaisAnalise = montarMateriaisNecessariosObra(ctx);
   const itensSemNcm = materiaisAnalise.filter(m => !m.ncm_confirmado);
-  if (itensSemNcm.length) {
-    const amostra = itensSemNcm.slice(0, 5).map(m => `${m.codigo} (${m.grupo})`).join(', ');
-    addPend(
-      'ALERTA',
-      'Classificação Fiscal (NCM)',
-      `${itensSemNcm.length} item(ns) sem NCM confirmado: ${amostra}${itensSemNcm.length > 5 ? '…' : ''}`,
-      'Revise a classificação em Cadastros do sistema → NCM e CFOP. Produtos sem NCM ficam pendentes na API.',
-      ['produtos']
-    );
+  const ncmAusente = materiaisAnalise.filter(m => !m.ncm);
+  const ncmSugerido = materiaisAnalise.filter(m => m.ncm_sugerido);
+  if (ncmAusente.length) {
+    const amostra = ncmAusente.slice(0, 5).map(m => `${m.codigo} (${m.grupo})`).join(', ');
+    addPend('ALERTA', 'Classificação Fiscal (NCM)',
+      `${ncmAusente.length} item(ns) sem NCM: ${amostra}${ncmAusente.length > 5 ? '…' : ''}`,
+      'Defina uma regra permanente em Cadastros do sistema → NCM e CFOP. Somente os itens sem código ficam retidos.',
+      ['produtos']);
   }
+  if (ncmSugerido.length) addPend('ALERTA', 'Classificação Fiscal (NCM)',
+    `${ncmSugerido.length} código(s) NCM sugeridos, não revisados`,
+    'Confira em Cadastros do sistema → NCM e CFOP antes de uso fiscal. O cadastro do catálogo pode continuar.',
+    ['produtos']);
 
   // Checa fornecedores usados nas despesas da obra sem CNPJ/CPF
   const fornMapByName = new Map();
@@ -1324,6 +1323,8 @@ export function analisarProntidaoObra(ctx) {
       fornecedoresNaObra: fornUsados.length,
       fornecedoresSemCnpj: fornSemDoc.length,
       itensSemNcmConfirmado: itensSemNcm.length,
+      itensNcmAusente: ncmAusente.length,
+      itensNcmSugerido: ncmSugerido.length,
       pendenciasCriticas: pendencias.filter(p => p.severidade === 'CRITICA').length,
       alertas: pendencias.filter(p => p.severidade === 'ALERTA').length,
     },
@@ -1737,7 +1738,7 @@ export function montarLinhasOmie(tipoId, ctx) {
         compraFiscal: item.compraFiscal,
         codigo: cod,
         descricao: String(item.descricao || cod).slice(0, 120),
-        ncm: item.ncm_confirmado ? item.ncm : '',
+        ncm: item.ncm || '',
         unidade: item.unidade || unidadePadrao,
         local_estoque: localEstoque,
         tipo_bloco_k: item.grupo === 'Esquadria' ? '04 - Produto Acabado' : '01 - Matéria Prima',
@@ -2421,7 +2422,7 @@ export function gerarPlanilhaApoioObraCompras(ctx = {}) {
       qtd > 0 ? arredondar2(instTot / qtd) : 0,
       instTot,
       tot,
-      matRef?.ncm_confirmado ? matRef.ncm : '',
+      matRef?.ncm || '',
       matRef?.ncm_status || 'Sem NCM confirmado',
     ]);
   }
@@ -2563,7 +2564,7 @@ export function gerarPlanilhaApoioObraCompras(ctx = {}) {
               Number(m.qtd_recebida || 0),
               m.saldo_pendente_compra !== null ? Number(m.saldo_pendente_compra) : '',
               m.status_compra || '',
-              m.ncm_confirmado ? m.ncm : '', m.ncm_status,
+              m.ncm || '', m.ncm_status,
             ])
           : [['', 'Nenhum perfil de alumínio previsto na obra', '', '', 0, 0, '', '', 0, '', '', '', '']],
         ['texto', 'texto', 'texto', 'texto', 'numero', 'numero', 'texto', 'texto', 'numero', 'texto', 'texto', 'texto', 'texto']
@@ -2578,7 +2579,7 @@ export function gerarPlanilhaApoioObraCompras(ctx = {}) {
               m.codigo, m.descricao, m.acabamento, m.fabricante, m.unidade,
               Number(m.quantidade || 0), Number(m.qtd_recebida || 0),
               m.saldo_pendente_compra !== null ? Number(m.saldo_pendente_compra) : Number(m.quantidade || 0),
-              m.ncm_confirmado ? m.ncm : '', m.ncm_status,
+              m.ncm || '', m.ncm_status,
             ])
           : [['', 'Nenhum acessório previsto na obra', '', '', '', 0, 0, 0, '', '']],
         ['texto', 'texto', 'texto', 'texto', 'texto', 'numero', 'numero', 'numero', 'texto', 'texto']
@@ -2597,7 +2598,7 @@ export function gerarPlanilhaApoioObraCompras(ctx = {}) {
               m.grupo === 'Perfil de Alumínio' ? `${m.cortes_previstos || 0} cortes · ${m.barras_detalhe || 'sem otimização de barras'}` : '',
               Number(m.qtd_recebida || 0),
               m.saldo_pendente_compra !== null ? Number(m.saldo_pendente_compra) : 'Definir plano de barras',
-              m.ncm_confirmado ? m.ncm : '', m.ncm_status,
+              m.ncm || '', m.ncm_status,
               'Necessidade de compra/suprimento (NÃO é Conta a Pagar)',
             ])
           : [['', '', 'Nenhuma necessidade de material pendente', '', '', '', '', '', 0, '', '', '', '']],
@@ -2918,7 +2919,7 @@ export async function gerarPacoteZipObraOmie(ctx = {}, templatesPorTipo = {}) {
   guiaLinhas.push('- Necessidades de perfis, acessorios, vidros, outros insumos e tetos orcamentarios por categoria seguem em 10_EWGEST_Necessidades_Materiais_e_Compras (abas Tetos_Orcamentarios_Obra e Vidros_e_Outros_Insumos) e NUNCA sao convertidas em receitas faturaveis, Pedidos de Compra ou Contas a Pagar automaticamente.');
   guiaLinhas.push('- LIMITACAO OFICIAL OMIE: o OMIE nao possui planilha oficial para importar tetos orcamentarios por categoria de obra; use a aba Tetos_Orcamentarios_Obra como referencia de controle orcamentario por projeto.');
   guiaLinhas.push('- Omie_Produtos_v1_9_9.xlsx: confira NCM em Produtos e CFOP de entrada em Fornecedores antes de importar.');
-  guiaLinhas.push('- Itens sem NCM fiscal confirmado estao sinalizados como "Sem NCM confirmado" e devem ser conferidos antes da emissao fiscal (ou preenchidos opcionalmente na sessao com NCM de 8 digitos validado pelo contador).');
+  guiaLinhas.push('- NCMs sugeridos sao preenchidos e sinalizados como nao revisados. A contabilidade deve validar antes de uso fiscal. Ajuste as regras permanentes em Cadastros do sistema.');
 
   entries.set('00_LEIA_ME_ORDEM_IMPORTACAO.txt', guiaLinhas.join('\n'));
   const zipBlob = zipEntries(entries);
@@ -2933,7 +2934,7 @@ export async function gerarPacoteZipObraOmie(ctx = {}, templatesPorTipo = {}) {
 
 
 // Parâmetros técnicos versionados no namespace de equivalências por empresa.
-// As sugestões ficam no formulário até revisão expressa pela contabilidade.
+// As sugestões preenchem o catálogo sem substituir regras revisadas da empresa.
 export const familiasFiscais = [
   ['portas','Portas e janelas de alumínio, marcos e soleiras','76101000'],
   ['ocos','Perfis ocos de liga de alumínio','76042100'],
@@ -2941,6 +2942,9 @@ export const familiasFiscais = [
   ['ferragens','Ferragens de metal comum para construções (outras)','83024100'],
   ['temperado','Vidro de segurança temperado, não veicular','70071900'],
   ['laminado','Vidro de segurança laminado, não veicular','70072900'],
+  ['grupo_esquadrias','Esquadrias · regra geral da empresa',''],
+  ['grupo_perfis','Perfis de alumínio · regra geral da empresa',''],
+  ['grupo_acessorios','Acessórios · regra geral da empresa',''],
 ];
 export const prefixoFiscal = '@FISCAL1:';
 export function regrasFiscais(eqs = []) {
@@ -2976,13 +2980,27 @@ export function aplicarFiscal(itens, ctx) {
     const cod = String(item.codigo_omie || item.codigo).trim().toUpperCase();
     const regra = regras.get('P:'+cod);
     const familia = familiaFiscal(item);
-    const padrao = regras.get('F:'+familia);
+    const grupo = ({'Esquadria':'grupo_esquadrias','Perfil de Alumínio':'grupo_perfis','Acessório':'grupo_acessorios'})[item.grupo];
+    const padrao = regras.get('F:'+familia) || regras.get('F:'+grupo);
+    const cfop = regra?.cfop || padrao?.cfop || '';
+    // O CFOP parametrizado pode ser consultado sem vínculo. Só enviamos vínculo com fornecedor real.
+    if (/^[123]\d{3}$/.test(cfop)) item.cfop_entrada = cfop;
     if (regra || (padrao && item.ncm_status !== 'Confirmado')) {
       item.ncm = (regra || padrao).ncm;
       item.ncm_confirmado = true;
       item.ncm_status = 'Revisado • ' + (regra ? 'produto' : 'família');
     }
-    if (!item.ncm_confirmado && familia) item.ncm_status = 'Revisar NCM ' + familiasFiscais.find(f=>f[0]===familia)[2] + ' (pendente de validação fiscal)';
+    if (!item.ncm_confirmado) {
+      // Só no aplicativo de teste preenche classificações amplas quando não há informação técnica suficiente.
+      const ncmFamilia = familiasFiscais.find(f=>f[0]===familia)?.[2];
+      const ncmTeste = ctx.homologacaoFiscal ? ({'Esquadria':'76101000','Perfil de Alumínio':'76042100','Acessório':'83024100'})[item.grupo] : '';
+      const ncm = ncmFamilia || ncmTeste;
+      if (ncm) {
+        item.ncm = ncm;
+        item.ncm_sugerido = true;
+        item.ncm_status = 'Revisar NCM ' + ncm + ' (pendente de validação fiscal' + (!ncmFamilia ? ' · somente teste' : '') + ')';
+      }
+    }
     if (!regra?.forn || !regra.ref || !/^[123]\d{3}$/.test(regra.cfop)) continue;
     const f = ctx.fornecedores?.find(x => x.id === regra.forn && x.ativo !== false);
     if (f?.nome) item.compraFiscal = {nome:f.nome,ref:regra.ref,cfop:regra.cfop};

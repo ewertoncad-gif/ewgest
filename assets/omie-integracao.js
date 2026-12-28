@@ -46,55 +46,69 @@
       if (!Array.isArray(data?.equivalencias)) throw Error('Não foi possível consultar os parâmetros fiscais.');
       let mapa = core.regrasFiscais(data.equivalencias);
       const familias = core.familiasFiscais;
-      corpo.innerHTML = `<p class="muted">${esc(currentCompany.nome)} · A regra do código Omie tem prioridade sobre a família. Só regras revisadas serão aplicadas.</p>
+      const produtosObra = new Map();
+      function atualizarProdutos() {
+        produtosObra.clear();
+        if (state.companyId !== empresa || !state.obraData) return;
+        for (const m of core.montarMateriaisNecessariosObra({...contextoAtual(), equivalencias: data.equivalencias})) {
+          const id = 'P:'+String(m.codigo_omie || m.codigo || '').trim().toUpperCase();
+          if (id !== 'P:' && !produtosObra.has(id)) produtosObra.set(id, m);
+        }
+      }
+      atualizarProdutos();
+      corpo.innerHTML = `<p class="muted">${esc(currentCompany.nome)} · Regras revisadas têm prioridade sobre sugestões automáticas e valem para as próximas integrações.</p>
         <form class="cadastrosNovoForm">
         <label>Aplicar a<select name="grupo"><option value="">Produto específico</option>${familias.map(([id,n])=>'<option value="'+id+'">'+esc(n)+'</option>').join('')}</select></label>
         <label>Código do produto no Omie<input name="codigo" maxlength="60" required placeholder="Mesmo código da coluna C"></label>
         <label>NCM<input name="ncm" inputmode="numeric" maxlength="10" required placeholder="8 dígitos"></label>
-        <fieldset style="width:100%;border:1px solid #d4dee7;border-radius:8px"><legend>Compra · opcional, por produto</legend>
+        <fieldset style="width:100%;border:1px solid #d4dee7;border-radius:8px"><legend>CFOP de entrada · opcional</legend>
         <label>Fornecedor<select name="forn"><option value="">Sem vínculo de compra</option>${(fornecedores||[]).filter(x=>x.ativo!==false).map(x=>'<option value="'+esc(x.id)+'">'+esc(x.nome)+'</option>').join('')}</select></label>
         <label>Código no fornecedor<input name="ref" maxlength="60"></label>
         <label>Operação<select name="op"><option value="">Informar CFOP manualmente</option>
         <option value="1101">Industrialização · mesma UF</option><option value="2101">Industrialização · outra UF</option>
         <option value="1102">Revenda · mesma UF</option><option value="2102">Revenda · outra UF</option></select></label>
         <label>CFOP de entrada<input name="cfop" maxlength="5" inputmode="numeric"></label>
-        <p class="muted">Sugestões para compras comuns sem substituição tributária. Confira a operação e a UF do fornecedor.</p></fieldset>
+        <p class="muted">Selecione a operação e a UF para preencher o CFOP automaticamente. A regra pode ser salva sem fornecedor; o vínculo de compra exige fornecedor e referência reais.</p></fieldset>
         <label style="flex-basis:100%"><input type="checkbox" style="width:auto" name="revisado" required> Revisei a classificação e a operação fiscal.</label>
         <button class="btn primary" type="submit">Salvar regra</button>
         <button class="btn secondary" type="button" name="inativar" hidden>Desativar regra</button></form>
-        <p role="status"></p><div class="cadastrosList"></div>`;
+        <p role="status"></p><label>Buscar produto ou família<input type="search" name="buscaFiscal" placeholder="Código, descrição ou NCM"></label><div class="cadastrosList"></div>`;
       const form = corpo.querySelector('form'), f = form.elements, aviso = corpo.querySelector('[role=status]');
       const chave = () => f.grupo.value ? 'F:'+f.grupo.value : 'P:'+f.codigo.value.trim().toUpperCase();
       let chaveCarregada = '';
       function selecionar(origem = 'troca') {
-        const id = chave(), r = mapa.get(id), fam = familias.find(a=>a[0]===f.grupo.value);
+        const id = chave(), r = mapa.get(id), fam = familias.find(a=>a[0]===f.grupo.value), mat = produtosObra.get(id);
         f.codigo.disabled = !!fam;
-        form.querySelector('fieldset').hidden = !!fam;
-        if (origem !== 'codigo' || r || chaveCarregada) {
-          f.ncm.value = r?.ncm || fam?.[2] || '';
-          f.forn.value = r?.forn || ''; f.ref.value = r?.ref || ''; f.cfop.value = r?.cfop || '';
-          f.op.value = ['1101','2101','1102','2102'].includes(r?.cfop) ? r.cfop : '';
+        f.forn.disabled = !!fam; f.ref.disabled = !!fam;
+        f.forn.closest('label').hidden = !!fam; f.ref.closest('label').hidden = !!fam;
+        if (origem !== 'codigo' || r || mat || chaveCarregada) {
+          f.ncm.value = r?.ncm || fam?.[2] || mat?.ncm || '';
+          f.forn.value = r?.forn || ''; f.ref.value = r?.ref || ''; f.cfop.value = r?.cfop || mat?.cfop_entrada || '';
+          f.op.value = ['1101','2101','1102','2102'].includes(f.cfop.value) ? f.cfop.value : '';
         }
-        chaveCarregada = r ? id : (fam ? 'F:'+fam[0] : '');
+        chaveCarregada = (r || mat || fam) ? id : '';
         f.revisado.checked = false;
         f.inativar.hidden = !r;
-        aviso.textContent = r ? 'Regra revisada. Confira antes de alterar.' : fam ? 'Sugestão pendente de validação fiscal.' : '';
+        aviso.textContent = r ? 'Regra revisada. Confira antes de alterar.' : (fam || mat?.ncm_sugerido) ? 'NCM/CFOP não revisado · pendente de validação fiscal.' : '';
       }
       function listar() {
         const lista = corpo.querySelector('.cadastrosList');
         lista.replaceChildren();
-        const ids = new Set([...familias.map(([id])=>'F:'+id),...mapa.keys()]);
+        const ids = new Set([...familias.map(([id])=>'F:'+id),...mapa.keys(),...produtosObra.keys()]);
+        const busca = core.normalizarTexto(corpo.querySelector('[name=buscaFiscal]').value);
         for (const id of ids) {
-          const fam = familias.find(a=>'F:'+a[0]===id), r = mapa.get(id);
+          const fam = familias.find(a=>'F:'+a[0]===id), r = mapa.get(id), mat = produtosObra.get(id);
           const btn = document.createElement('button');
           btn.type='button'; btn.className='btn secondary';
           btn.style.cssText='width:100%;margin-bottom:5px;text-align:left;white-space:normal';
-          btn.textContent = [fam?.[1] || id.slice(2),r?.ncm || fam?.[2],r?.cfop,r?'Revisado':'Sugestão · pendente de validação fiscal'].filter(Boolean).join(' · ');
+          btn.textContent = [fam?.[1] || id.slice(2),mat?.descricao,r?.ncm || fam?.[2] || mat?.ncm,r?.cfop || mat?.cfop_entrada,r?'Revisado':(mat?.ncm_confirmado?'NCM cadastrado':'Não revisado · pendente de validação fiscal')].filter(Boolean).join(' · ');
+          if (busca && !core.normalizarTexto(btn.textContent).includes(busca)) continue;
           btn.onclick = () => {f.grupo.value=fam?.[0]||''; f.codigo.value=fam?'':id.slice(2); selecionar('lista'); f.ncm.focus();};
           lista.append(btn);
         }
       }
       listar();
+      corpo.querySelector('[name=buscaFiscal]').oninput = listar;
       if (!podeConfigurar()) {form.hidden=true;aviso.textContent='Somente consulta. Edição requer permissão de configuração Omie.';return;}
       f.grupo.onchange=()=>selecionar('grupo'); f.codigo.oninput=()=>selecionar('codigo');
       f.op.onchange=()=>{if(f.op.value) f.cfop.value=f.op.value;};
@@ -106,9 +120,11 @@
         const regra={ativo};
         if (ativo) {
           if (!f.revisado.checked || id==='P:' || !/^[0-9]{8}$/.test(ncm) || /^0+$/.test(ncm)) {aviso.textContent='Confira o código e o NCM de oito dígitos.';return;}
-          if (!f.grupo.value && (f.forn.value || f.ref.value.trim() || cfop)) {
-            if (!f.forn.value || !f.ref.value.trim() || !/^[123]\d{3}$/.test(cfop)) {aviso.textContent='Para compra, informe fornecedor, código no fornecedor e CFOP de entrada de quatro dígitos.';return;}
-            Object.assign(regra,{forn:f.forn.value,ref:f.ref.value.trim(),cfop});
+          if (cfop && !/^[123]\d{3}$/.test(cfop)) {aviso.textContent='Confira o CFOP de entrada de quatro dígitos.';return;}
+          if (cfop) regra.cfop = cfop;
+          if (!f.grupo.value && (f.forn.value || f.ref.value.trim())) {
+            if (!f.forn.value || !f.ref.value.trim() || !cfop) {aviso.textContent='Para vínculo de compra, informe fornecedor, código no fornecedor e CFOP de entrada.';return;}
+            Object.assign(regra,{forn:f.forn.value,ref:f.ref.value.trim()});
           }
         } else if (!mapa.has(id) || !confirm('Desativar esta regra para as próximas exportações?')) return;
         busy=true; aviso.textContent='Salvando…';
@@ -121,6 +137,7 @@
           if (!atual()) return;
           if(!res?.equivalencias?.some(e=>e.chave_ewgest===eq.chave_ewgest && e.observacao===eq.observacao && e.ncm===eq.ncm)) throw Error('O servidor não confirmou a gravação.');
           mapa=core.regrasFiscais(res.equivalencias);
+          data.equivalencias=res.equivalencias; atualizarProdutos();
           if(state.companyId===empresa) { state.equivalencias=res.equivalencias; recalcularAnalise(); render(); }
           listar(); selecionar('salvar'); aviso.textContent=ativo?'Regra salva para as próximas exportações.':'Regra desativada.';
         } catch(err) {aviso.textContent=err.message;} finally {busy=false;}
@@ -131,11 +148,11 @@
   });
 
   const loadCore = () => {
-    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261228a');
+    if (!corePromise) corePromise = import('/assets/omie-xlsx.mjs?v=20261228b');
     return corePromise;
   };
   const loadApiCore = () => {
-    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261228a');
+    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261228b');
     return apiCorePromise;
   };
 
@@ -492,6 +509,7 @@
     }).filter(Boolean);
     return {
       empresaNome: currentCompany?.nome || '',
+      homologacaoFiscal: destinoAplicativoTesteOmie(),
       obra,
       configEmpresa: cfgEfetiva,
       obraDados: state.obraDados || {},
@@ -1174,9 +1192,11 @@
               </div>
               <div class="hint">
                 Perfis: <strong>${conf.perfisQtdTipos}</strong> · Acessórios: <strong>${conf.acessoriosQtdTipos}</strong> ·
-                Produtos prontos (NCM OK): <strong>${conf.itensComNcm}</strong>
-                ${conf.itensSemNcm ? ` · <strong style="color:#92400e">${conf.itensSemNcm} sem NCM confirmado</strong>` : ''}
-                ${conf.pendenciasCriticas ? ` · <strong style="color:#991b1b">${conf.pendenciasCriticas} pendência(s)</strong>` : ''}
+                NCM preenchido: <strong>${conf.itensNcmPreenchido}</strong> · Revisados: <strong>${conf.itensComNcm}</strong>
+                ${conf.itensNcmNaoRevisado ? ` · <span>${conf.itensNcmNaoRevisado} NCM não revisado(s)</span>` : ''}
+                ${conf.itensNcmAusente ? ` · <strong style="color:#92400e">${conf.itensNcmAusente} sem NCM</strong>` : ''}
+                ${podeConsultar() && temPermissao('cadastros.consultar') ? '<button type="button" id="omieRevisarFiscal" class="btn secondary" style="padding:4px 8px;font-size:12px">Revisar NCM e CFOP</button>' : ''}
+                ${state.tab === 'geracao' && state.diagnostico?.prontoPorTipo?.[state.tipoId]?.bloqueios ? ` · <strong style="color:#991b1b">${state.diagnostico.prontoPorTipo[state.tipoId].bloqueios} pendência(s) deste modelo</strong>` : ''}
               </div>
             </div>
           `;
@@ -1204,6 +1224,7 @@
       const fn = state.processo?.retryFn;
       if (typeof fn === 'function') void fn();
     });
+    el('omieRevisarFiscal')?.addEventListener('click', () => el('abrirFiscalOmie')?.click());
     el('omieObraSelect')?.addEventListener('change', e => {
       if (state.syncBusy) return;
       state.obraId = e.target.value;
@@ -1355,7 +1376,7 @@
           </div>
           <details class="omieDisclosure" id="omieNcmSessaoBox" style="margin-top:10px" ${(od.ncm_esquadrias_sessao || od.ncm_perfis_sessao || od.ncm_acessorios_sessao) ? 'open' : ''}>
             <summary>Classificação fiscal complementar (NCM — opcional, somente nesta sessão)</summary>
-            <p class="hint" style="margin:6px 0 8px">O EWGEST não inventa NCM genérico. Se desejar habilitar a exportação/envio imediato de produtos sem NCM cadastrado, informe o código de 8 dígitos validado pela contabilidade (mantido apenas em memória).</p>
+            <p class="hint" style="margin:6px 0 8px">As sugestões automáticas e regras permanentes já são aplicadas. Prefira revisar em Cadastros do sistema → NCM e CFOP. Os campos abaixo são opcionais, para códigos validados exclusivamente nesta sessão.</p>
             <div class="omieGrid2">
               <div>
                 <label>NCM Esquadrias (8 dígitos)</label>
@@ -1370,7 +1391,7 @@
                 <input name="ncm_acessorios_sessao" inputmode="numeric" maxlength="8" pattern="[0-9]{8}" value="${esc(od.ncm_acessorios_sessao || '')}" placeholder="Validar com contador (ex.: 8 dígitos)">
               </div>
             </div>
-            ${destinoAplicativoTesteOmie() ? `<div class="omieActions" style="margin-top:8px"><button type="button" id="omieBtnNcmHomolog" class="btn secondary">Preencher NCMs fictícios — exclusivo Aplicativo Teste OMIE (76101000 / 76042100 / 83024100 · pendentes de validação fiscal)</button></div>` : ''}
+            ${destinoAplicativoTesteOmie() ? `<div class="omieActions" style="margin-top:8px"><button type="button" id="omieBtnNcmHomolog" class="btn secondary">Conferir NCMs automáticos de teste</button></div>` : ''}
           </details>
           <div class="omieActions">
             <button type="submit" class="btn secondary">Conferir e seguir para próxima etapa</button>
@@ -1390,7 +1411,8 @@
           const qtdEsq = pacote.materiais.filter(m => m.grupo === 'Esquadria').length;
           const qtdPerf = pacote.materiais.filter(m => m.grupo === 'Perfil de Alumínio').length;
           const qtdAces = pacote.materiais.filter(m => m.grupo === 'Acessório').length;
-          const semNcm = pacote.diagnostico?.resumo?.itensSemNcmConfirmado || 0;
+          const semNcm = pacote.diagnostico?.resumo?.itensNcmAusente || 0;
+          const sugeridos = pacote.diagnostico?.resumo?.itensNcmSugerido || 0;
           return `
             <div class="omieActions" style="margin:10px 0 12px;align-items:center">
               <button type="button" class="btn primary" id="omieBtnBaixarPacoteZip" ${(!podeExp || !aplicaveis.length) ? 'disabled' : ''}>
@@ -1398,7 +1420,8 @@
               </button>
               <span class="hint">
                 <strong>${qtdEsq}</strong> esquadria(s) · <strong>${qtdPerf}</strong> perfil(is) · <strong>${qtdAces}</strong> acessório(s)
-                ${semNcm ? ` · <strong style="color:#92400e">${semNcm} item(ns) sem NCM confirmado</strong>` : ''}
+                ${semNcm ? ` · <strong style="color:#92400e">${semNcm} item(ns) sem NCM</strong>` : ''}
+                ${sugeridos ? ` · ${sugeridos} NCM não revisado(s)` : ''}
               </span>
             </div>
             <div class="omiePreviewWrap">
@@ -1860,10 +1883,10 @@
       });
 
       if (!lote.prontos.length) throw Error(extra.modoPendencias
-        ? 'Nenhuma pendência elegível com NCM confirmado. Revise o cadastro fiscal ou as pendências.'
+        ? 'Nenhuma pendência elegível com NCM preenchido. Revise o cadastro fiscal ou as pendências.'
         : (somente
-          ? 'Nenhum dos retidos possui NCM confirmado ainda. Corrija o cadastro fiscal (NCM/CFOP) e tente novamente.'
-          : 'Nenhum produto com NCM confirmado. Confirme o cadastro fiscal antes de enviar.'));
+          ? 'Nenhum dos retidos possui NCM preenchido ainda. Corrija o cadastro fiscal (NCM/CFOP) e tente novamente.'
+          : 'Nenhum produto com NCM preenchido. Cadastre uma regra fiscal para enviar.'));
 
       let vinculosConfirmados = 0;
       const resultadosTodos = jaConfirmadosNoEscopo.map(p => {
@@ -2091,7 +2114,7 @@
       const p = core.buildPayloadPedidoVendaOmie(ctx,vinc('cliente'),vinc('projeto'),null);
       const lote = core.prepararLoteProdutosObraOmie(ctx, []);
       const prontos = new Set(lote.prontos.map(x=>x.payload.param.codigo));
-      if (p.param.det.some(x=>!prontos.has(x.produto.codigo))) throw Error('Há esquadrias do pedido sem NCM confirmado. Não foi enviado.');
+      if (p.param.det.some(x=>!prontos.has(x.produto.codigo))) throw Error('Há esquadrias do pedido sem NCM preenchido. Não foi enviado.');
       res = await enviar({call:p.call,payload:p.param});
       if (!Number(res.omie_codigo_pedido)) throw Error('O OMIE não retornou um identificador de pedido.');
     } else if (acao === 'enviar_ordem_servico') {
@@ -2281,9 +2304,9 @@
         }
         const lote = state.apiCore.prepararLoteProdutosObraOmie(ctx,[]);
         retidos = lote.pendentesNcm.length;
-        if (!lote.prontos.length) pendencias.set('produtos',retidos ? retidos+' itens aguardam NCM confirmado.' : 'Sem produtos disponíveis.');
+        if (!lote.prontos.length) pendencias.set('produtos',retidos ? retidos+' itens aguardam preenchimento do NCM.' : 'Sem produtos disponíveis.');
         if (!lote.prontos.some(p=>p.item.grupo==='Esquadria') || lote.pendentesNcm.some(p=>p.grupo==='Esquadria')) {
-          pendencias.set('pedido_venda','Aguardando esquadrias com NCM confirmado.');
+          pendencias.set('pedido_venda','Aguardando esquadrias com NCM preenchido.');
         }
         if (pendencias.has('pedido_venda') && pendencias.has('ordem_servico') &&
             !state.apiEstado.vinculos.some(v=>v.ewgest_id===obra && ['ordem_servico','pedido_venda'].includes(v.entidade) && Number(v.omie_id)>0)) {
@@ -2294,7 +2317,7 @@
     const etapasDef = [
       { id: 'cliente', label: '1. Cliente e Fornecedores (/geral/clientes/)', acao: 'cadastrar_cliente_obra' },
       { id: 'projeto', label: '2. Obra como Projeto (/geral/projetos/)', acao: 'cadastrar_obra_projeto' },
-      { id: 'produtos', label: '3. Produtos com NCM confirmado (/geral/produtos/)', acao: 'cadastrar_produtos_obra' },
+      { id: 'produtos', label: '3. Cadastro de produtos (/geral/produtos/)', acao: 'cadastrar_produtos_obra' },
       { id: 'pedido_venda', label: '4. Pedido de Venda — Fabricação NF-e (/produtos/pedido/)', acao: 'enviar_pedido_venda' },
       { id: 'ordem_servico', label: '5. Ordem de Serviço — Instalação NFS-e (/servicos/os/)', acao: 'enviar_ordem_servico' },
       { id: 'retorno', label: '6. Retorno OMIE → EWGEST (Compras, Faturamentos e Divergências)', acao: 'consultar_situacao_faturamentos' },
@@ -2635,13 +2658,9 @@
 
     el('omieBtnNcmHomolog')?.addEventListener('click', () => {
       if (!destinoAplicativoTesteOmie()) return;
-      atualizarDadosSessaoEmMemoria({
-        ncm_esquadrias_sessao: '76101000',
-        ncm_perfis_sessao: '76042100',
-        ncm_acessorios_sessao: '83024100',
-      });
+      recalcularAnalise();
       render();
-      setFeedback('NCMs fictícios aplicados apenas em memória para o Aplicativo Teste do OMIE (Esquadrias 76101000, Perfis 76042100, Acessórios 83024100 — pendentes de validação fiscal para produção).');
+      setFeedback('NCMs de teste preenchidos automaticamente, sinalizados como não revisados.');
     });
 
     el('omieExportManualForm')?.addEventListener('submit', e => {

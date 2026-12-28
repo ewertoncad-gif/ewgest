@@ -14,7 +14,7 @@ import {
   montarMateriaisNecessariosObra,
   normalizarDocumento,
   normalizarTexto,
-} from './omie-xlsx.mjs?v=20261223a';
+} from './omie-xlsx.mjs?v=20261228b';
 
 export const OMIE_API_BASE = 'https://app.omie.com.br/api/v1';
 
@@ -805,13 +805,16 @@ export function resumirConferenciaObraOmie(ctx = {}) {
     totalContratado: arredondar2(totalFab + totalInst),
     itensComNcm: itensComNcm.length,
     itensSemNcm: itensSemNcm.length,
+    itensNcmPreenchido: materiais.filter(m => m.ncm).length,
+    itensNcmNaoRevisado: materiais.filter(m => m.ncm_sugerido).length,
+    itensNcmAusente: materiais.filter(m => !m.ncm).length,
     pendenciasCriticas: diag.resumo.pendenciasCriticas,
     alertas: diag.resumo.alertas,
     registrosEnvioApi: {
       cliente: identificarClienteObra(obra, obraDados) ? 1 : 0,
       projeto: obra.id ? 1 : 0,
-      produtosProntos: itensComNcm.length,
-      produtosRetidosNcm: itensSemNcm.length,
+      produtosProntos: materiais.filter(m => m.ncm_confirmado || m.ncm_sugerido).length,
+      produtosRetidosNcm: materiais.filter(m => !m.ncm_confirmado && !m.ncm_sugerido).length,
       itensPedidoVenda: linhasPv.length,
       itensOrdemServico: linhasOs.length,
     },
@@ -820,8 +823,8 @@ export function resumirConferenciaObraOmie(ctx = {}) {
 
 /**
  * Separa esquadrias, perfis e acessórios da obra em:
- * - `prontos`: itens com NCM fiscal confirmado (8 dígitos) prontos para /geral/produtos/
- * - `pendentesNcm`: itens sem NCM confirmado (retidos sem classificação genérica indevida)
+ * - `prontos`: itens com NCM preenchido, revisado ou sugerido, para cadastro de produtos
+ * - `pendentesNcm`: itens sem código NCM, retidos quando não há sugestão técnica
  */
 export function prepararLoteProdutosObraOmie(ctx = {}, vinculos = []) {
   const materiais = montarMateriaisNecessariosObra(ctx);
@@ -832,8 +835,8 @@ export function prepararLoteProdutosObraOmie(ctx = {}, vinculos = []) {
     const cod = String(item.codigo_omie || item.codigo || '').trim();
     if (!cod || vistos.has(cod)) continue;
     vistos.add(cod);
-    if (!item.ncm_confirmado) {
-      pendentesNcm.push({ codigo: cod, grupo: item.grupo, descricao: item.descricao, motivo: 'Sem NCM fiscal confirmado (8 dígitos)' });
+    if (!item.ncm_confirmado && !item.ncm_sugerido) {
+      pendentesNcm.push({ codigo: cod, grupo: item.grupo, descricao: item.descricao, motivo: 'Sem NCM preenchido (8 dígitos)' });
       continue;
     }
     const codInt = codigoIntegracao('produto', cod);
@@ -964,9 +967,9 @@ export function buildPayloadProdutoOmie(item = {}, configEmpresa = {}, vinculoEx
   };
   if (vinculoExistente?.omie_id) {
     param.codigo_produto = Number(vinculoExistente.omie_id);
-    return { endpoint: OMIE_ENDPOINTS.produtos, call: 'AlterarProduto', param, ncm_confirmado: true };
+    return { endpoint: OMIE_ENDPOINTS.produtos, call: 'AlterarProduto', param, ncm_confirmado: !item.ncm_sugerido };
   }
-  return { endpoint: OMIE_ENDPOINTS.produtos, call: 'IncluirProduto', param, ncm_confirmado: true };
+  return { endpoint: OMIE_ENDPOINTS.produtos, call: 'IncluirProduto', param, ncm_confirmado: !item.ncm_sugerido };
 }
 
 /**

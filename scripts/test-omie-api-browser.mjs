@@ -177,7 +177,7 @@ try {
 
   await page.waitForSelector('#omieObraSelect');
   // Conferir que salvar nova regra com a tela OMIE aberta atualiza imediatamente os contadores na tela
-  assert.ok((await page.innerText('#omieConferenciaObraCard')).includes('Produtos prontos (NCM OK): 1'), 'Deve refletir NCM revisado no card de conferência');
+  assert.ok((await page.innerText('#omieConferenciaObraCard')).includes('Revisados: 1'), 'Deve refletir NCM revisado no card de conferência');
 
   // 1. Preencher CNPJ do cliente na aba Dados da obra (somente memória da sessão)
   assert.equal(await page.locator('.omieMainTabs button').count(), 2);
