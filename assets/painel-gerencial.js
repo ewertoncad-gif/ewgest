@@ -19,12 +19,12 @@ function integer(v){
 function calc(faturas,despesas,notas,obras,inicio,fim){
  const dentro=d=>typeof d==='string'&&d.slice(0,10)>=inicio&&d.slice(0,10)<=fim;
  const grupos=new Map(),meses=new Map();
- const nomes=new Map(obras.map(w=>[w.id,w.nome+(w.codigo?' · '+w.codigo:'')]));
+ const nomes=new Map(obras.map(w=>[w.id,w.nome+(w.codigo?' · '+w.codigo:'')+(w.arquivada_em?' [Arquivada]':'')]));
  const grupo=id=>{if(!grupos.has(id))grupos.set(id,{nome:nomes.get(id)||'Obra histórica ou indisponível',fab:0,inst:0,despesas:0});return grupos.get(id);};
  const mes=d=>{const k=d.slice(0,7);if(!meses.has(k))meses.set(k,{mes:k,faturado:0,comprasObras:0,comprasEmpresa:0});return meses.get(k);};
  let fab=0,inst=0,desp=0,empresa=0,pendentes=0,docs=0;
  for(const f of faturas){
-  if(f.status!=='emitido'||!dentro(f.data_faturamento))continue;
+  if(f.status!=='emitido'||f.cancelado_em||!dentro(f.data_faturamento))continue;
   const v=cents(f.valor_total),g=grupo(f.obra_id);
   if(f.categoria==='fabricacao'){fab+=v;g.fab+=v;}
   else if(f.categoria==='instalacao'){inst+=v;g.inst+=v;}
@@ -251,10 +251,10 @@ async function abrir(){
  try{
   await ensureSession();if(!valid())return;
   const [f,d,c,o,estoque,resultados]=await Promise.all([
-   pages('ew_obra_faturamentos',{...filter('data_faturamento'),select:'id,obra_id,categoria,data_faturamento,valor_total,status'},valid),
+   pages('ew_obra_faturamentos',{...filter('data_faturamento'),select:'id,obra_id,categoria,data_faturamento,valor_total,status,cancelado_em'},valid),
    pages('ew_obra_despesas',{...filter('data_documento'),select:'id,obra_id,data_documento,valor,status'},valid),
    pages('ew_compras_notas_empresa',{...filter('data_documento'),select:'id,data_documento,valor_centavos,status'},valid),
-   pages('obras',{empresa_id:'eq.'+id,select:'id,nome,codigo'},valid),
+   pages('obras',{empresa_id:'eq.'+id,select:'id,nome,codigo,arquivada_em'},valid),
    carregarEstoque(valid),carregarResultados(valid,ini,end)
   ]);
   if(!valid())return;
