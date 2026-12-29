@@ -85,6 +85,28 @@
 .omieSpinner{width:16px;height:16px;border-radius:50%;border:2px solid #93c5fd;border-top-color:#16354c;animation:omieSpin .8s linear infinite;flex:0 0 auto}
 @keyframes omieSpin{to{transform:rotate(360deg)}}
 .omieConfirmBox{border:1px solid #9dd8b6;background:#ecfdf5;color:#065f46;border-radius:10px;padding:10px 12px;margin:10px 0;font-size:.9rem}
+.omieConnInline{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 12px;border-radius:10px;border:1px solid #dbe5ec;background:#f8fafc;margin-bottom:10px;font-size:.9rem}
+.omieResumoCards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:10px 0}
+.omieResumoCard{border:1px solid #dbe5ec;border-radius:10px;padding:10px 12px;background:#fff;min-width:0}
+.omieResumoCard small{display:block;font-size:.78rem;color:#475569}
+.omieResumoCard strong{display:block;font-size:1.3rem;margin-top:2px;color:#0f172a}
+.omieResumoCard.ok{border-color:#bbf7d0;background:#f0fdf4}
+.omieResumoCard.info{border-color:#bfdbfe;background:#eff6ff}
+.omieResumoCard.warn{border-color:#fde68a;background:#fffbeb}
+.omieResumoCard.muted{border-color:#e2e8f0;background:#f8fafc}
+.omieSelectList{display:grid;gap:8px;margin-top:10px}
+.omieSelectCard{display:flex;align-items:flex-start;gap:10px;padding:11px 12px;border:1px solid #d5e2eb;border-radius:10px;background:#fff;cursor:pointer;transition:border-color .15s,background .15s}
+.omieSelectCard.checked{border-color:#1571bb;background:#f0f7ff}
+.omieSelectCard input[type="checkbox"]{margin-top:3px;width:18px;height:18px;flex:0 0 auto;cursor:pointer}
+.omieSelectCardBody{min-width:0;flex:1}
+.omieSelectCardHead{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.omieConfList{display:grid;gap:8px;margin:10px 0}
+.omieConfRow{padding:10px 12px;border:1px solid #dbe5ec;border-radius:10px;background:#f8fafc;overflow-wrap:anywhere}
+.omieConfRow.warn{border-color:#f59e0b;background:#fffbeb}
+@media (max-width:640px){
+  .omieResumoCards{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
 
 /* Revisão fiscal: a lista da obra vem antes da edição de regras. */
 .omieFiscalModal{width:min(710px,94vw);max-width:94vw;max-height:88vh;border:0;border-radius:16px;color:inherit;padding:0 22px 22px;box-sizing:border-box;overflow:auto}

@@ -1362,4 +1362,36 @@ export function conciliarEstadoProdutosObra(ctx = {}, produtosVinculados = [], d
   };
 }
 
+/**
+ * Calcula contagens mutuamente exclusivas para o resumo da interface (sem duplicar nenhum item):
+ * confirmados + aindaNaoEnviados + pendentes + ignorados === total.
+ * Produtos já cadastrados no OMIE mas com vínculo Produto × Fornecedor pendente são contabilizados
+ * apenas em "pendentes" (com indicação auxiliar em `pendentesVinculoFornecedor`), evitando contagem dupla.
+ */
+export function resumirContagensProdutosSemDuplicar(estadoProd) {
+  if (!estadoProd) {
+    return { total: 0, confirmados: 0, aindaNaoEnviados: 0, pendentes: 0, ignorados: 0, pendentesVinculoFornecedor: 0 };
+  }
+  const norm = c => String(c || '').trim().toUpperCase();
+  const pendSet = new Set((estadoProd.pendentes || []).map(x => norm(x.codigo)).filter(Boolean));
+  const ignSet = new Set((estadoProd.ignorados || []).map(x => norm(x.codigo)).filter(Boolean));
+  const confirmados = (estadoProd.confirmados || []).filter(x => {
+    const k = norm(x.codigo);
+    return k && !pendSet.has(k) && !ignSet.has(k);
+  }).length;
+  const aindaNaoEnviados = (estadoProd.novosNaoEnviados || []).length;
+  const pendentes = (estadoProd.pendentes || []).length;
+  const ignorados = (estadoProd.ignorados || []).length;
+  const pendentesVinculoFornecedor = (estadoProd.pendentes || []).filter(x => x.vinculo_fornecedor_pendente === true).length;
+  return {
+    total: confirmados + aindaNaoEnviados + pendentes + ignorados,
+    confirmados,
+    aindaNaoEnviados,
+    pendentes,
+    ignorados,
+    pendentesVinculoFornecedor,
+  };
+}
+
+
 

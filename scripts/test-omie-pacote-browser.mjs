@@ -205,8 +205,12 @@ try {
   // 5. Verifica Card de Conferência Unificada e bloqueio de envio sem conexão real OMIE (sem simular resultados)
   assert.ok((await page.locator('#omieConferenciaObraCard').textContent())?.includes('24.400,00'), 'Card de conferência deve exibir total de fabricação (R$ 24.400,00)');
   await page.click('[data-omie-tab="api"]');
+  await page.waitForSelector('#omieConexaoResumoTopo');
+  assert.ok((await page.innerText('#omieConexaoResumoTopo')).includes('Não conectado ao OMIE'), 'Sem Edge Function conectada deve exibir Não conectado ao OMIE');
+  assert.equal(await page.locator('#omieBtnConferirEnvio').isDisabled(), true, 'Sem conexão real OMIE o botão Conferir envio deve ficar desabilitado');
+  await page.click('#omieConfigAvancadas > summary');
   await page.waitForSelector('#omieStatusConexao');
-  assert.ok((await page.innerText('#omieStatusConexao')).includes('Desconectado'), 'Sem Edge Function conectada deve exibir Desconectado');
+  assert.ok((await page.innerText('#omieStatusConexao')).includes('Desconectado'), 'Em Configurações avançadas deve exibir Desconectado');
   assert.equal(await page.locator('#omieBtnSyncObraCompleta').isDisabled(), true, 'Sem conexão real OMIE o botão de envio deve ficar desabilitado (não simular)');
 
   // 6. Mobile 375px sem erro JS

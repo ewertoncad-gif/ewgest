@@ -241,8 +241,10 @@ try {
   // Conferir que salvar nova regra com a tela OMIE aberta atualiza imediatamente os contadores na tela
   assert.ok((await page.innerText('#omieConferenciaObraCard')).includes('Revisados: 2'), 'Deve refletir NCM revisado no card de conferência');
 
-  // 1. Preencher CNPJ do cliente na aba Dados da obra (somente memória da sessão)
+  // 1. Validar exatamente 2 botões principais: Integrar com OMIE e Gerar planilha OMIE
   assert.equal(await page.locator('.omieMainTabs button').count(), 2);
+  const botoesPrincipais = (await page.locator('.omieMainTabs button').allInnerTexts()).map(t => t.trim());
+  assert.deepEqual(botoesPrincipais, ['Integrar com OMIE', 'Gerar planilha OMIE']);
   await page.click('#omieGeneralAdvanced > summary');
   await page.click('[data-omie-tab="cadastros"]');
   await page.fill('#omieObraDadosForm input[name="cliente_cnpj_cpf"]', '12.345.678/0001-99');
@@ -250,8 +252,18 @@ try {
   await page.click('#omieObraDadosForm button[type="submit"]');
   await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('somente na memória'));
 
-  // 2. Abrir aba API Direta OMIE e validar interface simplificada (sem modos/auth/secret_ref)
+  // 2. Abrir Integrar com OMIE e validar interface simplificada:
+  // - App Key, App Secret, Salvar conexão e Testar conexão ficam ocultos em Configurações avançadas
+  // - Retornos e histórico ficam na área secundária recolhida
+  // - Resumo de produtos sem duplicar contagens visível
   await page.click('[data-omie-tab="api"]');
+  assert.equal(await page.locator('#omieAppKeyInput').isVisible(), false, 'App Key deve ficar dentro de Configurações avançadas');
+  assert.equal(await page.locator('#omieBtnConsultarRetorno').isVisible(), false, 'Consulta de retornos deve ficar em área secundária');
+  assert.ok(await page.locator('#omieProdutosResumoCards').isVisible(), 'Resumo de produtos deve ficar visível');
+  assert.ok((await page.innerText('#omieConexaoResumoTopo')).includes('Conectado ao OMIE'), 'Deve indicar status simples Conectado ao OMIE');
+
+  // Abrir Configurações avançadas para validar conexão, testar e salvar novas credenciais
+  await page.click('#omieConfigAvancadas > summary');
   assert.equal(await page.locator('#omieConexaoForm select[name="modo_operacao"]').count(), 0, 'Não deve exibir select de modo de operação');
   assert.equal(await page.locator('#omieConexaoForm select[name="auth_tipo"]').count(), 0, 'Não deve exibir select de método de autenticação');
   assert.equal(await page.locator('#omieConexaoForm input[name="secret_ref"]').count(), 0, 'Não deve exibir campo secret_ref');
@@ -273,15 +285,24 @@ try {
   assert.equal(await page.inputValue('#omieAppKeyInput'), '', 'Campo App Key deve ser limpo após envio ao backend');
   assert.equal(await page.inputValue('#omieAppSecretInput'), '', 'Campo App Secret deve ser limpo após envio ao backend');
 
-  await page.click('#omieBtnCadProdutos');
+  // Fluxo guiado: selecionar itens -> Conferir envio -> Confirmar e enviar para o OMIE
+  await page.click('#omieBtnConferirEnvio');
+  await page.waitForSelector('#omieIntegracaoConferenciaPanel');
+  assert.ok((await page.innerText('#omieIntegracaoConferenciaPanel')).includes('Nenhuma nota fiscal será emitida'), 'Conferência deve orientar em linguagem simples');
+  await page.click('#omieBtnConfirmarEnvio');
   await page.waitForFunction(()=>document.getElementById('omieFeedback')?.textContent.includes('Produtos confirmados pelo OMIE: 4'));
-  // Operações individuais com respostas controladas
+
+  // Operações individuais dentro de Configurações avançadas
   await page.click('#omieApiAdvanced > summary');
   await page.waitForSelector('#omieBtnCadCliente');
   await page.click('#omieBtnCadCliente');
   await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('ID 9001'));
   await page.click('#omieBtnCadProjeto');
   await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('ID 7001'));
+
+  // Retornos e pedidos de compra na área secundária Retornos, faturamentos e histórico
+  await page.click('#omieApiDetails > summary');
+  await page.waitForSelector('#omieBtnImportarPC');
   await page.click('#omieBtnImportarPC');
   await page.waitForFunction(() => document.getElementById('omieFeedback')?.textContent?.includes('1 pedido(s) importado(s)'));
   await page.click('#omieBtnImportarPC');
@@ -305,7 +326,7 @@ try {
   await page.click('#omiePlanilhaComplementar > summary');
   assert.ok(await page.locator('#omieBtnBaixarComplementar').isVisible());
 
-  // 4. Verificar mobile 375px na aba API Direta
+  // 4. Verificar mobile 375px na aba Integrar com OMIE
   await page.click('[data-omie-tab="api"]');
   await page.setViewportSize({ width: 375, height: 812 });
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -319,11 +340,12 @@ try {
   });
   await page.waitForSelector('#omieObraSelect');
   await page.click('[data-omie-tab="api"]');
+  await page.click('#omieConfigAvancadas > summary');
   await page.waitForFunction(() => document.getElementById('omieBtnTestarConexao')?.disabled === true);
   assert.equal(await page.locator('#omieBtnSalvarConexao').isDisabled(), true, 'Usuário sem omie.configurar_credenciais não pode salvar conexão');
 
   assert.equal(pageErrors.length, 0, 'Zero pageerrors esperados: ' + pageErrors.join('; '));
-  console.log('OK: test-omie-api-browser validou interface simplificada OMIE (App Key/Secret, Salvar, Testar, Conectado), anti-duplicidade, proteção de segredos, permissões, preservação das planilhas e mobile 375px.');
+  console.log('OK: test-omie-api-browser validou interface simplificada OMIE (2 botões principais, seleção+conferência, resumo sem duplicar, Configurações avançadas, retornos/histórico secundários, permissões, planilhas e mobile 375px).');
 } finally {
   await browser.close();
 }

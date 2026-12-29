@@ -42,7 +42,7 @@
   }
   async function abrirRevisaoFiscal(evento) {
     const empresa = currentCompany?.id;
-    const modoObra = evento?.currentTarget?.id === 'omieRevisarFiscal';
+    const modoObra = ['omieRevisarFiscal', 'omieRevisarFiscalConf'].includes(evento?.currentTarget?.id);
     const obraSelecionada = modoObra ? state.obraId : null;
     const podeEditar = () => podeConfigurar();
     const dialog = el('fiscalOmie');
@@ -290,7 +290,7 @@
     return corePromise;
   };
   const loadApiCore = () => {
-    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261228b');
+    if (!apiCorePromise) apiCorePromise = import('/assets/omie-api-core.mjs?v=20261229c');
     return apiCorePromise;
   };
 
@@ -471,9 +471,12 @@
     obraId: '',
     tipoId: 'produtos',
     tab: null, // Nenhum fluxo aberto até uma escolha explícita.
+    configAvancadasOpen: false,
     apiAdvanced: false,
     apiDetails: false,
     spreadsheetAdvanced: false,
+    integracaoEtapa: 'selecao', // 'selecao' | 'conferencia'
+    selecaoEnvio: { produtos: true, cliente: false, projeto: false, pedido_venda: false, ordem_servico: false },
     backendDisponivel: false,
     edgeDisponivel: false,
     demoAutorizada: false,
@@ -852,26 +855,26 @@
         <div id="omieProdutosResultadoPanel" class="panel" style="margin-top:12px;border-left:4px solid #64748b">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
             <div>
-              <strong>Itens ignorados da obra (${ignorados.length})</strong>
-              <div class="hint">Os dados originais da obra permanecem intactos. Você pode recuperar qualquer item como pendente.</div>
+              <strong>Itens retirados da integração (${ignorados.length})</strong>
+              <div class="hint">Os dados originais da obra continuam intactos. Você pode voltar qualquer item para pendentes quando quiser.</div>
             </div>
             <div class="omieActions" style="margin:0">
-              ${ignorados.length ? `<button id="omieBtnRecuperarTodosIgnorados" type="button" class="btn secondary" ${!canSync || busy ? 'disabled' : ''}>Recuperar todos como pendentes</button>` : ''}
+              ${ignorados.length ? `<button id="omieBtnRecuperarTodosIgnorados" type="button" class="btn secondary" ${!canSync || busy ? 'disabled' : ''}>Voltar todos para pendentes</button>` : ''}
               <button id="omieBtnFecharPainelProdutos" type="button" class="btn secondary">Fechar</button>
             </div>
           </div>
           ${ignorados.length ? `
             <div style="margin:10px 0">
-              <input id="omieBuscaPendencias" type="search" value="${esc(state.filtroPendencias || '')}" placeholder="Pesquisar por código, descrição ou motivo…" style="width:100%;max-width:420px;box-sizing:border-box">
+              <input id="omieBuscaPendencias" type="search" value="${esc(state.filtroPendencias || '')}" placeholder="Pesquisar por código, nome ou motivo…" style="width:100%;max-width:420px;box-sizing:border-box">
             </div>
             ${[...gruposMap.entries()].map(([cat, itens]) => `
               <details class="omieDisclosure omieProdGroup" open style="margin-top:8px">
                 <summary style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
-                  <span><strong>${esc(cat)}</strong> · ${itens.length} ignorado(s)</span>
+                  <span><strong>${esc(cat)}</strong> · ${itens.length} retirado(s)</span>
                 </summary>
                 <div style="padding:8px 0">
                   <div class="omieActions" style="margin:0 0 8px">
-                    <button type="button" class="btn secondary" data-omie-recuperar-grupo="${esc(cat)}" ${!canSync || busy ? 'disabled' : ''}>Recuperar grupo (${itens.length})</button>
+                    <button type="button" class="btn secondary" data-omie-recuperar-grupo="${esc(cat)}" ${!canSync || busy ? 'disabled' : ''}>Voltar grupo para pendentes (${itens.length})</button>
                   </div>
                   <div style="display:flex;flex-direction:column;gap:6px">
                     ${itens.map(it => `
@@ -880,19 +883,19 @@
                           <strong>${esc(it.codigo)}</strong> · ${esc(it.descricao || '')}
                           ${it.motivo ? `<div class="hint">${esc(it.motivo)}</div>` : ''}
                         </div>
-                        <button type="button" class="btn secondary" data-omie-recuperar-item="${esc(it.codigo)}" ${!canSync || busy ? 'disabled' : ''}>Recuperar</button>
+                        <button type="button" class="btn secondary" data-omie-recuperar-item="${esc(it.codigo)}" ${!canSync || busy ? 'disabled' : ''}>Voltar para pendentes</button>
                       </div>
                     `).join('')}
                   </div>
                 </div>
               </details>
-            `).join('') || '<p class="hint">Nenhum item ignorado corresponde à pesquisa.</p>'}
-          ` : '<p class="hint" style="margin-top:8px">Nenhum item ignorado para esta obra.</p>'}
+            `).join('') || '<p class="hint">Nenhum item retirado corresponde à pesquisa.</p>'}
+          ` : '<p class="hint" style="margin-top:8px">Nenhum item retirado desta integração.</p>'}
         </div>
       `;
     }
 
-    // Visão 'resultado' (após transmissão) ou 'pendencias' (consulta de pendências salvas)
+    // Visão 'resultado' (após transmissão) ou 'pendencias' (gerenciamento centralizado de pendências)
     const isResultado = visao === 'resultado' && Boolean(rel);
     const itensDecisao = isResultado
       ? (rel.naoConcluidos || [])
@@ -901,7 +904,7 @@
         categoria: p.categoria,
         descricao: p.descricao,
         status: p.vinculo_fornecedor_pendente ? 'vinculo_fornecedor' : (p.confirmacao_incerta ? 'incerto' : (p.ncmConfirmado === false ? 'sem_ncm' : 'restante')),
-        motivo: p.motivo || 'Aguardando envio ao OMIE.',
+        motivo: p.motivo || 'Aguardando envio para o OMIE.',
         categoria_erro: p.categoria_erro || '',
         confirmacao_incerta: p.confirmacao_incerta === true,
         vinculo_fornecedor_pendente: p.vinculo_fornecedor_pendente === true,
@@ -931,10 +934,10 @@
       <div id="omieProdutosResultadoPanel" class="panel" style="margin-top:12px;border-left:4px solid ${isResultado && rel.interrompido ? '#d97706' : (isResultado && rel.concluidoIntegralmente ? '#15803d' : '#1571bb')}">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap">
           <div>
-            <strong>${isResultado ? 'Resultado da transmissão de produtos ao OMIE' : `Pendências de produtos da obra (${itensDecisao.length})`}</strong>
+            <strong>${isResultado ? 'Resultado do envio de produtos para o OMIE' : `Pendências da integração (${itensDecisao.length})`}</strong>
             <div class="hint">${isResultado
-              ? (rel.concluidoIntegralmente ? 'Todos os produtos previstos foram confirmados no OMIE.' : 'Itens não concluídos ficam registrados automaticamente como pendentes caso você feche a tela.')
-              : 'Escolha "Criar pendência" ou "Ignorar" por grupo, individualmente ou para todos e clique em "Salvar decisões".'}</div>
+              ? (rel.concluidoIntegralmente ? 'Todos os produtos previstos foram confirmados no OMIE.' : 'Itens não enviados ficam salvos automaticamente como pendentes. Você pode reenviar depois ou retirar desta integração sem alterar a obra.')
+              : 'Escolha "Manter pendente" para enviar depois ou "Retirar da integração" (sem excluir da obra), por grupo ou item a item.'}</div>
           </div>
           <button id="omieBtnFecharPainelProdutos" type="button" class="btn secondary">Fechar</button>
         </div>
@@ -943,26 +946,26 @@
           <div id="omieProdutosMetricas" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin-top:10px">
             <div style="padding:8px 10px;border:1px solid #dbe5ec;border-radius:8px"><div class="hint">Previsto</div><strong id="omieMetPrevisto">${rel.totalPrevisto}</strong></div>
             <div style="padding:8px 10px;border:1px solid #bbf7d0;border-radius:8px;background:#f0fdf4"><div class="hint">Enviados</div><strong id="omieMetEnviados">${rel.enviados.length}</strong></div>
-            <div style="padding:8px 10px;border:1px solid #dbeafe;border-radius:8px;background:#eff6ff"><div class="hint">Existentes</div><strong id="omieMetExistentes">${rel.existentes.length}</strong></div>
-            <div style="padding:8px 10px;border:1px solid #fecaca;border-radius:8px;background:#fef2f2"><div class="hint">Rejeitados</div><strong id="omieMetRejeitados">${rel.rejeitados.length}</strong></div>
+            <div style="padding:8px 10px;border:1px solid #dbeafe;border-radius:8px;background:#eff6ff"><div class="hint">Já existiam</div><strong id="omieMetExistentes">${rel.existentes.length}</strong></div>
+            <div style="padding:8px 10px;border:1px solid #fecaca;border-radius:8px;background:#fef2f2"><div class="hint">Recusados</div><strong id="omieMetRejeitados">${rel.rejeitados.length}</strong></div>
             <div style="padding:8px 10px;border:1px solid #fde68a;border-radius:8px;background:#fffbeb"><div class="hint">Restantes</div><strong id="omieMetRestantes">${rel.totalRestantes}</strong></div>
           </div>
           ${rel.motivoInterrupcao ? `
             <div id="omieMotivoInterrupcao" style="margin-top:10px;padding:10px 12px;border-radius:8px;background:#fffbeb;border:1px solid #f59e0b;color:#78350f;overflow-wrap:anywhere">
-              <strong>Motivo da interrupção:</strong> ${esc(rel.motivoInterrupcao)}
+              <strong>Por que o envio parou:</strong> ${esc(rel.motivoInterrupcao)}
             </div>
           ` : ''}
         ` : ''}
 
         ${itensDecisao.length ? `
           <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-            <input id="omieBuscaPendencias" type="search" value="${esc(state.filtroPendencias || '')}" placeholder="Pesquisar por código, descrição ou motivo…" style="flex:1 1 220px;min-width:0;max-width:360px;box-sizing:border-box">
-            <button id="omieBtnDecisaoTodosPend" type="button" class="btn secondary" ${!canSync || busy ? 'disabled' : ''}>Criar pendência (todos)</button>
-            <button id="omieBtnDecisaoTodosIgn" type="button" class="btn secondary" ${!canSync || busy ? 'disabled' : ''}>Ignorar (todos)</button>
-            ${filtro ? `<button id="omieBtnDecisaoFiltradosPend" type="button" class="btn secondary" ${!canSync || busy ? 'disabled' : ''}>Pendência nos filtrados (${filtrados.length})</button>` : ''}
-            ${filtro ? `<button id="omieBtnDecisaoFiltradosIgn" type="button" class="btn secondary" ${!canSync || busy ? 'disabled' : ''}>Ignorar filtrados (${filtrados.length})</button>` : ''}
+            <input id="omieBuscaPendencias" type="search" value="${esc(state.filtroPendencias || '')}" placeholder="Pesquisar produto por código, nome ou motivo…" style="flex:1 1 220px;min-width:0;max-width:360px;box-sizing:border-box">
+            <button id="omieBtnDecisaoTodosPend" type="button" class="btn secondary" ${!canSync || busy ? 'disabled' : ''}>Manter todos pendentes</button>
+            <button id="omieBtnDecisaoTodosIgn" type="button" class="btn secondary" ${!canSync || busy ? 'disabled' : ''}>Retirar todos da integração</button>
+            ${filtro ? `<button id="omieBtnDecisaoFiltradosPend" type="button" class="btn secondary" ${!canSync || busy ? 'disabled' : ''}>Manter filtrados (${filtrados.length})</button>` : ''}
+            ${filtro ? `<button id="omieBtnDecisaoFiltradosIgn" type="button" class="btn secondary" ${!canSync || busy ? 'disabled' : ''}>Retirar filtrados (${filtrados.length})</button>` : ''}
           </div>
-          <div class="hint" style="margin-top:6px">Selecionado: <strong>${countPendSel}</strong> para criar pendência · <strong>${countIgnSel}</strong> para ignorar.</div>
+          <div class="hint" style="margin-top:6px">Escolhido: <strong>${countPendSel}</strong> para enviar depois · <strong>${countIgnSel}</strong> para retirar desta integração.</div>
         ` : ''}
 
         <div id="omieProdutosGruposWrap" style="margin-top:10px">
@@ -973,37 +976,37 @@
               <details class="omieDisclosure omieProdGroup" data-omie-grupo="${esc(g.categoria)}" ${itensGrupo.length ? 'open' : ''} style="margin-top:8px">
                 <summary style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
                   <span><strong>${esc(g.categoria)}</strong></span>
-                  <span class="hint">Previsto: ${g.previsto} · Enviados: ${g.enviados} · Existentes: ${g.existentes} · Rejeitados: ${g.rejeitados} · Restantes: ${g.restantes}</span>
+                  <span class="hint">Previsto: ${g.previsto} · Enviados: ${g.enviados} · Já existiam: ${g.existentes} · Recusados: ${g.rejeitados} · Restantes: ${g.restantes}</span>
                 </summary>
                 <div style="padding:8px 0">
                   ${itensGrupo.length ? `
                     <div class="omieActions" style="margin:0 0 8px">
-                      <button type="button" class="btn secondary" data-omie-grupo-acao="pendente" data-omie-grupo-nome="${esc(g.categoria)}" ${!canSync || busy ? 'disabled' : ''}>Criar pendência no grupo (${itensGrupo.length})</button>
-                      <button type="button" class="btn secondary" data-omie-grupo-acao="ignorado" data-omie-grupo-nome="${esc(g.categoria)}" ${!canSync || busy ? 'disabled' : ''}>Ignorar grupo (${itensGrupo.length})</button>
+                      <button type="button" class="btn secondary" data-omie-grupo-acao="pendente" data-omie-grupo-nome="${esc(g.categoria)}" ${!canSync || busy ? 'disabled' : ''}>Manter grupo pendente (${itensGrupo.length})</button>
+                      <button type="button" class="btn secondary" data-omie-grupo-acao="ignorado" data-omie-grupo-nome="${esc(g.categoria)}" ${!canSync || busy ? 'disabled' : ''}>Retirar grupo da integração (${itensGrupo.length})</button>
                     </div>
                     <div style="display:flex;flex-direction:column;gap:6px">
                       ${itensGrupo.map(it => {
                         const dec = decisaoDe(it.codigo);
                         const statusLbl = it.status === 'rejeitado'
-                          ? 'Rejeitado'
+                          ? 'Recusado'
                           : (it.vinculo_fornecedor_pendente || it.status === 'vinculo_fornecedor'
                             ? 'Vínculo fornecedor'
-                            : (it.confirmacao_incerta ? 'Confirmação incerta' : (it.status === 'sem_ncm' ? 'Sem NCM' : 'Restante')));
+                            : (it.confirmacao_incerta ? 'Aguardando confirmação' : (it.status === 'sem_ncm' ? 'Sem NCM' : 'Pendente')));
                         return `
                           <div class="omiePendItemRow" data-omie-item-cod="${esc(it.codigo)}" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:8px;border:1px solid #e2e8f0;border-radius:8px;overflow-wrap:anywhere">
                             <div style="min-width:0;flex:1 1 210px">
                               <div><strong>${esc(it.codigo)}</strong> · ${esc(it.descricao || '')} <span class="omieBadge ${it.status === 'rejeitado' ? 'err' : 'warn'}">${esc(statusLbl)}</span></div>
                               ${it.motivo ? `<div class="hint">${esc(it.motivo)}</div>` : ''}
                             </div>
-                            <select aria-label="Decisão para ${esc(it.codigo)}" data-omie-item-decisao="${esc(it.codigo)}" ${!canSync || busy ? 'disabled' : ''} style="min-width:155px;max-width:100%">
-                              <option value="pendente" ${dec === 'pendente' ? 'selected' : ''}>Criar pendência</option>
-                              <option value="ignorado" ${dec === 'ignorado' ? 'selected' : ''}>Ignorar</option>
+                            <select aria-label="Escolha para ${esc(it.codigo)}" data-omie-item-decisao="${esc(it.codigo)}" ${!canSync || busy ? 'disabled' : ''} style="min-width:175px;max-width:100%">
+                              <option value="pendente" ${dec === 'pendente' ? 'selected' : ''}>Manter pendente</option>
+                              <option value="ignorado" ${dec === 'ignorado' ? 'selected' : ''}>Retirar da integração</option>
                             </select>
                           </div>
                         `;
                       }).join('')}
                     </div>
-                  ` : '<p class="hint" style="margin:4px 0">Todos os itens deste grupo foram confirmados no OMIE.</p>'}
+                  ` : '<p class="hint" style="margin:4px 0">Todos os itens deste grupo já estão confirmados no OMIE.</p>'}
                 </div>
               </details>
             `;
@@ -1012,7 +1015,7 @@
 
         ${itensDecisao.length ? `
           <div class="omieActions" style="margin-top:12px">
-            <button id="omieBtnSalvarDecisoesProdutos" type="button" class="btn primary" ${!canSync || busy ? 'disabled' : ''}>${state.decisoesBusy ? 'Salvando decisões…' : 'Salvar decisões'}</button>
+            <button id="omieBtnSalvarDecisoesProdutos" type="button" class="btn primary" ${!canSync || busy ? 'disabled' : ''}>${state.decisoesBusy ? 'Salvando escolhas…' : 'Salvar escolhas'}</button>
             ${countPendSel > 0 ? `<button id="omieBtnEnviarPendenciasPainel" type="button" class="btn secondary" ${!canSync || !envioReal || busy ? 'disabled' : ''}>Enviar pendências (${countPendSel})</button>` : ''}
           </div>
         ` : ''}
@@ -1027,25 +1030,51 @@
     const pedidosObra = (api.pedidos_compra || []).filter(p => !p.obra_id || p.obra_id === obraAtual.id);
     const osObra = (api.ordens_servico || []).filter(o => o.obra_id === obraAtual.id);
     const vinculosObra = (api.vinculos || []).filter(v => !v.ewgest_id || v.ewgest_id === obraAtual.id || v.entidade === 'fornecedor');
+    const vincCliente = vinculosObra.find(x => x.entidade === 'cliente' && x.ewgest_id === obraAtual.id && Number(x.omie_id) > 0);
+    const vincProjeto = vinculosObra.find(x => x.entidade === 'projeto' && x.ewgest_id === obraAtual.id && Number(x.omie_id) > 0);
     const totalInst = (state.obraData?.precificacaoItens || []).reduce((acc, p) => acc + Number(p.instalacao_centavos || 0), 0) / 100;
     const valorSugeridoOs = Number(state.obraDados.os_valor_unitario || 0) || totalInst;
     const conectado = estaConectadoOmie();
     const temCred = temCredencialConfigurada();
     const envioReal = usaApiReal();
     const estadoProd = obterEstadoProdutosObra();
-    const qtdPendPersistidas = estadoProd?.pendentes?.length || 0;
-    const qtdIgnorados = estadoProd?.ignorados?.length || 0;
-    const qtdConfirmados = estadoProd?.confirmados?.length || 0;
+    const resumoProd = state.apiCore?.resumirContagensProdutosSemDuplicar
+      ? state.apiCore.resumirContagensProdutosSemDuplicar(estadoProd)
+      : { total: 0, confirmados: 0, aindaNaoEnviados: 0, pendentes: 0, ignorados: 0, pendentesVinculoFornecedor: 0 };
+    const ctxAtual = contextoAtual();
+    const lotePreview = state.apiCore?.prepararLoteProdutosObraOmie && state.obraData
+      ? state.apiCore.prepararLoteProdutosObraOmie(ctxAtual, [])
+      : { prontos: [], pendentesNcm: [] };
+    const confObra = state.apiCore?.resumirConferenciaObraOmie && state.obraData
+      ? state.apiCore.resumirConferenciaObraOmie(ctxAtual)
+      : { totalFabricacao: 0, totalInstalacao: 0, esquadriasQtdTipos: 0, itensNcmAusente: 0 };
+    const sel = state.selecaoEnvio || { produtos: true, cliente: false, projeto: false, pedido_venda: false, ordem_servico: false };
+    const qtdSelecionados = Object.values(sel).filter(Boolean).length;
+    const clienteDoc = String(state.obraDados?.cliente_cnpj_cpf || '').trim();
+    const clienteNome = String(state.obraDados?.cliente_razao_social || obraAtual.cliente || '').trim();
+    const prodElegiveisAgora = resumoProd.aindaNaoEnviados + resumoProd.pendentes;
+
+    const nomeAcaoSimples = (acao) => ({
+      cadastrar_produtos_obra: 'Envio de produtos',
+      cadastrar_cliente_obra: 'Cadastro de cliente',
+      cadastrar_obra_projeto: 'Cadastro de projeto',
+      enviar_pedido_venda: 'Pedido de venda (Fabricação)',
+      enviar_ordem_servico: 'Ordem de serviço (Instalação)',
+      consultar_situacao_faturamentos: 'Consulta de retornos e faturamentos',
+      importar_pedidos_compra: 'Consulta de pedidos de compra',
+      sincronizar_clientes_fornecedores: 'Sincronização de clientes e fornecedores',
+      testar_conexao: 'Teste de conexão',
+    }[acao] || acao);
 
     const prog = state.syncProgresso;
     const progHtml = prog?.etapas?.length ? `
       <div class="omiePreviewWrap" style="margin-top:10px">
         <table class="omieTable" id="omieSyncProgressTable">
-          <thead><tr><th>Etapa</th><th>Status</th><th>Resultado / Retorno OMIE</th></tr></thead>
+          <thead><tr><th>Item</th><th>Situação</th><th>Resultado</th></tr></thead>
           <tbody>
             ${prog.etapas.map(et => {
               const cls = et.status === 'concluida' || et.status === 'pulada_ja_concluida' ? 'ok' : (et.status === 'erro' ? 'err' : 'warn');
-              const lbl = et.status === 'pendente' ? 'Pendente' : et.status === 'concluida' ? 'Concluída no OMIE' : (et.status === 'pulada_ja_concluida' ? 'Mantida (já concluída)' : (et.status === 'erro' ? 'Erro' : (et.status === 'executando' ? 'Processando…' : 'Aguardando')));
+              const lbl = et.status === 'pendente' ? 'Pendente' : et.status === 'concluida' ? 'Confirmado no OMIE' : (et.status === 'pulada_ja_concluida' ? 'Já confirmado' : (et.status === 'erro' ? 'Não enviado' : (et.status === 'executando' ? 'Enviando…' : 'Aguardando')));
               return `<tr>
                 <td><strong>${esc(et.label)}</strong></td>
                 <td><span class="omieBadge ${cls}">${esc(lbl)}</span></td>
@@ -1057,155 +1086,333 @@
       </div>
     ` : '';
 
-    const pendenciasBarHtml = (qtdPendPersistidas > 0 || qtdIgnorados > 0 || qtdConfirmados > 0) ? `
-      <div id="omieProdutosPendenciasBar" style="margin-top:10px;padding:10px 12px;border:1px solid ${qtdPendPersistidas > 0 ? '#f59e0b' : '#cbd5e1'};border-radius:10px;background:${qtdPendPersistidas > 0 ? '#fffbeb' : '#f8fafc'};display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+    const osFormHtml = `
+      <form id="omieOsForm" class="panel" style="margin-top:10px">
+        <h4 style="margin:0 0 4px">Dados da ordem de serviço (Instalação)</h4>
+        <p class="hint" style="margin:0 0 10px">Revise o serviço e o valor antes de enviar. Nenhuma nota fiscal será emitida.</p>
+        <div class="omieGrid2">
+          <div><label for="omieApiDoc">CNPJ ou CPF do cliente *</label><input id="omieApiDoc" name="cliente_cnpj_cpf" required autocomplete="off" inputmode="numeric" value="${esc(clienteDoc)}"></div>
+          <div><label for="omieApiCliente">Nome ou razão social *</label><input id="omieApiCliente" name="cliente_razao_social" required value="${esc(clienteNome)}"></div>
+          <div><label>Referência da OS *</label><input name="referencia" required value="${esc(`OS-${obraAtual.codigo || obraAtual.id.slice(0, 6)}-01`)}" ${canSync ? '' : 'disabled'}></div>
+          <div><label>Descrição do serviço *</label><input name="descricao" required value="${esc(`Instalação de esquadrias — Obra ${obraAtual.nome}`)}" ${canSync ? '' : 'disabled'}></div>
+          <div><label>Quantidade *</label><input name="quantidade" type="number" step="0.01" min="0.01" required value="1" ${canSync ? '' : 'disabled'}></div>
+          <div><label>Valor unitário (R$) *</label><input name="valor_unitario" type="number" step="0.01" min="0.01" required value="${esc(valorSugeridoOs > 0 ? valorSugeridoOs.toFixed(2) : '')}" ${canSync ? '' : 'disabled'}></div>
+          <div><label>Data prevista</label><input name="data_previsao" type="date" value="${esc(obraAtual.prazo_previsto || new Date().toISOString().slice(0, 10))}" ${canSync ? '' : 'disabled'}></div>
+          <div><label>Código do serviço no OMIE *</label><input name="codigo_servico_omie" placeholder="Código cadastrado no OMIE" required inputmode="numeric" ${canSync ? '' : 'disabled'}></div>
+          <div><label>Categoria do serviço no OMIE *</label><input name="codigo_categoria" required value="${esc(state.configEmpresa?.categoria_servico_padrao || '')}" ${canSync ? '' : 'disabled'}></div>
+          <div><label>Código da conta corrente no OMIE *</label><input name="codigo_conta_corrente" required inputmode="numeric" ${canSync ? '' : 'disabled'}></div>
+        </div>
+        <div class="omieActions" style="margin-top:10px">
+          <button id="omieBtnEnviarOS" type="submit" class="btn secondary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>Enviar somente esta OS</button>
+        </div>
+      </form>
+    `;
+
+    const resumoCardsHtml = `
+      <div id="omieProdutosResumoCards" aria-label="Resumo dos produtos da obra">
+        <div class="omieResumoCards">
+          <div class="omieResumoCard ok">
+            <small>Confirmados</small>
+            <strong id="omieResumoConfirmados">${resumoProd.confirmados}</strong>
+          </div>
+          <div class="omieResumoCard info">
+            <small>Ainda não enviados</small>
+            <strong id="omieResumoNaoEnviados">${resumoProd.aindaNaoEnviados}</strong>
+          </div>
+          <div class="omieResumoCard warn">
+            <small>Pendentes</small>
+            <strong id="omieResumoPendentes">${resumoProd.pendentes}</strong>
+            ${resumoProd.pendentesVinculoFornecedor > 0 ? `<div class="hint" style="font-size:.74rem">${resumoProd.pendentesVinculoFornecedor} aguardando fornecedor</div>` : ''}
+          </div>
+          <div class="omieResumoCard muted">
+            <small>Ignorados</small>
+            <strong id="omieResumoIgnorados">${resumoProd.ignorados}</strong>
+          </div>
+        </div>
+        <div class="hint" style="margin-top:2px">Total da obra: <strong>${resumoProd.total}</strong> produto(s) (cada produto é contado em apenas uma situação).</div>
+      </div>
+    `;
+
+    const pendenciasBarHtml = (resumoProd.pendentes > 0 || resumoProd.ignorados > 0 || resumoProd.confirmados > 0) ? `
+      <div id="omieProdutosPendenciasBar" style="margin-top:10px;padding:10px 12px;border:1px solid ${resumoProd.pendentes > 0 ? '#f59e0b' : '#cbd5e1'};border-radius:10px;background:${resumoProd.pendentes > 0 ? '#fffbeb' : '#f8fafc'};display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
         <div style="min-width:0;flex:1 1 220px">
-          ${qtdPendPersistidas > 0
-            ? `<strong>${qtdPendPersistidas} produto(s) pendente(s) de envio ao OMIE</strong>`
-            : `<strong>${qtdConfirmados} produto(s) confirmado(s) no OMIE</strong>`}
-          <div class="hint">Confirmados: ${qtdConfirmados}${qtdPendPersistidas ? ` · Pendentes: ${qtdPendPersistidas}` : ''}${qtdIgnorados ? ` · Ignorados: ${qtdIgnorados}` : ''}</div>
+          ${resumoProd.pendentes > 0
+            ? `<strong>${resumoProd.pendentes} produto(s) pendente(s) de envio ao OMIE</strong>`
+            : `<strong>${resumoProd.confirmados} produto(s) confirmado(s) no OMIE</strong>`}
+          <div class="hint">Confirmados: ${resumoProd.confirmados} · Ainda não enviados: ${resumoProd.aindaNaoEnviados}${resumoProd.pendentes ? ` · Pendentes: ${resumoProd.pendentes}` : ''}${resumoProd.ignorados ? ` · Ignorados: ${resumoProd.ignorados}` : ''}</div>
         </div>
         <div class="omieActions" style="margin:0">
-          ${qtdPendPersistidas > 0 ? `<button id="omieBtnEnviarPendencias" type="button" class="btn primary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>Enviar pendências (${qtdPendPersistidas})</button>` : ''}
-          ${qtdPendPersistidas > 0 ? `<button id="omieBtnConsultarPendencias" type="button" class="btn secondary" ${state.syncBusy ? 'disabled' : ''}>Consultar pendências</button>` : ''}
-          ${qtdIgnorados > 0 ? `<button id="omieBtnVerIgnorados" type="button" class="btn secondary" ${state.syncBusy ? 'disabled' : ''}>Ver ignorados (${qtdIgnorados})</button>` : ''}
+          ${resumoProd.pendentes > 0 ? `<button id="omieBtnEnviarPendencias" type="button" class="btn primary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>Enviar pendências (${resumoProd.pendentes})</button>` : ''}
+          ${resumoProd.pendentes > 0 ? `<button id="omieBtnConsultarPendencias" type="button" class="btn secondary" ${state.syncBusy ? 'disabled' : ''}>Gerenciar pendências</button>` : ''}
+          ${resumoProd.ignorados > 0 ? `<button id="omieBtnVerIgnorados" type="button" class="btn secondary" ${state.syncBusy ? 'disabled' : ''}>Ver ignorados (${resumoProd.ignorados})</button>` : ''}
         </div>
       </div>
     ` : '';
 
     const statusDetalhe = conectado
       ? (conn.ultimo_teste_mensagem || 'Conexão validada com o OMIE.')
-      : (state.edgeErro || conn.ultimo_teste_mensagem || (temCred ? 'Credencial cadastrada — clique em "Testar conexão" para validar.' : 'Informe a App Key e a App Secret do aplicativo OMIE para conectar.'));
+      : (state.edgeErro || conn.ultimo_teste_mensagem || (temCred ? 'Conexão cadastrada — teste em Configurações avançadas.' : 'Conexão ainda não configurada. Abra Configurações avançadas para conectar.'));
 
-    return `
-      <form id="omieConexaoForm" class="panel">
-        <div style="margin-bottom:10px">
-          <h3 style="margin:0">Conexão OMIE</h3>
-          <div class="hint" style="margin-top:2px">${esc(currentCompany?.nome || '')}</div>
+    const conferenciaHtml = (() => {
+      const linhas = [];
+      if (sel.cliente) {
+        const alerta = !clienteDoc || !clienteNome;
+        linhas.push(`
+          <div class="omieConfRow ${alerta ? 'warn' : ''}">
+            <strong>Cliente da obra</strong>
+            <div class="hint">${vincCliente
+              ? `Já cadastrado no OMIE (será mantido sem duplicar).`
+              : (alerta
+                ? 'Falta informar o CNPJ/CPF e o nome do cliente antes de enviar.'
+                : `Será enviado: ${esc(clienteNome)} · ${esc(clienteDoc)}`)}</div>
+          </div>
+        `);
+      }
+      if (sel.projeto) {
+        linhas.push(`
+          <div class="omieConfRow">
+            <strong>Projeto da obra</strong>
+            <div class="hint">${vincProjeto
+              ? `Já vinculado no OMIE (será mantido sem duplicar).`
+              : `Será cadastrado o projeto "${esc(obraAtual.codigo ? `${obraAtual.codigo} - ${obraAtual.nome}` : obraAtual.nome)}".`}</div>
+          </div>
+        `);
+      }
+      if (sel.produtos) {
+        const qtdSemNcm = lotePreview.pendentesNcm.length;
+        const qtdProntosEnviar = Math.max(0, prodElegiveisAgora - qtdSemNcm);
+        linhas.push(`
+          <div class="omieConfRow ${qtdSemNcm > 0 ? 'warn' : ''}">
+            <strong>Produtos da obra</strong>
+            <div class="hint">
+              ${prodElegiveisAgora > 0
+                ? `${qtdProntosEnviar} produto(s) prontos serão enviados agora (${resumoProd.confirmados} já confirmados serão mantidos sem duplicar${resumoProd.ignorados ? `; ${resumoProd.ignorados} retirados não serão enviados` : ''}).`
+                : `Todos os ${resumoProd.confirmados} produto(s) já estão confirmados no OMIE (nenhum será duplicado).`}
+              ${qtdSemNcm > 0 ? `<br><strong>Atenção:</strong> ${qtdSemNcm} item(ns) ainda estão sem NCM confirmado e não serão enviados até a revisão.` : ''}
+            </div>
+            ${qtdSemNcm > 0 && podeConsultar() && temPermissao('cadastros.consultar') ? `<div style="margin-top:6px"><button type="button" id="omieRevisarFiscalConf" class="btn secondary">Revisar NCM e CFOP</button></div>` : ''}
+          </div>
+        `);
+      }
+      if (sel.pedido_venda) {
+        const alertaPv = !vincCliente && !sel.cliente && (!clienteDoc || !clienteNome);
+        linhas.push(`
+          <div class="omieConfRow ${alertaPv ? 'warn' : ''}">
+            <strong>Pedido de venda (Fabricação)</strong>
+            <div class="hint">${alertaPv
+              ? 'Marque também "Cliente da obra" e "Projeto da obra" antes de enviar o pedido de venda.'
+              : `Valor previsto: ${esc(money(confObra.totalFabricacao))} (${confObra.esquadriasQtdTipos} esquadria(s)). Sem emissão de nota fiscal.`}</div>
+          </div>
+        `);
+      }
+      if (sel.ordem_servico) {
+        linhas.push(`
+          <div class="omieConfRow">
+            <strong>Ordem de serviço (Instalação)</strong>
+            <div class="hint">Valor previsto: ${esc(money(valorSugeridoOs))}. Será registrada sem faturamento e sem emissão de nota fiscal.</div>
+          </div>
+        `);
+      }
+      return `
+        <div id="omieIntegracaoConferenciaPanel">
+          <strong style="font-size:1.02rem">Confira antes de confirmar o envio</strong>
+          <div class="hint">Revise abaixo o que será enviado para o OMIE.</div>
+          <div class="omieConfList">${linhas.join('')}</div>
+          <div class="omieSafetyNote">Nenhuma nota fiscal será emitida e nenhum cadastro já existente será duplicado.</div>
+          <div class="omieActions" style="margin-top:12px">
+            <button id="omieBtnConfirmarEnvio" type="button" class="btn primary" ${!canSync || !envioReal || state.syncBusy || !qtdSelecionados ? 'disabled' : ''}>Confirmar e enviar para o OMIE</button>
+            <button id="omieBtnVoltarSelecao" type="button" class="btn secondary" ${state.syncBusy ? 'disabled' : ''}>Voltar e alterar seleção</button>
+          </div>
         </div>
-        <div class="omieGrid2">
-          <div>
-            <label for="omieAppKeyInput">App Key</label>
-            <input id="omieAppKeyInput" name="app_key" type="password" autocomplete="off" placeholder="${temCred ? 'Credencial salva (' + esc(conn.app_key_mascarada || 'configurada') + ') — deixe vazio para manter' : 'Informe a App Key do aplicativo OMIE'}" ${canCred ? '' : 'disabled'}>
-          </div>
-          <div>
-            <label for="omieAppSecretInput">App Secret</label>
-            <input id="omieAppSecretInput" name="app_secret" type="password" autocomplete="off" placeholder="${temCred ? 'Deixe vazio para manter a App Secret salva' : 'Informe a App Secret do aplicativo OMIE'}" ${canCred ? '' : 'disabled'}>
-          </div>
+      `;
+    })();
+
+    const selecaoHtml = `
+      <div id="omieIntegracaoSelecaoPanel">
+        <strong style="font-size:1.02rem">O que você deseja enviar para o OMIE?</strong>
+        <div class="hint">Marque os itens desejados e clique em <strong>Conferir envio</strong>. Nenhuma nota fiscal será emitida automaticamente.</div>
+        <div class="omieSelectList">
+          <label class="omieSelectCard ${sel.produtos ? 'checked' : ''}">
+            <input type="checkbox" data-omie-sel="produtos" ${sel.produtos ? 'checked' : ''} ${state.syncBusy ? 'disabled' : ''}>
+            <div class="omieSelectCardBody">
+              <div class="omieSelectCardHead">
+                <strong>Produtos da obra</strong>
+                <span class="omieBadge ${prodElegiveisAgora > 0 ? 'info' : 'ok'}">${prodElegiveisAgora > 0 ? `${prodElegiveisAgora} para enviar` : 'Todos confirmados'}</span>
+              </div>
+              <div class="hint">Envia esquadrias, perfis, acessórios e vidros sem duplicar os que já estão no OMIE.</div>
+            </div>
+          </label>
+          <label class="omieSelectCard ${sel.cliente ? 'checked' : ''}">
+            <input type="checkbox" data-omie-sel="cliente" ${sel.cliente ? 'checked' : ''} ${state.syncBusy ? 'disabled' : ''}>
+            <div class="omieSelectCardBody">
+              <div class="omieSelectCardHead">
+                <strong>Cliente da obra</strong>
+                <span class="omieBadge ${vincCliente ? 'ok' : (clienteDoc ? 'info' : 'warn')}">${vincCliente ? 'Já cadastrado' : (clienteDoc ? 'Pronto' : 'Informar CNPJ/CPF')}</span>
+              </div>
+              <div class="hint">Cadastra ou vincula o cliente desta obra no OMIE (dados mantidos apenas nesta sessão).</div>
+            </div>
+          </label>
+          ${sel.cliente && !vincCliente ? `
+            <div class="omieGrid2" style="padding:10px 12px;border:1px solid #dbe5ec;border-radius:10px;background:#f8fafc">
+              <div><label for="omieInlineCliDoc">CNPJ ou CPF do cliente *</label><input id="omieInlineCliDoc" name="cliente_cnpj_cpf" autocomplete="off" inputmode="numeric" value="${esc(clienteDoc)}" placeholder="00.000.000/0000-00" ${state.syncBusy ? 'disabled' : ''}></div>
+              <div><label for="omieInlineCliNome">Nome ou razão social *</label><input id="omieInlineCliNome" name="cliente_razao_social" value="${esc(clienteNome)}" placeholder="Razão social do cliente" ${state.syncBusy ? 'disabled' : ''}></div>
+            </div>
+          ` : ''}
+          <label class="omieSelectCard ${sel.projeto ? 'checked' : ''}">
+            <input type="checkbox" data-omie-sel="projeto" ${sel.projeto ? 'checked' : ''} ${state.syncBusy ? 'disabled' : ''}>
+            <div class="omieSelectCardBody">
+              <div class="omieSelectCardHead">
+                <strong>Projeto da obra</strong>
+                <span class="omieBadge ${vincProjeto ? 'ok' : 'info'}">${vincProjeto ? 'Já vinculado' : 'Pronto'}</span>
+              </div>
+              <div class="hint">Cria o projeto da obra no OMIE para organizar pedidos e custos.</div>
+            </div>
+          </label>
+          <label class="omieSelectCard ${sel.pedido_venda ? 'checked' : ''}">
+            <input type="checkbox" data-omie-sel="pedido_venda" ${sel.pedido_venda ? 'checked' : ''} ${state.syncBusy ? 'disabled' : ''}>
+            <div class="omieSelectCardBody">
+              <div class="omieSelectCardHead">
+                <strong>Pedido de venda (Fabricação)</strong>
+                <span class="omieBadge info">Sem nota fiscal</span>
+              </div>
+              <div class="hint">Envia o pedido de fabricação das esquadrias (${esc(money(confObra.totalFabricacao))}) sem faturar.</div>
+            </div>
+          </label>
+          <label class="omieSelectCard ${sel.ordem_servico ? 'checked' : ''}">
+            <input type="checkbox" data-omie-sel="ordem_servico" ${sel.ordem_servico ? 'checked' : ''} ${state.syncBusy ? 'disabled' : ''}>
+            <div class="omieSelectCardBody">
+              <div class="omieSelectCardHead">
+                <strong>Ordem de serviço (Instalação)</strong>
+                <span class="omieBadge info">Sem nota fiscal</span>
+              </div>
+              <div class="hint">Envia o serviço de instalação (${esc(money(valorSugeridoOs))}) sem faturar.</div>
+            </div>
+          </label>
+          ${sel.ordem_servico ? osFormHtml : ''}
         </div>
         <div class="omieActions" style="margin-top:12px">
-          <button id="omieBtnSalvarConexao" type="submit" class="btn primary" ${!canCred || state.syncBusy ? 'disabled' : ''}>Salvar conexão</button>
-          <button id="omieBtnTestarConexao" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Testar conexão</button>
+          <button id="omieBtnConferirEnvio" type="button" class="btn primary" ${!canSync || !envioReal || state.syncBusy || !qtdSelecionados ? 'disabled' : ''}>Conferir envio (${qtdSelecionados})</button>
+          ${prog?.parcial ? `<button id="omieBtnRetomarSyncObra" type="button" class="btn secondary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>Retomar etapas pendentes</button>` : ''}
         </div>
-        <div id="omieStatusConexao" style="margin-top:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <span style="display:inline-flex;align-items:center;gap:6px;font-weight:700;color:${conectado ? '#15803d' : '#b91c1c'}">
-            <span aria-hidden="true" style="width:10px;height:10px;border-radius:50%;display:inline-block;background:${conectado ? '#16a34a' : '#dc2626'}"></span>
-            ${conectado ? 'Conectado ao OMIE' : 'Desconectado'}
-          </span>
-          <span class="hint">${esc(statusDetalhe)}</span>
-        </div>
-      </form>
+      </div>
+    `;
 
-      <div class="panel" id="omieApiFluxoObraPanel">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-          <div>
-            <strong>Envio direto da obra ao OMIE</strong>
-            <div class="hint">Cadastros, pedidos e OS sem faturamento nem emissão fiscal automática.</div>
-          </div>
-          <div>
-            ${['projeto','cliente'].map(tipo => {const v=vinculosObra.find(x=>x.entidade===tipo && x.ewgest_id===obraAtual.id && Number(x.omie_id)>0);return '<span class="omieBadge '+(v?'ok':'warn')+'" style="margin:4px 6px 0 0">'+(tipo==='projeto'?'Projeto':'Cliente')+(v?' · '+esc(String(v.omie_id)):' pendente')+'</span>';}).join('')}
-          </div>
-        </div>
-        <div class="omieActions" style="margin-top:10px">
-          <button id="omieBtnCadProdutos" type="button" class="btn primary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>Enviar produtos ao OMIE</button>
-          ${state.ultimoEnvioProdutos?.retidos?.length ? `<button id="omieBtnReenviarRetidos" type="button" class="btn secondary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>Reenviar somente retidos (${state.ultimoEnvioProdutos.retidos.length})</button>` : ''}
-          <button id="omieBtnSyncObraCompleta" type="button" class="btn primary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>
-            Sincronizar obra no OMIE
-          </button>
-          ${prog?.parcial ? `<button id="omieBtnRetomarSyncObra" type="button" class="btn secondary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>Retomar etapas pendentes (sem duplicar)</button>` : ''}
-          <button id="omieBtnConsultarRetorno" type="button" class="btn secondary" ${!canSync || !usaConexaoRealLeitura() || state.syncBusy ? 'disabled' : ''}>Consultar retorno / faturamentos (OMIE → EWGEST)</button>
-        </div>
+    return `
+      <div id="omieConexaoResumoTopo" class="omieConnInline">
+        <span style="display:inline-flex;align-items:center;gap:6px;font-weight:700;color:${conectado ? '#15803d' : '#b91c1c'}">
+          <span aria-hidden="true" style="width:10px;height:10px;border-radius:50%;display:inline-block;background:${conectado ? '#16a34a' : '#dc2626'}"></span>
+          ${conectado ? 'Conectado ao OMIE' : 'Não conectado ao OMIE'}
+        </span>
+        <span class="hint">${esc(conectado ? 'Pronto para integrar com segurança.' : 'Configure a conexão em Configurações avançadas abaixo.')}</span>
+      </div>
+
+      <div class="panel" id="omieProdutosResumoPanel">
+        <strong>Situação dos produtos desta obra</strong>
+        ${resumoCardsHtml}
         ${pendenciasBarHtml}
         ${renderPainelProdutosOmie(estadoProd, canSync, envioReal)}
-        ${progHtml}
-        <details id="omieApiAdvanced" class="omieDisclosure" ${state.apiAdvanced ? 'open' : ''}>
-          <summary>Operações individuais</summary>
-        <div class="omieApiActions">
-          <div class="omieActionCard">
-            <div>
-              <strong>Cliente</strong>
-              <p>Utiliza os dados preenchidos nesta sessão.</p>
-            </div>
-            <button id="omieBtnCadCliente" type="button" class="btn secondary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>Cadastrar / atualizar cliente no OMIE</button>
-          </div>
-          <div class="omieActionCard">
-            <div>
-              <strong>Projeto</strong>
-              <p>Vincula a obra ao projeto correspondente no OMIE.</p>
-            </div>
-            <button id="omieBtnCadProjeto" type="button" class="btn secondary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>Cadastrar / atualizar projeto no OMIE</button>
-          </div>
-          <div class="omieActionCard">
-            <div>
-              <strong>Pedido de venda</strong>
-              <p>Envia a fabricação sem emitir nota fiscal.</p>
-            </div>
-            <button id="omieBtnEnviarPV" type="button" class="btn secondary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>Enviar Pedido de Venda (Fabricação)</button>
-          </div>
-          <div class="omieActionCard">
-            <div>
-              <strong>Clientes e fornecedores</strong>
-              <p>Confere os vínculos antes de importar os cadastros.</p>
-            </div>
-            <button id="omieBtnSyncClientes" type="button" class="btn secondary" ${!canSync || !usaConexaoRealLeitura() || state.syncBusy ? 'disabled' : ''}>Sincronizar clientes e fornecedores</button>
-          </div>
-          <div class="omieActionCard">
-            <div>
-              <strong>Pedidos de compra</strong>
-              <p>Importa para consulta, sem movimentar o estoque.</p>
-            </div>
-            <button id="omieBtnImportarPC" type="button" class="btn secondary" ${!canSync || !usaConexaoRealLeitura() || state.syncBusy ? 'disabled' : ''}>Consultar e importar pedidos de compra</button>
-          </div>
-        </div>
-        </details>
       </div>
 
-      <form id="omieOsForm" class="panel">
-        <h3>Ordem de serviço da obra</h3>
-        <p class="hint">Revise o serviço e o valor. O envio não fatura nem emite nota fiscal.</p>
-        <div class="omieGrid2">
-          <div><label for="omieApiDoc">CNPJ / CPF do cliente *</label><input id="omieApiDoc" name="cliente_cnpj_cpf" required autocomplete="off" inputmode="numeric" value="${esc(state.obraDados.cliente_cnpj_cpf || '')}"></div>
-          <div><label for="omieApiCliente">Nome / razão social *</label><input id="omieApiCliente" name="cliente_razao_social" required value="${esc(state.obraDados.cliente_razao_social || obraAtual.cliente || '')}"></div>
-          <div><label>Referência única da OS *</label><input name="referencia" required value="${esc(`OS-${obraAtual.codigo || obraAtual.id.slice(0, 6)}-01`)}" ${canSync ? '' : 'disabled'}></div>
-          <div><label>Descrição do serviço *</label><input name="descricao" required value="${esc(`Instalação técnica de esquadrias — Obra ${obraAtual.nome}`)}" ${canSync ? '' : 'disabled'}></div>
-          <div><label>Quantidade *</label><input name="quantidade" type="number" step="0.01" min="0.01" required value="1" ${canSync ? '' : 'disabled'}></div>
-          <div><label>Valor unitário (R$) *</label><input name="valor_unitario" type="number" step="0.01" min="0.01" required value="${esc(valorSugeridoOs > 0 ? valorSugeridoOs.toFixed(2) : '')}" ${canSync ? '' : 'disabled'}></div>
-          <div><label>Previsão</label><input name="data_previsao" type="date" value="${esc(obraAtual.prazo_previsto || new Date().toISOString().slice(0, 10))}" ${canSync ? '' : 'disabled'}></div>
-          <div><label>Código Serviço OMIE *</label><input name="codigo_servico_omie" placeholder="nCodServico" required inputmode="numeric" ${canSync ? '' : 'disabled'}></div>
-          <div><label>Categoria de serviço OMIE *</label><input name="codigo_categoria" required value="${esc(state.configEmpresa?.categoria_servico_padrao || '')}" ${canSync ? '' : 'disabled'}></div>
-          <div><label>Código conta corrente OMIE *</label><input name="codigo_conta_corrente" required inputmode="numeric" ${canSync ? '' : 'disabled'}></div>
-        </div>
-        <div class="omieActions" style="margin-top:10px">
-          <button id="omieBtnEnviarOS" type="submit" class="btn primary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>Enviar OS ao OMIE</button>
-        </div>
-      </form>
+      <div class="panel" id="omieApiFluxoObraPanel">
+        ${state.integracaoEtapa === 'conferencia' ? conferenciaHtml : selecaoHtml}
+        ${progHtml}
+      </div>
 
       <details id="omieApiDetails" class="panel omieDisclosure" ${state.apiDetails ? 'open' : ''}>
-        <summary>Histórico e vínculos OMIE (${(api.historico || []).length})</summary>
-      <div class="panel">
-        <h3>Pedidos de Compra importados do OMIE (${pedidosObra.length})</h3>
-        ${pedidosObra.length ? `<div class="omiePreviewWrap"><table class="omieTable"><thead><tr><th>Nº Pedido</th><th>ID OMIE</th><th>Fornecedor</th><th>Previsão</th><th>Etapa</th><th>Valor</th></tr></thead><tbody>${pedidosObra.map(p => `<tr><td><strong>${esc(p.numero_pedido)}</strong></td><td>${esc(p.omie_n_cod_ped)}</td><td>${esc(p.fornecedor_nome)}</td><td>${esc(p.data_previsao || '-')}</td><td>${esc(p.etapa || '-')}</td><td>${esc(money(Number(p.valor_total_centavos || 0) / 100))}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nenhum pedido de compra importado para esta obra ainda.</p>'}
-      </div>
+        <summary>Retornos, faturamentos e histórico (${(api.historico || []).length})</summary>
+        <div class="omieActions" style="margin-bottom:12px">
+          <button id="omieBtnConsultarRetorno" type="button" class="btn secondary" ${!canSync || !usaConexaoRealLeitura() || state.syncBusy ? 'disabled' : ''}>Consultar retornos e faturamentos do OMIE</button>
+          <button id="omieBtnImportarPC" type="button" class="btn secondary" ${!canSync || !usaConexaoRealLeitura() || state.syncBusy ? 'disabled' : ''}>Consultar pedidos de compra do OMIE</button>
+        </div>
 
-      <div class="panel">
-        <h3>Ordens de Serviço enviadas ao OMIE (${osObra.length})</h3>
-        ${osObra.length ? `<div class="omiePreviewWrap"><table class="omieTable"><thead><tr><th>Código Integração</th><th>Nº OS OMIE</th><th>Etapa</th><th>Valor</th><th>Status</th><th>Descrição</th></tr></thead><tbody>${osObra.map(o => `<tr><td><code>${esc(o.c_cod_int_os)}</code></td><td>${esc(o.omie_c_num_os || o.omie_n_cod_os || '-')}</td><td>${esc(o.etapa)}</td><td>${esc(money(Number(o.valor_total_centavos || 0) / 100))}</td><td><span class="omieBadge ok">${esc(o.status)}</span></td><td>${esc(o.descricao_servico)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nenhuma Ordem de Serviço enviada ainda.</p>'}
-      </div>
+        <div class="panel">
+          <h3>Pedidos de compra consultados no OMIE (${pedidosObra.length})</h3>
+          ${pedidosObra.length ? `<div class="omiePreviewWrap"><table class="omieTable"><thead><tr><th>Nº Pedido</th><th>Código OMIE</th><th>Fornecedor</th><th>Previsão</th><th>Etapa</th><th>Valor</th></tr></thead><tbody>${pedidosObra.map(p => `<tr><td><strong>${esc(p.numero_pedido)}</strong></td><td>${esc(p.omie_n_cod_ped)}</td><td>${esc(p.fornecedor_nome)}</td><td>${esc(p.data_previsao || '-')}</td><td>${esc(p.etapa || '-')}</td><td>${esc(money(Number(p.valor_total_centavos || 0) / 100))}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nenhum pedido de compra consultado para esta obra ainda.</p>'}
+        </div>
 
-      <div class="panel">
-        <h3>Vínculos EWGEST ↔ OMIE (${vinculosObra.length}) e Histórico (${(api.historico || []).length})</h3>
-        ${(api.historico || []).length ? `<div class="omiePreviewWrap"><table class="omieTable"><thead><tr><th>Data</th><th>Ação</th><th>Status</th><th>Resumo</th><th>Mensagem</th></tr></thead><tbody>${api.historico.map(h => `<tr><td>${esc(new Date(h.executado_em).toLocaleString('pt-BR'))}</td><td><code>${esc(h.acao)}</code></td><td><span class="omieBadge ${h.status === 'erro' ? 'err' : 'ok'}">${esc(h.status)}</span></td><td>Proc: ${h.total_processados || 0} · Novos: ${h.total_criados || 0} · Dupl: ${h.total_duplicados_ignorados || 0}</td><td>${esc(h.mensagem)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nenhuma sincronização executada ainda.</p>'}
-      </div>
+        <div class="panel">
+          <h3>Ordens de serviço enviadas ao OMIE (${osObra.length})</h3>
+          ${osObra.length ? `<div class="omiePreviewWrap"><table class="omieTable"><thead><tr><th>Referência</th><th>Nº OS OMIE</th><th>Etapa</th><th>Valor</th><th>Situação</th><th>Descrição</th></tr></thead><tbody>${osObra.map(o => `<tr><td><code>${esc(o.c_cod_int_os)}</code></td><td>${esc(o.omie_c_num_os || o.omie_n_cod_os || '-')}</td><td>${esc(o.etapa)}</td><td>${esc(money(Number(o.valor_total_centavos || 0) / 100))}</td><td><span class="omieBadge ok">${esc(o.status)}</span></td><td>${esc(o.descricao_servico)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nenhuma ordem de serviço enviada ainda.</p>'}
+        </div>
+
+        <div class="panel">
+          <h3>Histórico de integrações (${(api.historico || []).length})</h3>
+          ${(api.historico || []).length ? `<div class="omiePreviewWrap"><table class="omieTable"><thead><tr><th>Data</th><th>Operação</th><th>Situação</th><th>Resumo</th><th>Detalhes</th></tr></thead><tbody>${api.historico.map(h => `<tr><td>${esc(new Date(h.executado_em).toLocaleString('pt-BR'))}</td><td>${esc(nomeAcaoSimples(h.acao))}</td><td><span class="omieBadge ${h.status === 'erro' ? 'err' : 'ok'}">${esc(h.status)}</span></td><td>Proc: ${h.total_processados || 0} · Novos: ${h.total_criados || 0} · Mantidos: ${h.total_duplicados_ignorados || 0}</td><td>${esc(h.mensagem)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nenhuma integração realizada ainda.</p>'}
+        </div>
+
+        ${resumoFinanceiroOmie()}
+      </details>
+
+      <details id="omieConfigAvancadas" class="panel omieDisclosure" ${state.configAvancadasOpen ? 'open' : ''}>
+        <summary>Configurações avançadas</summary>
+
+        <form id="omieConexaoForm" class="panel">
+          <div style="margin-bottom:10px">
+            <h3 style="margin:0">Conexão com o OMIE</h3>
+            <div class="hint" style="margin-top:2px">${esc(currentCompany?.nome || '')} · As chaves são protegidas no servidor e nunca ficam salvas no navegador.</div>
+          </div>
+          <div class="omieGrid2">
+            <div>
+              <label for="omieAppKeyInput">App Key</label>
+              <input id="omieAppKeyInput" name="app_key" type="password" autocomplete="off" placeholder="${temCred ? 'Chave salva (' + esc(conn.app_key_mascarada || 'configurada') + ') — deixe vazio para manter' : 'Informe a App Key do aplicativo OMIE'}" ${canCred ? '' : 'disabled'}>
+            </div>
+            <div>
+              <label for="omieAppSecretInput">App Secret</label>
+              <input id="omieAppSecretInput" name="app_secret" type="password" autocomplete="off" placeholder="${temCred ? 'Deixe vazio para manter a App Secret salva' : 'Informe a App Secret do aplicativo OMIE'}" ${canCred ? '' : 'disabled'}>
+            </div>
+          </div>
+          <div class="omieActions" style="margin-top:12px">
+            <button id="omieBtnSalvarConexao" type="submit" class="btn primary" ${!canCred || state.syncBusy ? 'disabled' : ''}>Salvar conexão</button>
+            <button id="omieBtnTestarConexao" type="button" class="btn secondary" ${!canSync || state.syncBusy ? 'disabled' : ''}>Testar conexão</button>
+          </div>
+          <div id="omieStatusConexao" style="margin-top:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span style="display:inline-flex;align-items:center;gap:6px;font-weight:700;color:${conectado ? '#15803d' : '#b91c1c'}">
+              <span aria-hidden="true" style="width:10px;height:10px;border-radius:50%;display:inline-block;background:${conectado ? '#16a34a' : '#dc2626'}"></span>
+              ${conectado ? 'Conectado ao OMIE' : 'Desconectado'}
+            </span>
+            <span class="hint">${esc(statusDetalhe)}</span>
+          </div>
+        </form>
+
+        <details id="omieApiAdvanced" class="omieDisclosure" ${state.apiAdvanced ? 'open' : ''}>
+          <summary>Operações individuais</summary>
+          <div class="omieActions" style="margin:0 0 10px">
+            <button id="omieBtnCadProdutos" type="button" class="btn secondary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>Enviar somente produtos</button>
+            ${state.ultimoEnvioProdutos?.retidos?.length ? `<button id="omieBtnReenviarRetidos" type="button" class="btn secondary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>Reenviar somente retidos (${state.ultimoEnvioProdutos.retidos.length})</button>` : ''}
+            <button id="omieBtnSyncObraCompleta" type="button" class="btn secondary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>Enviar obra completa (todas as etapas)</button>
+          </div>
+          <div class="omieApiActions">
+            <div class="omieActionCard">
+              <div>
+                <strong>Cliente</strong>
+                <p>Usa os dados informados nesta sessão.</p>
+              </div>
+              <button id="omieBtnCadCliente" type="button" class="btn secondary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>Enviar cliente</button>
+            </div>
+            <div class="omieActionCard">
+              <div>
+                <strong>Projeto</strong>
+                <p>Vincula a obra ao projeto no OMIE.</p>
+              </div>
+              <button id="omieBtnCadProjeto" type="button" class="btn secondary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>Enviar projeto</button>
+            </div>
+            <div class="omieActionCard">
+              <div>
+                <strong>Pedido de venda</strong>
+                <p>Envia a fabricação sem emitir nota fiscal.</p>
+              </div>
+              <button id="omieBtnEnviarPV" type="button" class="btn secondary" ${!canSync || !envioReal || state.syncBusy ? 'disabled' : ''}>Enviar pedido de venda</button>
+            </div>
+            <div class="omieActionCard">
+              <div>
+                <strong>Clientes e fornecedores</strong>
+                <p>Confere cadastros já existentes no OMIE.</p>
+              </div>
+              <button id="omieBtnSyncClientes" type="button" class="btn secondary" ${!canSync || !usaConexaoRealLeitura() || state.syncBusy ? 'disabled' : ''}>Sincronizar clientes e fornecedores</button>
+            </div>
+          </div>
+          ${!sel.ordem_servico ? osFormHtml : ''}
+        </details>
       </details>
     `;
   }
@@ -1310,9 +1517,9 @@
             </select>
           </div>
         </div>
-        <div class="omieTabs omieMainTabs" role="group" aria-label="Tipo de integração">
+        <div class="omieTabs omieMainTabs" role="group" aria-label="Escolha como integrar">
+          <button type="button" class="omieTab ${state.tab === 'api' ? 'active' : ''}" aria-pressed="${state.tab === 'api'}" data-omie-tab="api">Integrar com OMIE</button>
           <button type="button" class="omieTab ${state.tab === 'geracao' ? 'active' : ''}" aria-pressed="${state.tab === 'geracao'}" data-omie-tab="geracao">Gerar planilha OMIE</button>
-          <button type="button" class="omieTab ${state.tab === 'api' ? 'active' : ''}" aria-pressed="${state.tab === 'api'}" data-omie-tab="api">Enviar diretamente ao OMIE</button>
         </div>
         ${obraAtual && state.obraData && state.apiCore?.resumirConferenciaObraOmie ? (() => {
           const conf = state.apiCore.resumirConferenciaObraOmie(contextoAtual());
@@ -1321,17 +1528,17 @@
             <div id="omieConferenciaObraCard" class="omieConnStrip" style="margin-top:10px;flex-wrap:wrap;gap:12px">
               <div>
                 <strong>${esc(conf.projeto)}</strong>
-                <div class="hint">Cliente: ${esc(conf.cliente || '(informar CNPJ/Razão Social em memória)')}</div>
+                <div class="hint">Cliente: ${esc(conf.cliente || '(informar CNPJ ou CPF ao enviar)')}</div>
               </div>
               <div class="hint">
                 <strong>${conf.esquadriasQtdTipos}</strong> tipologia(s) (${conf.esquadriasQtdPecas} pç) ·
-                Fabricação (NF-e): <strong>${esc(fmtR(conf.totalFabricacao))}</strong> ·
-                Instalação (NFS-e): <strong>${esc(fmtR(conf.totalInstalacao))}</strong>
+                Fabricação: <strong>${esc(fmtR(conf.totalFabricacao))}</strong> ·
+                Instalação: <strong>${esc(fmtR(conf.totalInstalacao))}</strong>
               </div>
               <div class="hint">
                 Perfis: <strong>${conf.perfisQtdTipos}</strong> · Acessórios: <strong>${conf.acessoriosQtdTipos}</strong> ·
                 NCM preenchido: <strong>${conf.itensNcmPreenchido}</strong> · Revisados: <strong>${conf.itensComNcm}</strong>
-                ${conf.itensNcmNaoRevisado ? ` · <span>${conf.itensNcmNaoRevisado} NCM não revisado(s)</span>` : ''}
+                ${conf.itensNcmNaoRevisado ? ` · <span>${conf.itensNcmNaoRevisado} não revisado(s)</span>` : ''}
                 ${conf.itensNcmAusente ? ` · <strong style="color:#92400e">${conf.itensNcmAusente} sem NCM</strong>` : ''}
                 ${podeConsultar() && temPermissao('cadastros.consultar') ? '<button type="button" id="omieRevisarFiscal" class="btn secondary" style="padding:4px 8px;font-size:12px">Revisar NCM e CFOP</button>' : ''}
                 ${state.tab === 'geracao' && state.diagnostico?.prontoPorTipo?.[state.tipoId]?.bloqueios ? ` · <strong style="color:#991b1b">${state.diagnostico.prontoPorTipo[state.tipoId].bloqueios} pendência(s) deste modelo</strong>` : ''}
@@ -1339,9 +1546,9 @@
             </div>
           `;
         })() : ''}
-        ${['api', 'geracao'].includes(state.tab) ? resumoFinanceiroOmie() : ''}
+        ${state.tab === 'geracao' ? resumoFinanceiroOmie() : ''}
         <details id="omieGeneralAdvanced" class="omieDisclosure" ${['cadastros','equivalencias','diagnostico'].includes(state.tab) ? 'open' : ''}>
-          <summary>Dados da obra e opções avançadas</summary>
+          <summary>Dados da obra e ajustes complementares</summary>
           <div class="omieActions">
             <button type="button" class="omieTab ${state.tab === 'cadastros' ? 'active' : ''}" data-omie-tab="cadastros">Dados da obra</button>
             <button type="button" class="omieTab ${state.tab === 'equivalencias' ? 'active' : ''}" data-omie-tab="equivalencias">Parâmetros e equivalências</button>
@@ -1371,6 +1578,7 @@
       state.decisoesRascunho = new Map();
       state.visaoPendencias = null;
       state.filtroPendencias = '';
+      state.integracaoEtapa = 'selecao';
       state.feedback = null;
       state.tab = null;
       state.etapaValidada = false;
@@ -1380,6 +1588,7 @@
     el('omieTipoSelect')?.addEventListener('change', e => {
       state.tipoId = e.target.value;
       state.tab = null;
+      state.integracaoEtapa = 'selecao';
       state.etapaValidada = false;
       state.confirmacao = null;
       state.templateAtual = state.companyId ? loadTemplateMem(state.companyId, state.tipoId) : null;
@@ -1390,6 +1599,7 @@
       btn.addEventListener('click', () => {
         const tab = btn.getAttribute('data-omie-tab');
         state.tab = state.tab === tab ? null : tab;
+        state.integracaoEtapa = 'selecao';
         state.etapaValidada = false;
         state.confirmacao = null;
         render();
@@ -2537,10 +2747,141 @@
     }
   }
 
+  async function executarIntegracaoSelecionada() {
+    if (!podeSincronizar() || state.syncBusy || !state.apiCore) return;
+    if (!usaApiReal()) {
+      setFeedback('Configure e valide a conexão com o OMIE em Configurações avançadas antes de enviar.', true);
+      return;
+    }
+    const sel = state.selecaoEnvio || {};
+    const ordem = [
+      { id: 'cliente', label: 'Cliente da obra', acao: 'cadastrar_cliente_obra' },
+      { id: 'projeto', label: 'Projeto da obra', acao: 'cadastrar_obra_projeto' },
+      { id: 'produtos', label: 'Produtos da obra', acao: 'cadastrar_produtos_obra' },
+      { id: 'pedido_venda', label: 'Pedido de venda (Fabricação)', acao: 'enviar_pedido_venda' },
+      { id: 'ordem_servico', label: 'Ordem de serviço (Instalação)', acao: 'enviar_ordem_servico' },
+    ].filter(x => sel[x.id] === true);
+
+    if (!ordem.length) {
+      setFeedback('Selecione pelo menos um item para enviar ao OMIE.', true);
+      return;
+    }
+    const formOs = el('omieOsForm');
+    const osDados = formOs ? Object.fromEntries(new FormData(formOs).entries()) : (state.osRascunho || {});
+    if (osDados.cliente_cnpj_cpf || osDados.cliente_razao_social) {
+      atualizarDadosSessaoEmMemoria({
+        ...(osDados.cliente_cnpj_cpf ? { cliente_cnpj_cpf: osDados.cliente_cnpj_cpf } : {}),
+        ...(osDados.cliente_razao_social ? { cliente_razao_social: osDados.cliente_razao_social } : {}),
+      });
+    }
+
+    state.integracaoEtapa = 'selecao';
+    state.osRascunho = null;
+    if (ordem.length === 1) {
+      const unico = ordem[0];
+      await executarAcaoApi(unico.acao, unico.id === 'ordem_servico' ? { osDados } : {});
+      return;
+    }
+
+    const empresa = state.companyId, obra = state.obraId;
+    const ctx = { ...contextoAtual(), osDados };
+    const etapasUi = ordem.map(e => ({ id: e.id, label: e.label, status: 'aguardando', detalhe: '' }));
+    state.feedback = null;
+    state.syncBusy = true;
+    state.confirmacao = null;
+    state.syncProgresso = { ativo: true, parcial: false, modoSimulado: false, etapas: etapasUi, concluidas: [] };
+    state.processo = { ativo: true, etapa: 'Enviando itens selecionados para o OMIE…', erro: null, retryFn: executarIntegracaoSelecionada };
+    render();
+    try {
+      let produtosParciais = false;
+      const fluxo = await state.apiCore.executarFluxoComRecuperacao(
+        ordem,
+        async etapa => {
+          const ui = etapasUi.find(x => x.id === etapa.id);
+          if (ui) { ui.status = 'executando'; ui.detalhe = 'Enviando para o OMIE…'; }
+          render();
+          const res = await executarAcaoReal(etapa.acao, { ...ctx, osDados }, etapa.id === 'ordem_servico' ? { osDados } : {}, empresa, obra);
+          if (etapa.id === 'produtos' && (res?.parcial || res?.interrompido)) {
+            produtosParciais = true;
+            if (ui) { ui.status = 'pendente'; ui.detalhe = res.mensagem || 'Envio parcial — confira as pendências acima.'; }
+          } else if (ui) {
+            ui.status = 'concluida';
+            ui.detalhe = res.mensagem || 'Confirmado no OMIE.';
+          }
+          render();
+          return res;
+        },
+        [],
+      );
+      if (!fluxo.ok) {
+        const uiErr = etapasUi.find(x => x.id === fluxo.etapaFalha?.id);
+        if (uiErr) { uiErr.status = 'erro'; uiErr.detalhe = fluxo.erro; }
+        state.syncProgresso = { ativo: false, parcial: true, modoSimulado: false, etapas: etapasUi, concluidas: fluxo.concluidas };
+        state.processo = { ativo: false, etapa: `Não foi possível concluir: ${fluxo.etapaFalha?.label || ''}`, erro: fluxo.erro, retryFn: executarIntegracaoSelecionada };
+        setFeedback(fluxo.erro, true);
+      } else if (produtosParciais) {
+        state.syncProgresso = { ativo: false, parcial: true, modoSimulado: false, etapas: etapasUi, concluidas: fluxo.concluidas.filter(id => id !== 'produtos') };
+        state.processo = null;
+        setFeedback('Envio parcial concluído. Confira as pendências de produtos acima para continuar depois.');
+      } else {
+        state.syncProgresso = { ativo: false, parcial: false, modoSimulado: false, etapas: etapasUi, concluidas: fluxo.concluidas };
+        state.processo = null;
+        const msgOk = `${ordem.length} item(ns) enviado(s) e confirmado(s) no OMIE sem emissão de nota fiscal.`;
+        state.confirmacao = { titulo: 'Envio confirmado no OMIE', detalhe: msgOk, timestamp: new Date().toISOString() };
+        setFeedback(msgOk);
+      }
+    } catch (err) {
+      state.processo = null;
+      if (state.syncProgresso) state.syncProgresso.ativo = false;
+      setFeedback(state.apiCore.traduzirErroOmie(err), true);
+    } finally {
+      state.etapaEnvio = null;
+      state.syncBusy = false;
+      render();
+    }
+  }
+
   function bindTabEvents() {
-    for (const [id, key] of [['omieApiAdvanced','apiAdvanced'], ['omieApiDetails','apiDetails'], ['omiePlanilhaComplementar','spreadsheetAdvanced']]) {
+    for (const [id, key] of [['omieConfigAvancadas','configAvancadasOpen'], ['omieApiAdvanced','apiAdvanced'], ['omieApiDetails','apiDetails'], ['omiePlanilhaComplementar','spreadsheetAdvanced']]) {
       el(id)?.addEventListener('toggle', e => { state[key] = e.target.open; });
     }
+    const salvarCamposClienteInline = () => {
+      const docEl = el('omieInlineCliDoc');
+      const nomeEl = el('omieInlineCliNome');
+      if (!docEl && !nomeEl) return;
+      const patch = {};
+      if (docEl) patch.cliente_cnpj_cpf = docEl.value.trim();
+      if (nomeEl) patch.cliente_razao_social = nomeEl.value.trim();
+      atualizarDadosSessaoEmMemoria(patch);
+    };
+    el('omieInlineCliDoc')?.addEventListener('change', salvarCamposClienteInline);
+    el('omieInlineCliNome')?.addEventListener('change', salvarCamposClienteInline);
+    el('omieApiFluxoObraPanel')?.querySelectorAll('[data-omie-sel]').forEach(chk => {
+      chk.addEventListener('change', () => {
+        salvarCamposClienteInline();
+        const k = chk.getAttribute('data-omie-sel');
+        if (k) state.selecaoEnvio = { ...state.selecaoEnvio, [k]: chk.checked };
+        render();
+      });
+    });
+    el('omieBtnConferirEnvio')?.addEventListener('click', () => {
+      salvarCamposClienteInline();
+      const formOsAtual = el('omieOsForm');
+      state.osRascunho = formOsAtual ? Object.fromEntries(new FormData(formOsAtual).entries()) : null;
+      const sel = state.selecaoEnvio || {};
+      if (!Object.values(sel).some(Boolean)) {
+        setFeedback('Marque pelo menos uma opção para continuar.', true);
+        return;
+      }
+      state.integracaoEtapa = 'conferencia';
+      render();
+    });
+    el('omieBtnVoltarSelecao')?.addEventListener('click', () => {
+      state.integracaoEtapa = 'selecao';
+      render();
+    });
+    el('omieBtnConfirmarEnvio')?.addEventListener('click', () => void executarIntegracaoSelecionada());
+    el('omieRevisarFiscalConf')?.addEventListener('click', abrirRevisaoFiscal);
     el('omieBtnAtivarDemo')?.addEventListener('click', () => void ativarEnvioDemo(true));
     el('omieBtnDesativarDemo')?.addEventListener('click', () => void ativarEnvioDemo(false));
     el('omieBtnConsultaReal')?.addEventListener('click', () => void consultarDemoReal());
