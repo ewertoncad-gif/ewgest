@@ -40,8 +40,11 @@
     if (el('omiePage') && !el('omiePage').classList.contains('hidden')) setFeedback(mensagem, true);
     else if (el('cadastrosMessage')) el('cadastrosMessage').textContent = mensagem;
   }
-  async function abrirRevisaoFiscal() {
+  async function abrirRevisaoFiscal(evento) {
     const empresa = currentCompany?.id;
+    const modoObra = evento?.currentTarget?.id === 'omieRevisarFiscal';
+    const obraSelecionada = modoObra ? state.obraId : null;
+    const podeEditar = () => podeConfigurar();
     const dialog = el('fiscalOmie');
     if (!empresa || !podeConsultar() || !temPermissao('cadastros.consultar')) {
       avisarFalhaFiscal('Acesso ao cadastro fiscal indisponível. Confira as permissões da sessão.');
@@ -52,12 +55,19 @@
       return;
     }
     if (dialog.open) return;
+    if (modoObra && (!obraSelecionada || state.companyId !== empresa || !state.obraData)) {
+      avisarFalhaFiscal('Selecione uma obra e aguarde o carregamento dos materiais.');
+      return;
+    }
     const corpo = dialog.querySelector('section');
     const abertura = ++aberturaFiscal;
-    const atual = () => aberturaFiscal === abertura && dialog.open && currentCompany?.id === empresa && podeConsultar() && temPermissao('cadastros.consultar');
+    const atual = () => aberturaFiscal === abertura && dialog.open && currentCompany?.id === empresa && podeConsultar() && temPermissao('cadastros.consultar') && (!modoObra || state.obraId === obraSelecionada);
     corpo.textContent = 'Consultando regras da empresa…';
+    dialog.classList.toggle('omieFiscalModalObra', modoObra);
+    el('fiscalOmieTitulo').textContent = modoObra ? 'Revisão fiscal da obra' : 'NCM e CFOP';
     try {
       dialog.showModal();
+      dialog.scrollTop = 0;
       await ensureSession();
       const rpc = (nome, dados) => request('/rest/v1/rpc/ew_omie_'+nome,{method:'POST',token:session.access_token,body:{p_empresa_id:empresa,...dados}});
       const [core, data, fornecedores] = await Promise.all([loadCore(), rpc('consultar',{p_obra_id:null}),
@@ -67,16 +77,37 @@
       let mapa = core.regrasFiscais(data.equivalencias);
       const familias = core.familiasFiscais;
       const produtosObra = new Map();
+      let materiaisDaObra = [];
+      const chaveProduto = m => 'P:'+String(m.codigo_omie || m.codigo || '').trim().toUpperCase();
       function atualizarProdutos() {
-        produtosObra.clear();
-        if (state.companyId !== empresa || !state.obraData) return;
-        for (const m of core.montarMateriaisNecessariosObra({...contextoAtual(), equivalencias: data.equivalencias})) {
-          const id = 'P:'+String(m.codigo_omie || m.codigo || '').trim().toUpperCase();
+        produtosObra.clear(); materiaisDaObra = [];
+        if (!modoObra || state.companyId !== empresa || state.obraId !== obraSelecionada || !state.obraData) return;
+        materiaisDaObra = core.montarMateriaisNecessariosObra({...contextoAtual(), equivalencias: data.equivalencias});
+        for (const m of materiaisDaObra) {
+          const id = chaveProduto(m);
           if (id !== 'P:' && !produtosObra.has(id)) produtosObra.set(id, m);
         }
       }
       atualizarProdutos();
-      corpo.innerHTML = `<p class="muted">${esc(currentCompany.nome)} · Regras revisadas têm prioridade sobre sugestões automáticas e valem para as próximas integrações.</p>
+      const obraFiscal = modoObra ? contextoAtual().obra : {};
+      corpo.innerHTML = `<div id="omieFiscalListaObra" ${modoObra?'':'hidden'}>
+          <div class="omieFiscalSubhead">
+            <div><strong>${esc([obraFiscal.codigo,obraFiscal.nome].filter(Boolean).join(' · '))}</strong><div class="muted" id="omieFiscalTotal"></div></div>
+            <button type="button" class="btn secondary" id="omieFiscalRegrasGerais">Regras gerais da empresa</button>
+          </div>
+          <div class="omieTabs omieFiscalFiltros" role="group" aria-label="Classificação fiscal">
+            <button type="button" class="omieTab" data-fiscal-filtro="sugeridos">Sugestões automáticas</button>
+            <button type="button" class="omieTab" data-fiscal-filtro="cadastrados">Já cadastrados / informados</button>
+            <button type="button" class="omieTab" data-fiscal-filtro="sem">Sem classificação</button>
+          </div>
+          <label class="omieFiscalBusca">Buscar na obra<input type="search" id="omieFiscalBuscaObra" placeholder="Código, descrição, NCM ou CFOP"></label>
+          <p class="hint">Sugestões ainda precisam de revisão. O CFOP aparece quando há uma classificação de entrada definida.</p>
+          <p id="omieFiscalListaAviso" role="status" aria-live="polite"></p>
+          <div id="omieFiscalGrupos"></div>
+        </div>
+        <div id="omieFiscalEditor" ${modoObra?'hidden':''}>
+        ${modoObra?'<button type="button" class="btn secondary" id="omieFiscalVoltar">← Voltar à lista da obra</button>':''}
+        <p id="omieFiscalEditorTitulo" class="muted">${esc(currentCompany.nome)} · Regras revisadas valem para as próximas integrações.</p>
         <form class="cadastrosNovoForm">
         <label>Aplicar a<select name="grupo"><option value="">Produto específico</option>${familias.map(([id,n])=>'<option value="'+id+'">'+esc(n)+'</option>').join('')}</select></label>
         <label>Código do produto no Omie<input name="codigo" maxlength="60" required placeholder="Mesmo código da coluna C"></label>
@@ -92,12 +123,82 @@
         <label style="flex-basis:100%"><input type="checkbox" style="width:auto" name="revisado" required> Revisei a classificação e a operação fiscal.</label>
         <button class="btn primary" type="submit">Salvar regra</button>
         <button class="btn secondary" type="button" name="inativar" hidden>Desativar regra</button></form>
-        <p role="status"></p><label>Buscar produto ou família<input type="search" name="buscaFiscal" placeholder="Código, descrição ou NCM"></label><div class="cadastrosList"></div>`;
-      const form = corpo.querySelector('form'), f = form.elements, aviso = corpo.querySelector('[role=status]');
+        <p id="omieFiscalEditorAviso" role="status"></p>
+        <div id="omieFiscalRegrasLista"><label>Buscar produto ou família<input type="search" name="buscaFiscal" placeholder="Código, descrição ou NCM"></label><div class="cadastrosList"></div></div></div>`;
+      const listaObra = corpo.querySelector('#omieFiscalListaObra');
+      const editor = corpo.querySelector('#omieFiscalEditor');
+      const form = editor.querySelector('form'), f = form.elements, aviso = editor.querySelector('[role=status]');
+      const listaRegras = editor.querySelector('#omieFiscalRegrasLista');
+      const avisoLista = corpo.querySelector('#omieFiscalListaAviso');
+      let filtroObra = 'sugeridos', modoEditor = 'geral', matSelecionado = null;
+      const categoria = m => (m.ncm_sugerido || m.cfop_sugerido) ? 'sugeridos' : (m.ncm || m.cfop_entrada) ? 'cadastrados' : 'sem';
+      const tituloGrupo = g => ({'Esquadria':'Esquadrias','Perfil de Alumínio':'Perfis de alumínio','Acessório':'Acessórios'})[g] || g || 'Outros itens';
+      const campoFiscal = (codigo, sugerido, sessao = false) => codigo
+        ? '<strong>'+esc(codigo)+'</strong><small class="omieFiscalOrigem '+(sugerido?'sugerido':'')+'">'+(sugerido?'Sugerido':sessao?'Informado na sessão':'Cadastrado')+'</small>'
+        : '<span class="muted">—</span><small class="omieFiscalOrigem">Não definido</small>';
+      function listarObra() {
+        if (!modoObra) return;
+        const grupos = new Map();
+        const contagens = {sugeridos:0,cadastrados:0,sem:0};
+        const busca = core.normalizarTexto(corpo.querySelector('#omieFiscalBuscaObra').value);
+        materiaisDaObra.forEach((m,idx)=>{
+          const cat=categoria(m); contagens[cat]++;
+          const grupo=tituloGrupo(m.grupo);
+          if (cat!==filtroObra || (busca && !core.normalizarTexto([m.codigo_visivel,m.codigo,m.codigo_omie,m.descricao,m.ncm,m.cfop_entrada,grupo].filter(Boolean).join(' ')).includes(busca))) return;
+          if (!grupos.has(grupo)) grupos.set(grupo,[]);
+          grupos.get(grupo).push({m,idx});
+        });
+        corpo.querySelector('#omieFiscalTotal').textContent= materiaisDaObra.length+' item(ns) da obra';
+        const nomes={sugeridos:'Sugestões automáticas',cadastrados:'Já cadastrados / informados',sem:'Sem classificação'};
+        corpo.querySelectorAll('[data-fiscal-filtro]').forEach(b=>{
+          const cat=b.dataset.fiscalFiltro;
+          b.textContent=nomes[cat]+' ('+contagens[cat]+')';
+          b.classList.toggle('active',cat===filtroObra);
+          b.setAttribute('aria-pressed',String(cat===filtroObra));
+        });
+        const destino=corpo.querySelector('#omieFiscalGrupos');
+        destino.innerHTML='';
+        if (!grupos.size) {
+          destino.innerHTML='<p class="omieFiscalVazio muted">'+(busca?'Nenhum item encontrado para a busca.':'Nenhum item nesta classificação.')+'</p>';
+          return;
+        }
+        for (const [grupo,linhas] of grupos) {
+          const bloco=document.createElement('details'); bloco.open=true; bloco.className='omieFiscalGrupo'; bloco.dataset.grupo=grupo;
+          const linhasHtml=linhas.map(({m,idx})=>'<tr data-fiscal-item="'+idx+'"><td data-label="Código"><strong>'+esc(m.codigo_omie||m.codigo)+'</strong></td><td data-label="Descrição">'+esc(m.descricao)+'</td><td data-label="NCM">'+campoFiscal(m.ncm,m.ncm_sugerido,m.ncm_status==='Confirmado na sessão')+'</td><td data-label="CFOP de entrada">'+campoFiscal(m.cfop_entrada,m.cfop_sugerido)+'</td>'+ (podeEditar()?'<td data-label="Ação"><button type="button" class="btn secondary" data-fiscal-editar="'+idx+'">'+(categoria(m)==='cadastrados'?'Editar regra':'Revisar')+'</button></td>':'')+'</tr>').join('');
+          bloco.innerHTML='<summary>'+esc(grupo)+' <span>'+linhas.length+' item(ns)</span></summary><div class="omieTableWrap"><table class="omieTable omieFiscalTabela"><thead><tr><th>Código</th><th>Descrição</th><th>NCM</th><th>CFOP de entrada</th>'+(podeEditar()?'<th>Ação</th>':'')+'</tr></thead><tbody>'+linhasHtml+'</tbody></table></div>';
+          destino.append(bloco);
+        }
+        destino.querySelectorAll('[data-fiscal-editar]').forEach(b=>b.onclick=()=>abrirEditorProduto(materiaisDaObra[Number(b.dataset.fiscalEditar)]));
+      }
+      function mostrarListaObra(mensagem='') {
+        modoEditor='geral'; matSelecionado=null; editor.hidden=true; listaObra.hidden=false;
+        avisoLista.textContent=mensagem;
+        listarObra(); dialog.scrollTop=0;
+      }
+      function abrirEditorProduto(m) {
+        if (!m || !podeEditar() || !atual()) return;
+        modoEditor='produto'; matSelecionado=m;
+        listaObra.hidden=true; editor.hidden=false; listaRegras.hidden=true;
+        f.grupo.disabled=true; f.codigo.readOnly=true;
+        f.grupo.value=''; f.codigo.value=m.codigo_omie||m.codigo;
+        corpo.querySelector('#omieFiscalEditorTitulo').textContent=[m.codigo_omie||m.codigo,m.descricao].filter(Boolean).join(' · ')+' — a regra vale para as próximas integrações.';
+        selecionar('lista'); dialog.scrollTop=0; f.ncm.focus({preventScroll:true});
+      }
+      function abrirEditorGeral() {
+        modoEditor='geral'; matSelecionado=null; listaObra.hidden=true; editor.hidden=false; listaRegras.hidden=false;
+        f.grupo.disabled=false; f.codigo.readOnly=false;
+        f.grupo.value=''; f.codigo.value='';
+        corpo.querySelector('#omieFiscalEditorTitulo').textContent=currentCompany.nome+' · Regras revisadas valem para as próximas integrações.';
+        selecionar('lista'); listar(); dialog.scrollTop=0;
+      }
+      corpo.querySelectorAll('[data-fiscal-filtro]').forEach(b=>b.onclick=()=>{filtroObra=b.dataset.fiscalFiltro; listarObra();});
+      corpo.querySelector('#omieFiscalBuscaObra').oninput=listarObra;
+      corpo.querySelector('#omieFiscalRegrasGerais').onclick=abrirEditorGeral;
+      corpo.querySelector('#omieFiscalVoltar')?.addEventListener('click',()=>mostrarListaObra());
       const chave = () => f.grupo.value ? 'F:'+f.grupo.value : 'P:'+f.codigo.value.trim().toUpperCase();
       let chaveCarregada = '';
       function selecionar(origem = 'troca') {
-        const id = chave(), r = mapa.get(id), fam = familias.find(a=>a[0]===f.grupo.value), mat = produtosObra.get(id);
+        const id = chave(), r = mapa.get(id), fam = familias.find(a=>a[0]===f.grupo.value), mat = modoEditor==='produto' && matSelecionado && chaveProduto(matSelecionado)===id ? matSelecionado : produtosObra.get(id);
         f.codigo.disabled = !!fam;
         f.forn.disabled = !!fam; f.ref.disabled = !!fam;
         f.forn.closest('label').hidden = !!fam; f.ref.closest('label').hidden = !!fam;
@@ -120,7 +221,7 @@
       function listar() {
         const lista = corpo.querySelector('.cadastrosList');
         lista.replaceChildren();
-        const ids = new Set([...familias.map(([id])=>'F:'+id),...mapa.keys(),...produtosObra.keys()]);
+        const ids = new Set([...familias.map(([id])=>'F:'+id),...mapa.keys()]);
         const busca = core.normalizarTexto(corpo.querySelector('[name=buscaFiscal]').value);
         for (const id of ids) {
           const fam = familias.find(a=>'F:'+a[0]===id), r = mapa.get(id), mat = produtosObra.get(id);
@@ -129,13 +230,14 @@
           btn.style.cssText='width:100%;margin-bottom:5px;text-align:left;white-space:normal';
           btn.textContent = [fam?.[1] || id.slice(2),mat?.descricao,r?.ncm || fam?.[2] || mat?.ncm,r?.cfop || mat?.cfop_entrada,r?'Revisado':(mat?.ncm_confirmado?'NCM cadastrado':'Não revisado · pendente de validação fiscal')].filter(Boolean).join(' · ');
           if (busca && !core.normalizarTexto(btn.textContent).includes(busca)) continue;
-          btn.onclick = () => {f.grupo.value=fam?.[0]||''; f.codigo.value=fam?'':id.slice(2); selecionar('lista'); f.ncm.focus();};
+          btn.onclick = () => {if (!podeEditar()) return; f.grupo.value=fam?.[0]||''; f.codigo.value=fam?'':id.slice(2); selecionar('lista'); f.ncm.focus();};
           lista.append(btn);
         }
       }
       listar();
+      if (modoObra) listarObra();
       corpo.querySelector('[name=buscaFiscal]').oninput = listar;
-      if (!podeConfigurar()) {form.hidden=true;aviso.textContent='Somente consulta. Edição requer permissão de configuração Omie.';return;}
+      if (!podeEditar()) {form.hidden=true;aviso.textContent='Somente consulta. Edição requer permissão de configuração Omie.';return;}
       f.grupo.onchange=()=>selecionar('grupo'); f.codigo.oninput=()=>selecionar('codigo');
       f.op.onchange=()=>{if(f.op.value) f.cfop.value=f.op.value;};
       form.oninput=e=>{if(e.target!==f.revisado) f.revisado.checked=false;};
@@ -165,7 +267,9 @@
           mapa=core.regrasFiscais(res.equivalencias);
           data.equivalencias=res.equivalencias; atualizarProdutos();
           if(state.companyId===empresa) { state.equivalencias=res.equivalencias; recalcularAnalise(); render(); }
-          listar(); selecionar('salvar'); aviso.textContent=ativo?'Regra salva para as próximas exportações.':'Regra desativada.';
+          const mensagem=ativo?'Regra salva para as próximas exportações.':'Regra desativada.';
+          if (modoObra && modoEditor==='produto') mostrarListaObra(mensagem);
+          else {listar(); if (modoObra) listarObra(); selecionar('salvar'); aviso.textContent=mensagem;}
         } catch(err) {aviso.textContent=err.message;} finally {busy=false;}
       }
       form.onsubmit=e=>{e.preventDefault();void salvar(true);};

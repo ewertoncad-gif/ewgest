@@ -85,3 +85,40 @@
 .omieSpinner{width:16px;height:16px;border-radius:50%;border:2px solid #93c5fd;border-top-color:#16354c;animation:omieSpin .8s linear infinite;flex:0 0 auto}
 @keyframes omieSpin{to{transform:rotate(360deg)}}
 .omieConfirmBox{border:1px solid #9dd8b6;background:#ecfdf5;color:#065f46;border-radius:10px;padding:10px 12px;margin:10px 0;font-size:.9rem}
+
+/* Revisão fiscal: a lista da obra vem antes da edição de regras. */
+.omieFiscalModal{width:min(710px,94vw);max-width:94vw;max-height:88vh;border:0;border-radius:16px;color:inherit;padding:0 22px 22px;box-sizing:border-box;overflow:auto}
+.omieFiscalModal.omieFiscalModalObra{width:min(1090px,94vw)}
+.omieFiscalCabecalho{position:sticky;top:0;z-index:2;background:#fff;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 0 12px;border-bottom:1px solid #e3eaf0;margin-bottom:14px}
+.omieFiscalCabecalho h2{margin:0;font-size:1.25rem}
+.omieFiscalCabecalho form{margin:0}
+.omieFiscalSubhead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.omieFiscalFiltros{margin:0 0 12px;gap:8px}
+.omieFiscalFiltros .omieTab{white-space:normal}
+.omieFiscalBusca{display:grid;gap:5px;max-width:650px;margin-bottom:6px}
+.omieFiscalBusca input{width:100%;box-sizing:border-box}
+.omieFiscalGrupo{border:1px solid #d8e2e9;border-radius:10px;margin:10px 0;padding:0 10px 10px;min-width:0}
+.omieFiscalGrupo summary{cursor:pointer;font-weight:700;padding:12px 2px}
+.omieFiscalGrupo summary span{font-size:.82rem;color:#65788b;font-weight:500;margin-left:8px}
+.omieFiscalGrupo .omieTableWrap{border:0}
+.omieFiscalTabela td{overflow-wrap:anywhere;vertical-align:middle}
+.omieFiscalTabela td:nth-child(2){width:42%}
+.omieFiscalTabela td:nth-child(3),.omieFiscalTabela td:nth-child(4){min-width:98px}
+.omieFiscalOrigem{display:block;color:#65788b;font-size:.75rem;margin-top:3px}
+.omieFiscalOrigem.sugerido{color:#8b5705;font-weight:600}
+.omieFiscalTabela .btn{font-size:.82rem;white-space:nowrap;padding:7px 11px}
+.omieFiscalVazio{padding:20px 0}
+#omieFiscalListaAviso:not(:empty){color:#17673b;background:#e7f6eb;padding:10px;border-radius:8px}
+#omieFiscalListaAviso:empty,#omieFiscalEditorAviso:empty{display:none}
+#omieFiscalEditor[hidden],#omieFiscalListaObra[hidden],#omieFiscalRegrasLista[hidden]{display:none!important}
+@media(max-width:640px){
+ .omieFiscalModal{padding:0 12px 12px}
+ .omieFiscalFiltros .omieTab{flex:1 1 100%}
+ .omieFiscalTabela thead{display:none}
+ .omieFiscalTabela,.omieFiscalTabela tbody,.omieFiscalTabela tr{display:block;width:100%}
+ .omieFiscalTabela tr{padding:8px 0;border-bottom:1px solid #d8e2e9}
+ .omieFiscalTabela td{display:grid;grid-template-columns:104px minmax(0,1fr);gap:6px;width:100%!important;box-sizing:border-box;min-width:0!important;border:0;padding:4px 0}
+ .omieFiscalTabela td::before{content:attr(data-label);color:#65788b;font-weight:600}
+ .omieFiscalTabela td .omieFiscalOrigem{grid-column:2}
+ .omieFiscalTabela td[data-label="Ação"]::before{content:''}
+}
