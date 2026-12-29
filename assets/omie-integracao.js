@@ -28,16 +28,36 @@
 
   let corePromise = null;
   let apiCorePromise = null;
-  // Reutiliza as permissões e a auditoria de equivalências da empresa.
-  el('abrirFiscalOmie')?.addEventListener('click', async () => {
+  // A janela fiscal é compartilhada entre Cadastros e Integração OMIE, fora das telas ocultáveis.
+  let aberturaFiscal = 0;
+  function fecharRevisaoFiscal() {
+    aberturaFiscal++;
+    const dialog = el('fiscalOmie');
+    if (dialog?.open) dialog.close();
+    dialog?.querySelector('section')?.replaceChildren();
+  }
+  function avisarFalhaFiscal(mensagem) {
+    if (el('omiePage') && !el('omiePage').classList.contains('hidden')) setFeedback(mensagem, true);
+    else if (el('cadastrosMessage')) el('cadastrosMessage').textContent = mensagem;
+  }
+  async function abrirRevisaoFiscal() {
     const empresa = currentCompany?.id;
     const dialog = el('fiscalOmie');
-    if (!empresa || !podeConsultar() || !temPermissao('cadastros.consultar')) return;
+    if (!empresa || !podeConsultar() || !temPermissao('cadastros.consultar')) {
+      avisarFalhaFiscal('Acesso ao cadastro fiscal indisponível. Confira as permissões da sessão.');
+      return;
+    }
+    if (!dialog || !dialog.querySelector('section')) {
+      avisarFalhaFiscal('Não foi possível abrir o cadastro fiscal. Atualize a página e tente novamente.');
+      return;
+    }
+    if (dialog.open) return;
     const corpo = dialog.querySelector('section');
-    const atual = () => dialog.open && currentCompany?.id === empresa && podeConsultar();
+    const abertura = ++aberturaFiscal;
+    const atual = () => aberturaFiscal === abertura && dialog.open && currentCompany?.id === empresa && podeConsultar() && temPermissao('cadastros.consultar');
     corpo.textContent = 'Consultando regras da empresa…';
-    dialog.showModal();
     try {
+      dialog.showModal();
       await ensureSession();
       const rpc = (nome, dados) => request('/rest/v1/rpc/ew_omie_'+nome,{method:'POST',token:session.access_token,body:{p_empresa_id:empresa,...dados}});
       const [core, data, fornecedores] = await Promise.all([loadCore(), rpc('consultar',{p_obra_id:null}),
@@ -81,10 +101,16 @@
         f.codigo.disabled = !!fam;
         f.forn.disabled = !!fam; f.ref.disabled = !!fam;
         f.forn.closest('label').hidden = !!fam; f.ref.closest('label').hidden = !!fam;
-        if (origem !== 'codigo' || r || mat || chaveCarregada) {
+        if (origem !== 'codigo' || r || chaveCarregada) {
           f.ncm.value = r?.ncm || fam?.[2] || mat?.ncm || '';
           f.forn.value = r?.forn || ''; f.ref.value = r?.ref || ''; f.cfop.value = r?.cfop || mat?.cfop_entrada || '';
           f.op.value = ['1101','2101','1102','2102'].includes(f.cfop.value) ? f.cfop.value : '';
+        } else if (mat) {
+          // Ao digitar um código sem regra salva, complete somente campos ainda vazios.
+          // Não sobrescreva uma classificação que o profissional já começou a informar.
+          if (!f.ncm.value.trim()) f.ncm.value = mat.ncm || '';
+          if (!f.cfop.value.trim()) f.cfop.value = mat.cfop_entrada || '';
+          if (!f.op.value && ['1101','2101','1102','2102'].includes(f.cfop.value)) f.op.value = f.cfop.value;
         }
         chaveCarregada = (r || mat || fam) ? id : '';
         f.revisado.checked = false;
@@ -144,7 +170,15 @@
       }
       form.onsubmit=e=>{e.preventDefault();void salvar(true);};
       f.inativar.onclick=()=>void salvar(false);
-    } catch(err) {if(atual()) corpo.textContent=err.message;}
+    } catch(err) {
+      if (atual()) corpo.textContent = err.message || 'Não foi possível consultar as regras fiscais.';
+      else if (aberturaFiscal === abertura && !dialog.open) avisarFalhaFiscal(err.message || 'Não foi possível abrir o cadastro fiscal.');
+    }
+  }
+  el('abrirFiscalOmie')?.addEventListener('click', abrirRevisaoFiscal);
+  el('fiscalOmie')?.addEventListener('close', () => {
+    // Descartar conteúdo e invalidar respostas de uma abertura anterior.
+    if (!el('fiscalOmie')?.open) fecharRevisaoFiscal();
   });
 
   const loadCore = () => {
@@ -1224,7 +1258,7 @@
       const fn = state.processo?.retryFn;
       if (typeof fn === 'function') void fn();
     });
-    el('omieRevisarFiscal')?.addEventListener('click', () => el('abrirFiscalOmie')?.click());
+    el('omieRevisarFiscal')?.addEventListener('click', abrirRevisaoFiscal);
     el('omieObraSelect')?.addEventListener('change', e => {
       if (state.syncBusy) return;
       state.obraId = e.target.value;
@@ -3062,6 +3096,7 @@
   }
 
   function encerrarSessaoOmie() {
+    fecharRevisaoFiscal();
     abortarTodasOperacoes('session_end');
     state.tab = null;
     descartarDadosSensiveisMemoria({ limparTodasEmpresas: true });
@@ -3079,6 +3114,7 @@
   }
 
   function limparOmieView() {
+    fecharRevisaoFiscal();
     abortarTodasOperacoes('view_clear');
     state.tab = null;
     descartarDadosSensiveisMemoria();

@@ -149,9 +149,16 @@ try {
 
   await page.evaluate(() => {
     document.getElementById('startup').classList.add('hidden');
-    document.getElementById('abrirFiscalOmie').click();
+    document.getElementById('omiePage').classList.remove('hidden');
+    window.ewOmieIntegracao.abrir();
   });
-  await page.waitForSelector('#fiscalOmie select[name="grupo"]',{state:'attached'});
+  await page.waitForSelector('#omieRevisarFiscal',{state:'visible'});
+  assert.equal(await page.locator('#cadastros').isHidden(),true,'Cadastros deve continuar oculto durante a integração');
+  const obraAntes = await page.inputValue('#omieObraSelect');
+  await page.click('#omieRevisarFiscal');
+  await page.waitForSelector('#fiscalOmie select[name="grupo"]',{state:'visible'});
+  assert.ok(await page.locator('#fiscalOmie').isVisible(),'Atalho precisa abrir uma janela realmente visível na integração');
+  assert.ok(await page.locator('#fiscalOmie').evaluate(d=>d.matches(':modal')),'Cadastro fiscal deve estar em modal');
   await page.evaluate(()=>{
     const listaTxt = document.querySelector('#fiscalOmie .cadastrosList')?.textContent || '';
     if (!listaTxt.includes('pendente de validação fiscal')) throw Error('Lista fiscal deve sinalizar sugestão pendente de validação fiscal');
@@ -169,12 +176,28 @@ try {
     f.requestSubmit();
   });
   await page.waitForFunction(()=>document.querySelector('#fiscalOmie [role=status]')?.textContent.includes('Regra salva'));
+  await page.click('#fiscalOmie form[method="dialog"] button');
+  await page.waitForSelector('#fiscalOmie',{state:'hidden'});
+  assert.equal(await page.inputValue('#omieObraSelect'),obraAntes,'Fechar deve preservar a seleção da obra');
+  assert.equal(await page.locator('#cadastros').isHidden(),true,'Atalho não deve navegar para Cadastros');
+
+  // O mesmo modal deve abrir também pelo cadastro original, sem depender da aba OMIE.
   await page.evaluate(()=>{
-    document.querySelector('#fiscalOmie').close();
+    document.getElementById('omiePage').classList.add('hidden');
+    document.getElementById('cadastros').classList.remove('hidden');
+    document.getElementById('abrirFiscalOmie').classList.remove('hidden');
+    window.ewOmieIntegracao.limpar();
+  });
+  await page.click('#abrirFiscalOmie');
+  await page.waitForSelector('#fiscalOmie select[name="grupo"]',{state:'visible'});
+  await page.click('#fiscalOmie form[method="dialog"] button');
+  await page.waitForSelector('#fiscalOmie',{state:'hidden'});
+  await page.evaluate(()=>{
+    document.getElementById('cadastros').classList.add('hidden');
     document.getElementById('omiePage').classList.remove('hidden');
     window.ewOmieIntegracao.abrir();
   });
-
+  await page.waitForSelector('#omieRevisarFiscal',{state:'visible'});
   await page.waitForSelector('#omieObraSelect');
   // Conferir que salvar nova regra com a tela OMIE aberta atualiza imediatamente os contadores na tela
   assert.ok((await page.innerText('#omieConferenciaObraCard')).includes('Revisados: 1'), 'Deve refletir NCM revisado no card de conferência');
