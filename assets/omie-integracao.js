@@ -101,10 +101,16 @@
         f.codigo.disabled = !!fam;
         f.forn.disabled = !!fam; f.ref.disabled = !!fam;
         f.forn.closest('label').hidden = !!fam; f.ref.closest('label').hidden = !!fam;
-        if (origem !== 'codigo' || r || mat || chaveCarregada) {
+        if (origem !== 'codigo' || r || chaveCarregada) {
           f.ncm.value = r?.ncm || fam?.[2] || mat?.ncm || '';
           f.forn.value = r?.forn || ''; f.ref.value = r?.ref || ''; f.cfop.value = r?.cfop || mat?.cfop_entrada || '';
           f.op.value = ['1101','2101','1102','2102'].includes(f.cfop.value) ? f.cfop.value : '';
+        } else if (mat) {
+          // Ao digitar um código sem regra salva, complete somente campos ainda vazios.
+          // Não sobrescreva uma classificação que o profissional já começou a informar.
+          if (!f.ncm.value.trim()) f.ncm.value = mat.ncm || '';
+          if (!f.cfop.value.trim()) f.cfop.value = mat.cfop_entrada || '';
+          if (!f.op.value && ['1101','2101','1102','2102'].includes(f.cfop.value)) f.op.value = f.cfop.value;
         }
         chaveCarregada = (r || mat || fam) ? id : '';
         f.revisado.checked = false;
