@@ -40,6 +40,16 @@ const fixtureScript = `
   ];
   async function apiGet(table) {
     if (table === 'esquadrias') return [{ id: 'e1', codigo: 'EA2', descricao: 'Janela 2F', largura_mm: 1500, altura_mm: 1200, quantidade: 4 }];
+    if (table === 'ew_cem_obras_materiais') return [
+      {id:'m1',tipo:'perfil',perfil_id:'p1',quantidade_prevista:10,unidade_prevista:'CORTE'},
+      {id:'m2',tipo:'acessorio',acessorio_id:'a1',quantidade_prevista:20,unidade_prevista:'UN'},
+      {id:'m3',tipo:'acessorio',acessorio_id:'a2',quantidade_prevista:12,unidade_prevista:'UN'}
+    ];
+    if (table === 'ew_perfis') return [{id:'p1',codigo:'PERF-01',descricao:'Perfil tubular'}];
+    if (table === 'ew_acessorios') return [
+      {id:'a1',codigo:'ACC-01',descricao:'Fecho cadastrado'},
+      {id:'a2',codigo:'ACC-02',descricao:'Roldana sugerida'}
+    ];
     if (table === 'ew_obra_faturamentos') return [{ id: 'f1', categoria: 'fabricacao', data_faturamento: '2026-12-15', numero_documento: 'NF-101', valor_total: 4000, status: 'emitido' }];
     if (table === 'ew_obra_faturamentos_itens') return [{ faturamento_id: 'f1', esquadria_id: 'e1', quantidade: 4, valor_total: 4000, area_m2: 7.2 }];
     if (table === 'ew_obra_despesas') return [{ id: 'd1', categoria: 'aluminio', fornecedor: 'PerfilSul', numero_documento: '554', data_documento: '2026-12-10', valor: 1850, status: 'aprovada' }];
@@ -50,11 +60,14 @@ const fixtureScript = `
     if (table === 'ew_precificacao_revisoes_itens') return [{ esquadria_id: 'e1', fabricacao_centavos: 400000, instalacao_centavos: 250000 }];
     return [];
   }
-  let eqs = [];
+  let eqs = [
+    {tipo:'tipologia_produto',chave_ewgest:'@FISCAL1:P:ACC-01',ncm:'83024100',observacao:JSON.stringify({ativo:true,cfop:'1101'})},
+    {tipo:'tipologia_produto',chave_ewgest:'@FISCAL1:P:FORA-OBRA',ncm:'76101000',observacao:JSON.stringify({ativo:true})}
+  ];
   async function request(path, opts = {}) {
     if(path.endsWith('/ew_omie_consultar')) return {equivalencias:eqs};
     if(path.endsWith('/ew_omie_salvar_equivalencias')) {
-      eqs=opts.body.p_equivalencias;
+      for(const eq of opts.body.p_equivalencias) eqs=[...eqs.filter(e=>e.chave_ewgest!==eq.chave_ewgest),eq];
       return {equivalencias:eqs};
     }
     if (String(path).startsWith('/functions/v1/')) {
@@ -118,7 +131,7 @@ try {
       if(body.acao==='cadastrar_produtos_obra'){
         assert.equal(body.itens[0].ncm,'76101000');
         assert.equal(body.incluir_fornecedores,true);
-        return route.fulfill({json:{ok:true,resultados:[{omie_id:321}],vinculados:0}});
+        return route.fulfill({json:{ok:true,resultados:body.itens.map((item,i)=>({codigo:item.codigo,omie_id:321+i})),vinculados:0}});
       }
       if (body.acao === 'cadastrar_cliente_obra') {
         estadoEdge.vinculos = [...estadoEdge.vinculos.filter(v => v.entidade !== 'cliente'), { entidade: 'cliente', ewgest_id: 'obra-1', omie_id: 9001 }];
@@ -156,26 +169,52 @@ try {
   assert.equal(await page.locator('#cadastros').isHidden(),true,'Cadastros deve continuar oculto durante a integração');
   const obraAntes = await page.inputValue('#omieObraSelect');
   await page.click('#omieRevisarFiscal');
-  await page.waitForSelector('#fiscalOmie select[name="grupo"]',{state:'visible'});
-  assert.ok(await page.locator('#fiscalOmie').isVisible(),'Atalho precisa abrir uma janela realmente visível na integração');
-  assert.ok(await page.locator('#fiscalOmie').evaluate(d=>d.matches(':modal')),'Cadastro fiscal deve estar em modal');
+  await page.waitForSelector('#omieFiscalListaObra',{state:'visible'});
+  assert.ok(await page.locator('#fiscalOmie').isVisible());
+  assert.ok(await page.locator('#fiscalOmie').evaluate(d=>d.matches(':modal')));
+  assert.ok(await page.locator('#omieFiscalEditor').isHidden(),'Formulário não deve abrir antes da escolha do item');
+  assert.equal(await page.locator('#omieFiscalGrupos .omieFiscalGrupo').count(),3,'Sugestões separadas em esquadrias, perfis e acessórios');
+  assert.equal(await page.locator('#omieFiscalGrupos [data-fiscal-item]').count(),3);
+  assert.match(await page.locator('[data-fiscal-filtro="sugeridos"]').innerText(),/\(3\)/);
+  assert.match(await page.locator('[data-fiscal-filtro="cadastrados"]').innerText(),/\(1\)/);
+  assert.ok(!(await page.locator('#omieFiscalGrupos').innerText()).includes('ACC-01'));
+  await page.click('[data-fiscal-filtro="cadastrados"]');
+  assert.equal(await page.locator('#omieFiscalGrupos [data-fiscal-item]').count(),1);
+  assert.match(await page.locator('#omieFiscalGrupos').innerText(),/ACC-01/);
+  assert.match(await page.locator('#omieFiscalGrupos').innerText(),/1101/);
+  assert.ok(!(await page.locator('#omieFiscalGrupos').innerText()).includes('FORA-OBRA'),'Não exibir regras de itens de outras obras');
+  await page.click('[data-fiscal-filtro="sugeridos"]');
+  await page.fill('#omieFiscalBuscaObra','PERF-01');
+  assert.equal(await page.locator('#omieFiscalGrupos [data-fiscal-item]').count(),1);
+  await page.fill('#omieFiscalBuscaObra','');
+  await page.locator('#omieFiscalGrupos .omieFiscalGrupo[data-grupo="Esquadrias"] [data-fiscal-editar]').click();
+  await page.waitForSelector('#omieFiscalEditor input[name="ncm"]',{state:'visible'});
+  assert.equal(await page.inputValue('#omieFiscalEditor input[name="codigo"]'),'OB-2026-EA2');
+  assert.equal(await page.inputValue('#omieFiscalEditor input[name="ncm"]'),'76101000');
+  await page.selectOption('#omieFiscalEditor select[name="op"]','1101');
+  assert.equal(await page.inputValue('#omieFiscalEditor input[name="cfop"]'),'1101');
+  await page.check('#omieFiscalEditor input[name="revisado"]');
+  await page.click('#omieFiscalEditor button[type="submit"]');
+  await page.waitForFunction(()=>document.querySelector('#omieFiscalListaAviso')?.textContent.includes('Regra salva'));
+  assert.ok(await page.locator('#omieFiscalEditor').isHidden());
+  assert.match(await page.locator('[data-fiscal-filtro="sugeridos"]').innerText(),/\(2\)/);
+  await page.click('[data-fiscal-filtro="cadastrados"]');
+  assert.equal(await page.locator('#omieFiscalGrupos [data-fiscal-item]').count(),2);
+  assert.match(await page.locator('#omieFiscalGrupos').innerText(),/OB-2026-EA2/);
+  // A parametrização geral continua acessível, sem misturar as regras com a lista da obra.
+  await page.click('#omieFiscalRegrasGerais');
+  await page.waitForSelector('#omieFiscalEditor select[name="grupo"]',{state:'visible'});
   await page.evaluate(()=>{
-    const listaTxt = document.querySelector('#fiscalOmie .cadastrosList')?.textContent || '';
-    if (!listaTxt.includes('pendente de validação fiscal')) throw Error('Lista fiscal deve sinalizar sugestão pendente de validação fiscal');
-    const f=document.querySelector('#fiscalOmie section form');
-    // Digitar NCM/CFOP e ajustar código de produto novo não pode apagar os campos preenchidos
+    const f=document.querySelector('#omieFiscalEditor form');
     f.elements.ncm.value='76109000';
-    f.elements.codigo.value='OB-2026-EA2';
+    f.elements.codigo.value='NOVO-PRODUTO';
     f.elements.codigo.dispatchEvent(new Event('input'));
-    if (f.elements.ncm.value!=='76109000') throw Error('Ajuste no código não deve apagar o NCM digitado');
+    if (f.elements.ncm.value!=='76109000') throw Error('Ajuste no código não deve apagar NCM digitado');
     f.elements.grupo.value='portas';
     f.elements.grupo.dispatchEvent(new Event('change'));
     if (f.elements.ncm.value!=='76101000' || f.elements.revisado.checked) throw Error('Sugestão fiscal inválida');
-    if (!document.querySelector('#fiscalOmie [role=status]')?.textContent.includes('pendente de validação fiscal')) throw Error('Aviso deve explicitar pendência de validação fiscal');
-    f.elements.revisado.checked=true;
-    f.requestSubmit();
   });
-  await page.waitForFunction(()=>document.querySelector('#fiscalOmie [role=status]')?.textContent.includes('Regra salva'));
+  await page.click('#omieFiscalVoltar');
   await page.click('#fiscalOmie form[method="dialog"] button');
   await page.waitForSelector('#fiscalOmie',{state:'hidden'});
   assert.equal(await page.inputValue('#omieObraSelect'),obraAntes,'Fechar deve preservar a seleção da obra');
@@ -200,7 +239,7 @@ try {
   await page.waitForSelector('#omieRevisarFiscal',{state:'visible'});
   await page.waitForSelector('#omieObraSelect');
   // Conferir que salvar nova regra com a tela OMIE aberta atualiza imediatamente os contadores na tela
-  assert.ok((await page.innerText('#omieConferenciaObraCard')).includes('Revisados: 1'), 'Deve refletir NCM revisado no card de conferência');
+  assert.ok((await page.innerText('#omieConferenciaObraCard')).includes('Revisados: 2'), 'Deve refletir NCM revisado no card de conferência');
 
   // 1. Preencher CNPJ do cliente na aba Dados da obra (somente memória da sessão)
   assert.equal(await page.locator('.omieMainTabs button').count(), 2);
@@ -235,7 +274,7 @@ try {
   assert.equal(await page.inputValue('#omieAppSecretInput'), '', 'Campo App Secret deve ser limpo após envio ao backend');
 
   await page.click('#omieBtnCadProdutos');
-  await page.waitForFunction(()=>document.getElementById('omieFeedback')?.textContent.includes('Produtos confirmados pelo OMIE: 1'));
+  await page.waitForFunction(()=>document.getElementById('omieFeedback')?.textContent.includes('Produtos confirmados pelo OMIE: 4'));
   // Operações individuais com respostas controladas
   await page.click('#omieApiAdvanced > summary');
   await page.waitForSelector('#omieBtnCadCliente');

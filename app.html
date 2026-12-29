@@ -816,7 +816,7 @@
 <link rel="stylesheet" href="/assets/niveis-acesso.css?v=20261124c">
 <link rel="stylesheet" href="/assets/cadastros-pages.css?v=20261121b">
 <link rel="stylesheet" href="/assets/compras-estoque.css?v=20261125e">
-<link rel="stylesheet" href="/assets/omie-integracao.css?v=20261221i">
+<link rel="stylesheet" href="/assets/omie-integracao.css?v=20261229b">
 </head>
 <body>
 <div class="wrap">
@@ -878,7 +878,7 @@
     <div class="workspaceNavCaption workspaceNavCaptionSecond">CONFIGURAÇÕES</div>
     <button id="navCadastros" class="workspaceLink hidden" type="button"><span class="navSymbol">▤</span> Cadastros do sistema</button>
     <button id="navAccessLevels" class="workspaceLink hidden" type="button"><span class="navSymbol">⚙</span> Níveis de acesso</button>
-    <div class="workspaceNavFooter">EWGEST <strong>· v46.30.13</strong><small>Gestão em movimento</small></div>
+    <div class="workspaceNavFooter">EWGEST <strong>· v46.30.14</strong><small>Gestão em movimento</small></div>
   </aside>
   <main>
     <section id="startup" class="panel startup" role="status" aria-live="polite" aria-label="Preparando o EWGEST">
@@ -899,7 +899,7 @@
         <button id="restoreSessionBtn" class="btn secondary full hidden" type="button" style="margin-top:10px">Tentar restaurar sessão sem informar senha</button>
         <div id="status" class="status" role="status" aria-live="polite">Página carregada. Preparando autenticação…</div>
         <div id="error" class="error" role="alert"></div>
-        <div class="build">EWGEST • v46.30.13</div>
+        <div class="build">EWGEST • v46.30.14</div>
       </form>
       <button id="installEwgest" class="btn secondary full" type="button">Instalar aplicativo</button>
       <p id="installHelp" class="hint" role="status" aria-live="polite" hidden></p>
@@ -12422,10 +12422,11 @@ restaurarSessaoSalva().catch(e=>{
 <script src="/assets/cadastro-obras.js?v=20261125a"></script>
 <script defer src="/pwa-install.js?v=25"></script>
 <script src="/assets/cem-catalogo.js?v=20261220"></script>
-<dialog id="fiscalOmie" aria-labelledby="fiscalOmieTitulo" style="width:min(710px,94vw);max-height:88vh;border:0;border-radius:16px;color:inherit;padding:22px">
-  <form method="dialog" style="float:right"><button type="submit" class="btn secondary">Fechar</button></form>
-  <h2 id="fiscalOmieTitulo">NCM e CFOP</h2><section></section>
+<dialog id="fiscalOmie" aria-labelledby="fiscalOmieTitulo" class="omieFiscalModal">
+  <header class="omieFiscalCabecalho"><h2 id="fiscalOmieTitulo">NCM e CFOP</h2>
+    <form method="dialog"><button type="submit" class="btn secondary">Fechar</button></form>
+  </header><section></section>
 </dialog>
-<script src="/assets/omie-integracao.js?v=20261229a"></script>
+<script src="/assets/omie-integracao.js?v=20261229b"></script>
 </body>
 </html>
