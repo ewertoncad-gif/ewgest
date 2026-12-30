@@ -1,0 +1,175 @@
+/* EWGEST — Composição individual de esquadrias via CEM e aviso de estoque zerado na liberação */
+
+.esqCompBtn {
+  padding: 5px 10px;
+  min-height: 30px;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.esqCompActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 0 12px 10px;
+}
+
+.esqCompDialog {
+  width: min(94vw, 860px);
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.esqCompHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.esqCompHeader h2 {
+  margin: 0;
+}
+
+.esqCompMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0 12px;
+}
+
+.esqCompBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.esqCompBadge.ok {
+  background: #daf3e4;
+  color: #115e37;
+}
+
+.esqCompBadge.warn {
+  background: #fff3cd;
+  color: #7a5300;
+}
+
+.esqCompBadge.err {
+  background: #fde2e1;
+  color: #8e1f1c;
+}
+
+.esqCompBadge.info {
+  background: #e1effa;
+  color: #184a75;
+}
+
+.esqCompBadge.muted {
+  background: #eef3f8;
+  color: #4f6780;
+}
+
+.esqCompTableWrap {
+  overflow-x: auto;
+  border: 1px solid #dce6f1;
+  border-radius: 10px;
+  margin: 8px 0 14px;
+  max-width: 100%;
+}
+
+.esqCompTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.esqCompTable th,
+.esqCompTable td {
+  padding: 7px 9px;
+  border-bottom: 1px solid #e6edf5;
+  text-align: left;
+  vertical-align: top;
+}
+
+.esqCompTable th {
+  background: #f5f8fc;
+  color: #35506d;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Aviso não bloqueante de estoque físico zerado dentro da janela de liberação */
+.releaseStockWarning {
+  margin: 12px 0;
+  padding: 11px 13px;
+  border-radius: 11px;
+  border: 1px solid #dce6f1;
+  background: #f8fbff;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #243e59;
+}
+
+.releaseStockWarning.hasMissing {
+  border-color: #efb8b4;
+  background: #fff6f5;
+  color: #721c18;
+}
+
+.releaseStockWarning.hasOtherWarehouse {
+  border-color: #f0d28b;
+  background: #fffbeb;
+  color: #704b04;
+}
+
+.releaseStockWarning.hasInfo {
+  border-color: #c5dcf4;
+  background: #f2f8ff;
+  color: #1b4b7a;
+}
+
+.releaseStockWarningTitle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-weight: 750;
+  margin-bottom: 4px;
+}
+
+.releaseStockWarningList {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.releaseStockWarningList li {
+  margin: 3px 0;
+}
+
+.releaseStockWarningNote {
+  margin: 6px 0 0;
+  font-size: 12px;
+  opacity: 0.88;
+}
+
+@media (max-width: 640px) {
+  .esqCompDialog {
+    width: 96vw;
+    padding: 16px;
+  }
+  .esqCompTable {
+    font-size: 12px;
+  }
+}
