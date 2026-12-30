@@ -198,10 +198,14 @@ function abrirDiretoria(){
   el('dirResumo').innerHTML=good?etapa('Liberado',3,5)+etapa('Enviado à obra',4,6):limited?'<section>A consulta atingiu o limite da tela. Confira os relatórios completos.</section>':'<section>Sem área válida para calcular o progresso.</section>';
   const meta=[['Empresa',currentCompany.nome],['Obras',names.get(id)||'Todas as obras ativas'],['Posição da tela',new Date().toISOString()],['Usuário',uid],['Versão',document.querySelector('.build')?.textContent||'EWGEST'],['Unidade','m² · células vazias representam dados indisponíveis']];
   el('dirExcel').onclick=async()=>{
-   try{
-    const m=await import('./espelho.mjs?v=20261220a');
-    if(active()&&id===el('dirObra').value&&good)m.baixar({meta,tipo:'obras',headers:['Obra','Código','Área total','Liberada','Enviada','A liberar','A enviar','ID'],rows:data.map(r=>r.map(v=>typeof v==='number'?String(v).replace('.',','):v))});
-   }catch{if(active())el('dirResumo').textContent='Falha ao gerar o Excel. Reabra o painel.';}
+   const run=async()=>{
+    try{
+     const m=await import('./espelho.mjs?v=20261220a');
+     if(active()&&id===el('dirObra').value&&good)m.baixar({meta,tipo:'obras',headers:['Obra','Código','Área total','Liberada','Enviada','A liberar','A enviar','ID'],rows:data.map(r=>r.map(v=>typeof v==='number'?String(v).replace('.',','):v))});
+    }catch{if(active())el('dirResumo').textContent='Falha ao gerar o Excel. Reabra o painel.';}
+   };
+   if(window.ewLoading)await window.ewLoading.wrap('#dirResumo',run,{trigger:el('dirExcel'),timeoutMs:30000});
+   else await run();
   };
  }
  let period=1;

@@ -20,6 +20,7 @@ import {
   conciliarEstadoProdutosObra,
   construirRelatorioEnvioProdutos,
   normalizarCategoriaProdutoOmie,
+  resumirContagensProdutosSemDuplicar,
 } from '../assets/omie-api-core.mjs';
 
 const read = p => readFileSync(new URL('../' + p, import.meta.url), 'utf8');
@@ -225,6 +226,16 @@ const read = p => readFileSync(new URL('../' + p, import.meta.url), 'utf8');
   assert.equal(rel.vinculosPendentes.length, 1);
   assert.equal(rel.naoConcluidos.some(x => x.codigo === 'A1' && x.vinculo_fornecedor_pendente === true), true);
   assert.equal(rel.concluidoIntegralmente, false);
+
+  const resumoSemDupl = resumirContagensProdutosSemDuplicar(est);
+  assert.deepEqual(resumoSemDupl, {
+    total: 12,
+    confirmados: 9,
+    aindaNaoEnviados: 0,
+    pendentes: 2,
+    ignorados: 1,
+    pendentesVinculoFornecedor: 1,
+  }, 'Resumo da interface nunca deve duplicar contagem entre confirmados e pendentes');
 }
 
 // 4. Verificações estruturais da Edge Function e da proposta SQL
@@ -461,12 +472,14 @@ try {
   });
   await page.waitForSelector('#omieObraSelect');
   await page.click('[data-omie-tab="api"]');
-  await page.waitForSelector('#omieBtnCadProdutos');
+  await page.waitForSelector('#omieBtnConferirEnvio');
 
   // 5.1 1º envio (25 produtos -> lote 1 de 20 + lote 2 de 5):
   // - Catálogo OMIE é lido UMA vez no lote 1 e já reconcilia ACS-04 (#22) e VID-03 (#25) em ew_omie_vinculos!
   // - Lote 1 interrompe após 10 enviados (EA01..EA10); restantes (15 itens no lote 1+2, menos ACS-04 e VID-03 já conciliados) ficam pendentes!
-  await page.click('#omieBtnCadProdutos');
+  await page.click('#omieBtnConferirEnvio');
+  await page.waitForSelector('#omieBtnConfirmarEnvio');
+  await page.click('#omieBtnConfirmarEnvio');
   await page.waitForSelector('#omieProdutosResultadoPanel');
   assert.equal(leiturasCatalogoServidor, 1, 'Catálogo OMIE deve ser lido apenas 1 vez no servidor');
   assert.equal(vinculosServidor.get('ACS-04')?.omie_id, 88022, 'Produto existente #22 (após 1º lote de 20) deve ter sido reconciliado');

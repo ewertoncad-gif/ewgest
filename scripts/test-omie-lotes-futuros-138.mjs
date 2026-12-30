@@ -326,9 +326,11 @@ try {
   });
   await page1.waitForSelector('#omieObraSelect');
   await page1.click('[data-omie-tab="api"]');
-  await page1.waitForSelector('#omieBtnCadProdutos');
+  await page1.waitForSelector('#omieBtnConferirEnvio');
 
-  await page1.click('#omieBtnCadProdutos');
+  await page1.click('#omieBtnConferirEnvio');
+  await page1.waitForSelector('#omieBtnConfirmarEnvio');
+  await page1.click('#omieBtnConfirmarEnvio');
   await interrompidoNo30;
   // Fecha imediatamente a aba/contexto (nenhuma chamada final do frontend é concluída!)
   await ctx1.close();
@@ -363,9 +365,14 @@ try {
   await page2.click('[data-omie-tab="api"]');
   await page2.waitForSelector('#omieProdutosPendenciasBar');
 
+  // Contagens sem duplicação: 29 confirmados sem pendência + 0 ainda não enviados + 109 pendentes (incl. MAT-085 com vínculo) + 0 ignorados = 138!
+  assert.equal(await page2.innerText('#omieResumoConfirmados'), '29', 'Confirmados sem pendência deve ser 29 (MAT-085 conta apenas em Pendentes)');
+  assert.equal(await page2.innerText('#omieResumoNaoEnviados'), '0');
+  assert.equal(await page2.innerText('#omieResumoPendentes'), '109');
+  assert.equal(await page2.innerText('#omieResumoIgnorados'), '0');
   const barraTxt = await page2.innerText('#omieProdutosPendenciasBar');
   assert.ok(barraTxt.includes('109 produto(s) pendente(s)'), `Esperado 109 pendências ao reabrir, obtido: ${barraTxt}`);
-  assert.ok(barraTxt.includes('Confirmados: 30'), `Esperado Confirmados: 30 ao reabrir, obtido: ${barraTxt}`);
+  assert.ok(barraTxt.includes('Confirmados: 29'), `Esperado Confirmados: 29 (sem duplicar MAT-085) ao reabrir, obtido: ${barraTxt}`);
 
   // Retomar pendências
   await page2.click('#omieBtnEnviarPendencias');

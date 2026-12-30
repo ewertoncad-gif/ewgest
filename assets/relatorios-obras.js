@@ -480,11 +480,15 @@ el('relatorios').addEventListener('change',()=>{
 });
 el('reportExcel').addEventListener('click',async()=>{
  const s=snapshot;
- try{
-  const mod=await import('./espelho.mjs?v=20261220a');
-  if(valid(s))mod.baixar({...s,headers,rows,summaryHeaders,summaryCsv});
-  else throw Error('Gere novamente o relatório.');
- }catch(e){el('reportStatus').textContent='Excel indisponível. '+e.message;}
+ const run=async()=>{
+  try{
+   const mod=await import('./espelho.mjs?v=20261220a');
+   if(valid(s))mod.baixar({...s,headers,rows,summaryHeaders,summaryCsv});
+   else throw Error('Gere novamente o relatório.');
+  }catch(e){el('reportStatus').textContent='Excel indisponível. '+e.message;}
+ };
+ if(window.ewLoading)await window.ewLoading.wrap(el('reportTable')?.closest('.panel')||'#relatorios',run,{trigger:el('reportExcel'),timeoutMs:30000});
+ else await run();
 });
 async function gerar(){
  if(running||!podeVerRelatorios()||!currentCompany)return;
