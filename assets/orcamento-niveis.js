@@ -8,7 +8,7 @@
   ['aluminio','ALUMÍNIO'],['acessorios','COMPONENTES'],['vidros','VIDROS'],
   ['outros','OUTROS INSUMOS'],['fabricacao','FABRICAÇÃO'],['instalacao','INSTALAÇÃO']
  ];
- let catalogoNiveis=[],catalogoEmpresas=[],linhas=[],pronto=false;
+ let catalogoNiveis=[],catalogoEmpresas=[],linhas=[],pronto=false,posteriorCtx=null,posteriorOpId=null;
  const norm=(s)=>String(s||'').trim().toLocaleUpperCase('pt-BR');
  const dinheiro=(s)=>Number(s||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
  // Formatação apenas visual: o servidor continua recebendo valores numéricos em R$.
@@ -82,7 +82,7 @@
   if(r&&!r.obraExistente){
    node('cemCommit').textContent='Próxima etapa';
    if(!node('cemCommit').disabled)node('cemCommitHint').textContent=
-    'Próxima etapa: cadastrar valores e níveis; nenhum dado da obra será gravado ainda.';
+    'Próxima etapa: cadastrar valores e níveis (ou optar por cadastrar depois); nenhum dado da obra será gravado ainda.';
   }
   return result;
  };
@@ -153,23 +153,17 @@
   if(cents!==totalCentavos)throw new Error('Os valores dos níveis devem somar exatamente 100% da obra.');
   return {valor_total:totalCentavos/100,niveis};
  }
- const oldQuoteSoma=cemQuoteSomaAtualizar;
- node('cemQuoteForm').querySelectorAll('input').forEach(x=>x.removeEventListener('input',oldQuoteSoma));
- const oldQuoteClose=cemQuoteFechar;
- node('cemQuoteCancel').removeEventListener('click',oldQuoteClose);
- const oldQuoteSubmit=cemQuoteConfirmar;
- node('cemQuoteForm').removeEventListener('submit',oldQuoteSubmit);
- cemQuoteSomaAtualizar=somaAtualizar;
- cemQuoteValidar=validar;
- cemQuoteFechar=function(){
-  node('cemQuoteOverlay').classList.add('hidden');
-  if(cemParsed){cemParsed.confirmacaoInicialFeita=false;cemParsed.orcamentoDraft=null;cemParsed.precificacaoDraft=null;}
- };
- cemQuoteAbrir=async function(r){
-  node('cemQuoteForm').reset();
-  node('cemQuoteError').textContent='';
-  node('cemQuoteWork').textContent=r.nomeObra+' · '+r.codigo+' · '+(r.clienteObra||'Cliente não informado');
-  node('cemQuoteOverlay').classList.remove('hidden');
+ function configurarModoModal(isPosterior){
+  const title=node('cemQuoteTitle'),cancel=node('cemQuoteCancel'),save=node('cemQuoteSave'),later=node('cemQuoteLater');
+  if(title)title.textContent=isPosterior?'Cadastrar orçamento da obra':'Valores e níveis da nova obra';
+  if(cancel)cancel.textContent=isPosterior?'Cancelar':'Voltar à conferência';
+  if(save)save.textContent=isPosterior?'Continuar':'Próxima etapa';
+  if(later){
+   later.classList.toggle('hidden',Boolean(isPosterior));
+   later.disabled=false;
+  }
+ }
+ async function carregarCatalogosModal(guardFn){
   node('cemQuoteSave').disabled=true;pronto=false;linhas=[];catalogoNiveis=[];catalogoEmpresas=[];
   node('cemQuoteRows').replaceChildren();
   cadastroInfo('Carregando níveis e empresas...');
@@ -181,7 +175,7 @@
     apiGet('ew_niveis_orcamento_catalogo',{select:'nome,categoria_base,ativo',empresa_id:filtro,limit:'500'}),
     apiGet('ew_empresas_faturamento_catalogo',{select:'nome,ativo',empresa_id:filtro,limit:'500'})
    ]);
-   if(cemParsed!==r||!session){cemQuoteFechar();return;}
+   if(!guardFn()||!session){cemQuoteFechar();return;}
    const mapa=new Map(grupos.map(([categoria_base,nome])=>[nome,{nome,categoria_base}]));
    for(const n of niveis||[])if(n.ativo!==false){
     mapa.set(norm(n.nome),{nome:norm(n.nome),categoria_base:n.categoria_base});
@@ -191,16 +185,160 @@
     .filter(e=>e.ativo!==false).map(e=>e.nome)].map(norm).filter(Boolean))]
     .sort((a,b)=>a.localeCompare(b,'pt-BR'));
    pronto=true;node('cemQuoteSave').disabled=false;
-   cadastroInfo('Catálogos carregados. Novos níveis e empresas serão salvos somente com a confirmação final da obra.');
+   cadastroInfo(posteriorCtx
+    ?'Catálogos carregados. O orçamento será vinculado à obra sem alterar esquadrias, estoque ou despesas.'
+    :'Catálogos carregados. Novos níveis e empresas serão salvos somente com a confirmação final da obra.');
    adicionarLinha();
    node('cemQuoteTotal').focus();
   }catch(e){
-   cadastroInfo('Não foi possível carregar níveis e empresas. A importação está bloqueada.');
+   cadastroInfo('Não foi possível carregar níveis e empresas. Você ainda pode usar “Cadastrar depois” na importação.');
    node('cemQuoteError').textContent=e.message;
   }
+ }
+ async function gravarOrcamentoPosterior(ctx,values,precificacaoDraft){
+  await ensureSession();
+  if(!session||currentCompany?.id!==ctx.empresaId||!temPermissao('obras.importar')||(typeof isFullAdminUser==='function'&&!isFullAdminUser()))
+   throw new Error('Sessão, empresa ou permissão alterada. Atualize a página e tente novamente.');
+  posteriorOpId ||= crypto.randomUUID();
+  const ans=await request('/rest/v1/rpc/ew_cadastrar_orcamento_obra_posterior',{
+   method:'POST',token:session.access_token,timeoutMs:120000,
+   body:{
+    p_empresa_id:ctx.empresaId,
+    p_obra_id:ctx.obraId,
+    p_orcamento:values,
+    p_precificacao:precificacaoDraft||null,
+    p_operacao_id:posteriorOpId
+   }
+  });
+  if(!ans||ans.ok!==true||ans.orcamento_gravado!==true||ans.estoque_fisico_alterado!==false)
+   throw new Error('A resposta do servidor não confirmou o cadastro do orçamento.');
+  ctx.orcamentoSalvo=true;
+  posteriorOpId=null;
+  if(globalThis.obrasComOrcamento instanceof Set)globalThis.obrasComOrcamento.add(ctx.obraId);
+  if(typeof finLoad==='function'&&node('finWork')?.value===ctx.obraId){
+   await finLoad();
+   node('finMessage').textContent='Orçamento financeiro cadastrado: '+dinheiro(ans.valor_total)+'.';
+  }
+  return ans;
+ }
+ const oldQuoteSoma=cemQuoteSomaAtualizar;
+ node('cemQuoteForm').querySelectorAll('input').forEach(x=>x.removeEventListener('input',oldQuoteSoma));
+ const oldQuoteClose=cemQuoteFechar;
+ node('cemQuoteCancel').removeEventListener('click',oldQuoteClose);
+ const oldQuoteSubmit=cemQuoteConfirmar;
+ node('cemQuoteForm').removeEventListener('submit',oldQuoteSubmit);
+ cemQuoteSomaAtualizar=somaAtualizar;
+ cemQuoteValidar=validar;
+ cemQuoteFechar=function(){
+  node('cemQuoteOverlay').classList.add('hidden');
+  posteriorCtx=null;posteriorOpId=null;
+  configurarModoModal(false);
+  if(cemParsed){
+   cemParsed.confirmacaoInicialFeita=false;
+   cemParsed.orcamentoDraft=null;
+   cemParsed.precificacaoDraft=null;
+   cemParsed.orcamentoPendente=false;
+  }
  };
+ cemQuoteAbrir=async function(r){
+  posteriorCtx=null;posteriorOpId=null;
+  if(r)r.orcamentoPendente=false;
+  configurarModoModal(false);
+  node('cemQuoteForm').reset();
+  node('cemQuoteError').textContent='';
+  node('cemQuoteWork').textContent=r.nomeObra+' · '+r.codigo+' · '+(r.clienteObra||'Cliente não informado');
+  node('cemQuoteOverlay').classList.remove('hidden');
+  await carregarCatalogosModal(()=>cemParsed===r&&!posteriorCtx);
+ };
+ async function abrirCadastroPosterior(obra){
+  if(!obra?.id||!currentCompany?.id||!temPermissao('obras.importar')||(typeof isFullAdminUser==='function'&&!isFullAdminUser()))return;
+  const obraItens=(typeof elements!=='undefined'&&Array.isArray(elements)?elements:[])
+   .filter(e=>e.obra_id===obra.id&&e.empresa_id===currentCompany.id);
+  const ctx={
+   modoCadastroPosterior:true,
+   empresaId:currentCompany.id,
+   obraId:obra.id,
+   codigo:obra.codigo||'',
+   nomeObra:obra.nome||'',
+   clienteObra:obra.cliente||'',
+   esquadriasPayload:obraItens.map(e=>({
+    esquadria_id:e.id,
+    codigo:e.codigo,
+    descricao:e.descricao||'',
+    referencia_tipologia:e.rotulo_tipologia_relatorio||'',
+    largura_mm:Number(e.largura_mm),
+    altura_mm:Number(e.altura_mm),
+    quantidade:Number(e.quantidade)
+   })),
+   orcamentoSalvo:false
+  };
+  posteriorCtx=ctx;posteriorOpId=null;
+  configurarModoModal(true);
+  node('cemQuoteForm').reset();
+  node('cemQuoteError').textContent='';
+  node('cemQuoteWork').textContent=ctx.nomeObra+' · '+ctx.codigo+' · '+(ctx.clienteObra||'Cliente não informado');
+  node('cemQuoteOverlay').classList.remove('hidden');
+  await carregarCatalogosModal(()=>posteriorCtx===ctx&&currentCompany?.id===ctx.empresaId);
+ }
+ async function cadastrarDepois(){
+  const r=cemParsed;
+  if(posteriorCtx||!r||r.jaImportado||r.obraExistente){cemQuoteFechar();return;}
+  if(!window.confirm(
+   'Importar esta obra sem valores financeiros agora?'+
+   '\n\n'+r.nomeObra+' ('+r.codigo+')'+
+   '\nEsquadrias: '+r.esquadriasPayload.length+' itens ('+r.count+' unidades)'+
+   '\n\nA obra, esquadrias, perfis, acessórios, tipologias e composições individuais serão registrados normalmente. '+
+   'Os dados financeiros ficarão como “Orçamento não informado” (sem assumir R$ 0,00) e poderão ser cadastrados depois pelo módulo Financeiro das obras. '+
+   'O estoque físico seguirá zerado até recebimento real.'
+  ))return;
+  r.orcamentoDraft=null;
+  r.precificacaoDraft=null;
+  r.orcamentoPendente=true;
+  r.confirmacaoInicialFeita=true;
+  node('cemQuoteError').textContent='';
+  node('cemQuoteOverlay').classList.add('hidden');
+  await cemImportarSelecionados();
+ }
  cemQuoteConfirmar=async function(event){
   event.preventDefault();
+  if(posteriorCtx){
+   const ctx=posteriorCtx;
+   try{
+    const values=validar();
+    const fabricacao=values.niveis.filter(x=>x.categoria_base==='fabricacao').reduce((s,x)=>s+Math.round(x.valor*100),0);
+    const instalacao=values.niveis.filter(x=>x.categoria_base==='instalacao').reduce((s,x)=>s+Math.round(x.valor*100),0);
+    if(fabricacao+instalacao>0&&ctx.esquadriasPayload.length>0){
+     if(!window.ewPrecificacaoImportacao?.abrir)
+      throw new Error('A etapa de precificação não foi carregada. Atualize a página.');
+     node('cemQuoteError').textContent='';
+     node('cemQuoteOverlay').classList.add('hidden');
+     await window.ewPrecificacaoImportacao.abrir(ctx,values,async(draft)=>{
+      await gravarOrcamentoPosterior(ctx,values,draft);
+      posteriorCtx=null;
+      configurarModoModal(false);
+     });
+     return;
+    }
+    const custo=values.niveis.filter(x=>!x.faturar).reduce((s,x)=>s+x.valor,0);
+    if(!window.confirm('Confirmar cadastro do orçamento da obra?'+
+     '\n\n'+ctx.nomeObra+' ('+ctx.codigo+')'+
+     '\nTotal: '+dinheiro(values.valor_total)+
+     '\nNíveis: '+values.niveis.length+
+     '\nNíveis exclusivos para gastos: '+dinheiro(custo)+
+     '\n\nEsquadrias, estoque, composições e despesas existentes serão preservados.'))return;
+    node('cemQuoteSave').disabled=true;
+    node('cemQuoteError').textContent='Salvando orçamento da obra…';
+    await gravarOrcamentoPosterior(ctx,values,null);
+    cemQuoteFechar();
+   }catch(e){
+    node('cemQuoteOverlay').classList.remove('hidden');
+    node('cemQuoteSave').disabled=!pronto;
+    node('cemQuoteError').textContent=/PGRST202|42883|Could not find the function/i.test(String(e?.message||e?.code||''))
+     ?'Cadastro posterior de orçamento aguardando aplicação da migração SQL v46.30.18 no servidor.'
+     :e.message;
+   }
+   return;
+  }
   const r=cemParsed;if(!r||r.jaImportado||r.obraExistente){cemQuoteFechar();return;}
   try{
    const values=validar();
@@ -209,7 +347,7 @@
    if(fabricacao+instalacao>0){
     if(!window.ewPrecificacaoImportacao?.abrir)
      throw new Error('A etapa de precificação não foi carregada. Atualize a página antes de importar.');
-    r.orcamentoDraft=values;r.precificacaoDraft=null;
+    r.orcamentoPendente=false;r.orcamentoDraft=values;r.precificacaoDraft=null;
     node('cemQuoteError').textContent='';
     node('cemQuoteOverlay').classList.add('hidden');
     await window.ewPrecificacaoImportacao.abrir(r,values,async(draft)=>{
@@ -228,7 +366,7 @@
     '\nNíveis: '+values.niveis.length+
     '\nNíveis exclusivos para gastos: '+dinheiro(custo)+
     '\n\nA obra, esquadrias, materiais e orçamento serão registrados. O estoque físico seguirá zerado até recebimento real.'))return;
-   r.orcamentoDraft=values;r.confirmacaoInicialFeita=true;
+   r.orcamentoPendente=false;r.orcamentoDraft=values;r.confirmacaoInicialFeita=true;
    node('cemQuoteError').textContent='';
    node('cemQuoteOverlay').classList.add('hidden');
    await cemImportarSelecionados();
@@ -247,6 +385,7 @@
   somaAtualizar();
  });
  node('cemQuoteCancel').addEventListener('click',cemQuoteFechar);
+ node('cemQuoteLater')?.addEventListener('click',cadastrarDepois);
  node('cemQuoteForm').addEventListener('submit',cemQuoteConfirmar);
  node('cemQuoteRows').addEventListener('input',event=>{
   const row=event.target.closest('[data-budget-index]'),field=event.target.dataset.budgetField;
@@ -305,13 +444,16 @@
   }catch(e){node('cemQuoteError').textContent=e.message;}
  });
  // O botão inicial para obras novas só avança para o orçamento.
- // A confirmação definitiva ocorre no submit do modal acima.
+ // A confirmação definitiva ocorre no submit do modal ou ao optar por "Cadastrar depois".
  const oldImport=cemImportarSelecionados;
  node('cemCommit').removeEventListener('click',oldImport);
  cemImportarSelecionados=async function(){
   const r=cemParsed;
   cemAtualizarBotao();
   if(node('cemCommit').disabled)return;
+  if(r&&!r.obraExistente&&r.orcamentoPendente&&!r.orcamentoDraft){
+   return oldImport();
+  }
   if(r&&!r.obraExistente&&!r.orcamentoDraft){
    await cemQuoteAbrir(r);
    return;
@@ -338,5 +480,6 @@
   return oldImport();
  };
  node('cemCommit').addEventListener('click',cemImportarSelecionados);
+ window.ewOrcamentoPosterior=Object.freeze({abrir:abrirCadastroPosterior});
  cemAtualizarBotao();
 })();
