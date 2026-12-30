@@ -173,19 +173,23 @@ async function analisar(){
  limpar(true);
  const seq=geracao,id=currentCompany.id;empresa=id;
  $('matCemConferir').disabled=true;out.textContent='Analisando o ZIP e conferindo o catálogo da empresa…';
- try{
-  const xml=await cemExtrairXML(arquivo);
-  if(seq!==geracao)return;
-  const r=cemLerExportacao(xml,true),lista=preparar(r);
-  await ensureSession();
-  if(seq!==geracao||currentCompany?.id!==id)return;
-  const index=await comparar();
-  if(seq!==geracao||currentCompany?.id!==id||!session||!ativo())return;
-  linhas=lista;banco=index;
-  out.textContent=lista.length?'Análise concluída · '+r.other+' itens fora do cálculo ignorados. Marque os registros que deseja adicionar.':'Nenhum cadastro técnico encontrado.';
-  $('cemCatalogReview').classList.toggle('hidden',!lista.length);render();
- }catch(e){if(seq===geracao)out.textContent='Não foi possível analisar o arquivo. '+e.message;}
- finally{if(seq===geracao)$('matCemConferir').disabled=false;}
+ const run=async()=>{
+  try{
+   const xml=await cemExtrairXML(arquivo);
+   if(seq!==geracao)return;
+   const r=cemLerExportacao(xml,true),lista=preparar(r);
+   await ensureSession();
+   if(seq!==geracao||currentCompany?.id!==id)return;
+   const index=await comparar();
+   if(seq!==geracao||currentCompany?.id!==id||!session||!ativo())return;
+   linhas=lista;banco=index;
+   out.textContent=lista.length?'Análise concluída · '+r.other+' itens fora do cálculo ignorados. Marque os registros que deseja adicionar.':'Nenhum cadastro técnico encontrado.';
+   $('cemCatalogReview').classList.toggle('hidden',!lista.length);render();
+  }catch(e){if(seq===geracao)out.textContent='Não foi possível analisar o arquivo. '+e.message;}
+  finally{if(seq===geracao)$('matCemConferir').disabled=false;}
+ };
+ if(window.ewLoading)await window.ewLoading.wrap('#cemCatalogPanel',run,{trigger:$('matCemConferir'),timeoutMs:60000});
+ else await run();
 }
 function destino(){
  const cat=ativo(),file=$('matCemArquivo');

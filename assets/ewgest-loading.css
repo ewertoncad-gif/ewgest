@@ -1,0 +1,206 @@
+/* EWGEST — Padrão universal de indicação de carregamento e processamento.
+ * Três pontos animados, pulando alternadamente, nas cores institucionais do EWGEST.
+ * Sem textos, porcentagens fictícias ou caixas extras.
+ */
+:root {
+  --ew-dot-1: #123358;
+  --ew-dot-2: #1d75d4;
+  --ew-dot-3: #128e85;
+  --ew-loading-bg: rgba(245, 247, 251, 0.72);
+}
+
+.ew-dots {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 24px;
+  line-height: 0;
+  vertical-align: middle;
+  flex: none;
+  pointer-events: none;
+  user-select: none;
+}
+
+.ew-dots > span {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  flex: none;
+  will-change: transform, opacity;
+  animation: ewDotsBounce 1.05s infinite ease-in-out;
+}
+
+.ew-dots > span:nth-child(1) {
+  background: var(--ew-dot-1);
+  animation-delay: 0s;
+}
+
+.ew-dots > span:nth-child(2) {
+  background: var(--ew-dot-2);
+  animation-delay: 0.16s;
+}
+
+.ew-dots > span:nth-child(3) {
+  background: var(--ew-dot-3);
+  animation-delay: 0.32s;
+}
+
+.ew-dots-sm {
+  gap: 5px;
+  height: 16px;
+}
+
+.ew-dots-sm > span {
+  width: 7px;
+  height: 7px;
+  animation-name: ewDotsBounceSm;
+}
+
+.ew-dots-lg {
+  gap: 9px;
+  height: 30px;
+}
+
+.ew-dots-lg > span {
+  width: 12px;
+  height: 12px;
+  animation-name: ewDotsBounceLg;
+}
+
+@keyframes ewDotsBounce {
+  0%, 78%, 100% {
+    transform: translateY(0) scale(0.92);
+    opacity: 0.76;
+  }
+  38% {
+    transform: translateY(-7px) scale(1.08);
+    opacity: 1;
+  }
+}
+
+@keyframes ewDotsBounceSm {
+  0%, 78%, 100% {
+    transform: translateY(0) scale(0.92);
+    opacity: 0.76;
+  }
+  38% {
+    transform: translateY(-4px) scale(1.08);
+    opacity: 1;
+  }
+}
+
+@keyframes ewDotsBounceLg {
+  0%, 78%, 100% {
+    transform: translateY(0) scale(0.92);
+    opacity: 0.76;
+  }
+  38% {
+    transform: translateY(-9px) scale(1.08);
+    opacity: 1;
+  }
+}
+
+@keyframes ewDotsPulse {
+  0%, 100% {
+    opacity: 0.4;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes ewLoadingFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Host e overlay isolados à área em processamento, sem bloquear outras áreas */
+.ew-loading-rel {
+  position: relative !important;
+}
+
+.ew-loading-min {
+  min-height: 76px !important;
+}
+
+.ew-loading-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  background: var(--ew-loading-bg);
+  backdrop-filter: blur(1.5px);
+  border-radius: inherit;
+  pointer-events: auto;
+  cursor: wait;
+  box-sizing: border-box;
+  overflow: hidden;
+  max-width: 100%;
+  animation: ewLoadingFadeIn 0.14s ease-out;
+}
+
+.ew-loading-overlay.ew-loading-tall {
+  align-items: flex-start;
+}
+
+.ew-loading-track {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.ew-btn-busy {
+  cursor: progress !important;
+  opacity: 0.72;
+}
+
+/* Responsividade: tablets e celulares */
+@media (max-width: 640px) {
+  .ew-dots {
+    gap: 6px;
+    height: 22px;
+  }
+  .ew-dots > span {
+    width: 9px;
+    height: 9px;
+  }
+  .ew-dots-lg {
+    gap: 8px;
+    height: 26px;
+  }
+  .ew-dots-lg > span {
+    width: 11px;
+    height: 11px;
+  }
+}
+
+/* Acessibilidade: respeita preferência de movimento reduzido */
+@media (prefers-reduced-motion: reduce) {
+  .ew-dots > span,
+  .ew-dots-sm > span,
+  .ew-dots-lg > span {
+    animation: ewDotsPulse 1.4s infinite ease-in-out;
+    transform: none;
+  }
+  .ew-loading-overlay {
+    animation: none;
+  }
+}
+
+/* Nunca exibir indicador de carregamento em impressões A4 / romaneios */
+@media print {
+  .ew-loading-overlay,
+  .ew-dots {
+    display: none !important;
+  }
+}

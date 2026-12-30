@@ -82,7 +82,8 @@
 .omieProcessBar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:10px;margin:10px 0;border:1px solid #bfdbfe;background:#eff6ff}
 .omieProcessBar.err{border-color:#f5c2c0;background:#fef2f2}
 .omieProcessText{display:flex;align-items:center;gap:10px}
-.omieSpinner{width:16px;height:16px;border-radius:50%;border:2px solid #93c5fd;border-top-color:#16354c;animation:omieSpin .8s linear infinite;flex:0 0 auto}
+.omieSpinner{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:0 0 auto}
+.omieSpinner:empty{width:16px;height:16px;border-radius:50%;border:2px solid #93c5fd;border-top-color:#16354c;animation:omieSpin .8s linear infinite}
 @keyframes omieSpin{to{transform:rotate(360deg)}}
 .omieConfirmBox{border:1px solid #9dd8b6;background:#ecfdf5;color:#065f46;border-radius:10px;padding:10px 12px;margin:10px 0;font-size:.9rem}
 .omieConnInline{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 12px;border-radius:10px;border:1px solid #dbe5ec;background:#f8fafc;margin-bottom:10px;font-size:.9rem}
