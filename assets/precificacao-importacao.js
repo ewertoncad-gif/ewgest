@@ -52,8 +52,9 @@ function totalNiveis(v,grupo){
  .reduce((sum,x)=>sum+Math.round(Number(x.valor||0)*100),0);
 }
 async function abrir(r,values,onSave){
- if(!r||r.obraExistente||r.jaImportado||!r.esquadriasPayload?.length)
-  throw Error('A precificação requer uma nova obra com esquadrias analisadas.');
+ const posterior=Boolean(r?.modoCadastroPosterior);
+ if(!r||(!posterior&&(r.obraExistente||r.jaImportado))||!r.esquadriasPayload?.length)
+  throw Error('A precificação requer uma obra com esquadrias analisadas.');
  if(!values||!Array.isArray(values.niveis)||typeof onSave!=='function')
   throw Error('Orçamento ou confirmação não disponíveis.');
  if(values.niveis.some(x=>['fabricacao','instalacao'].includes(x.categoria_base)&&
@@ -67,6 +68,9 @@ async function abrir(r,values,onSave){
  const ids=new Map(categorias.map(x=>[x.nome,x.id]));
  const emp=currentCompany?.id;
  if(!emp)throw Error('Empresa da sessão não identificada.');
+ const badge=wrapper.querySelector('.ewPriceBadge');
+ if(badge)badge.textContent=posterior?'Cadastro posterior · Orçamento da obra':'Etapa 3 · Antes da importação';
+ priceNode('ewPriceConfirmar').textContent=posterior?'Confirmar orçamento e precificação':'Conferir e importar obra';
  priceNode('ewPriceWork').textContent='Carregando categorias do cadastro…';
  wrapper.classList.remove('hidden');
  priceNode('ewPriceConfirmar').disabled=true;
@@ -80,7 +84,8 @@ async function abrir(r,values,onSave){
    apiGet('tipologias',{select:'id,codigo',empresa_id:empresa,limit:'5000'}),
    apiGet('ew_precificacao_tipologias_padrao',{select:'tipologia_id,categoria_id',empresa_id:empresa,limit:'5000'})
   ]);
-  if(cemParsed!==r||currentCompany?.id!==emp)throw Error('A obra ou a empresa foi alterada durante a conferência.');
+  if((!posterior&&cemParsed!==r)||(posterior&&finState?.obraId!==r.obraId)||currentCompany?.id!==emp)
+   throw Error('A obra ou a empresa foi alterada durante a conferência.');
   const porUuid=new Map();
   for(const c of salvas||[]){
    const n=nome(c.nome);if(!n)continue;
@@ -102,7 +107,7 @@ async function abrir(r,values,onSave){
    const codigoReferencia=nome(x.referencia_tipologia);
    const tipoId=duplicados.has(codigoReferencia)?null:codigoTipo.get(codigoReferencia);
    return {
-    id:'item-'+String(i).padStart(6,'0'),indiceImportacao:i,codigo:x.codigo,
+    id:'item-'+String(i).padStart(6,'0'),indiceImportacao:i,esquadriaId:x.esquadria_id||null,codigo:x.codigo,
     descricao:x.descricao,referencia_tipologia:String(x.referencia_tipologia||''),
     largura_mm:Number(x.largura_mm),altura_mm:Number(x.altura_mm),
     quantidade:Number(x.quantidade),tipologiaId:tipoId||null,padrao:false,
@@ -254,15 +259,19 @@ function montarDraft(){
   categorias:r.categorias.map(c=>({id_local:c.id,nome:c.nome,area_m2:c.areaM2,
    preco_base_m2_centavos:c.precoBaseCentavosM2,
    fabricacao_centavos:c.fabricacaoCentavos,instalacao_centavos:c.instalacaoCentavos})),
-  itens:r.itens.map(x=>({
-   indice_importacao:s.itens.find(y=>y.id===x.id).indiceImportacao,
-   categoria_id_local:x.categoriaId,codigo:x.codigo,descricao:x.descricao,
-   referencia_tipologia:s.itens.find(y=>y.id===x.id).referencia_tipologia,
-   definir_padrao_tipologia:Boolean(s.itens.find(y=>y.id===x.id).padrao),
-   largura_mm:x.largura_mm,altura_mm:x.altura_mm,quantidade:x.quantidade,
-   area_m2:x.areaM2,fabricacao_centavos:x.fabricacaoCentavos,
-   instalacao_centavos:x.instalacaoCentavos
-  }))
+  itens:r.itens.map(x=>{
+   const origem=s.itens.find(y=>y.id===x.id);
+   return {
+    indice_importacao:origem.indiceImportacao,
+    ...(origem.esquadriaId?{esquadria_id:origem.esquadriaId}:{}),
+    categoria_id_local:x.categoriaId,codigo:x.codigo,descricao:x.descricao,
+    referencia_tipologia:origem.referencia_tipologia,
+    definir_padrao_tipologia:Boolean(origem.padrao),
+    largura_mm:x.largura_mm,altura_mm:x.altura_mm,quantidade:x.quantidade,
+    area_m2:x.areaM2,fabricacao_centavos:x.fabricacaoCentavos,
+    instalacao_centavos:x.instalacaoCentavos
+   };
+  })
  };
 }
 priceNode('ewPriceRestore').addEventListener('click',()=>{
@@ -345,20 +354,25 @@ priceNode('ewPriceConfirmar').addEventListener('click',async()=>{
  if(!estado||gravando)return;
  let draft;
  try{draft=montarDraft();}catch(e){priceNode('ewPriceErro').textContent=e.message;return;}
- const r=estado.r,cb=salvar;
- if(!window.confirm('Confirmar importação de '+r.nomeObra+' ('+r.codigo+')?\n\n'+
+ const r=estado.r,cb=salvar,posterior=Boolean(r?.modoCadastroPosterior);
+ if(!window.confirm((posterior?'Confirmar cadastro do orçamento e precificação de ':'Confirmar importação de ')+r.nomeObra+' ('+r.codigo+')?\n\n'+
    'Fabricação: '+dinheiro(draft.fabricacao_distribuida_centavos)+'\n'+
    'Instalação: '+dinheiro(draft.instalacao_distribuida_centavos)+'\n'+
    'Itens precificados: '+draft.itens.length+'\n\n'+
-   'A obra e a precificação serão gravadas em uma única transação.'))return;
+   (posterior?'O orçamento e a precificação serão gravados sem alterar esquadrias, estoque ou despesas.':
+    'A obra e a precificação serão gravadas em uma única transação.')))return;
  gravando=true;priceNode('ewPriceConfirmar').disabled=true;
- priceNode('ewPriceErro').textContent='Gravando obra e precificação…';
+ priceNode('ewPriceErro').textContent=posterior?'Gravando orçamento e precificação…':'Gravando obra e precificação…';
  try{
   await cb(draft);
-  if(!r.jaImportado)throw Error('Importação não confirmada. Consulte o histórico antes de repetir.');
+  if(posterior?!r.orcamentoSalvo:!r.jaImportado)
+   throw Error(posterior?'Cadastro do orçamento não confirmado. Confira antes de repetir.':'Importação não confirmada. Consulte o histórico antes de repetir.');
   fechar();
  }catch(e){
-  priceNode('ewPriceErro').textContent=e.message;gravando=false;priceNode('ewPriceConfirmar').disabled=false;
+  priceNode('ewPriceErro').textContent=/PGRST202|42883|Could not find the function/i.test(String(e?.message||e?.code||''))
+   ?'Cadastro posterior de orçamento aguardando aplicação da migração SQL v46.30.18 no servidor.'
+   :e.message;
+  gravando=false;priceNode('ewPriceConfirmar').disabled=false;
  }
 });
 window.ewPrecificacaoImportacao=Object.freeze({abrir,fechar,lerDinheiro});

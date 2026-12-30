@@ -59,7 +59,7 @@ assert.ok(inlineJS.length>=1,'Script principal da interface deve estar no HTML')
 for(const js of inlineJS)assert.doesNotThrow(()=>new Function(js),
  'JavaScript principal da interface deve ser sintaticamente válido');
 const receiptCacheHeaders=readFileSync(fileURLToPath(new URL('../_headers',import.meta.url)),'utf8');
-assert.ok(source.includes('/assets/recebimento-manual.js?v=20261126a')&&
+assert.ok(source.includes('/assets/recebimento-manual.js?v=20261230c')&&
  source.includes('/assets/recebimento-manual.css?v=20261121g'),
  'O recebimento precisa de URLs versionadas para evitar assets antigos após deploy');
 assert.match(receiptCacheHeaders,/\/assets\/recebimento-manual\.js\s+Content-Type: text\/javascript; charset=utf-8\s+Cache-Control: no-store/,
@@ -131,7 +131,7 @@ for(const token of [
  'function saveVariationFamily(event)',
  'tipologia_principal_id,quantidade_modulos',
  'return classificarTipoTipologia(t)===tipo;',
- 'EWGEST • v46.30.17',
+ 'EWGEST • v46.30.18',
  'id="pendingReviewPanel"',
  'id="recognitionOverlay"',
  'id="recognitionApproval"',
@@ -1485,7 +1485,7 @@ assert.ok(source.includes('id="cemQuoteRows"')&&source.includes('id="cemQuoteAdd
  source.includes('id="cemQuoteNewLevel"')&&source.includes('id="cemQuoteNewCompany"')&&
  source.includes('id="cemQuoteSaveCompany"')&&source.includes('id="cemQuoteTotal"'),
  'Orçamento por níveis tem seleção e cadastro de níveis e empresas comerciais');
-assert.ok(source.includes('<script src="/assets/orcamento-niveis.js?v=20261122b"></script>')&&
+assert.ok(source.includes('<script src="/assets/orcamento-niveis.js?v=20261230c"></script>')&&
  source.includes('<link rel="stylesheet" href="/assets/orcamento-niveis.css?v=20261120c">')&&
  budgetCSS.includes('.cemBudgetTable'),
  'A interface deve carregar os arquivos versionados de orçamento, sem cache antigo');
@@ -1595,7 +1595,7 @@ assert.ok(source.includes('id="finCostXML" class="hidden" disabled')&&
  !source.includes('<label>XML da nota fiscal (NF-e)')&&
  source.includes('id="finCostCategory" required'),
  'Entrada financeira não pode oferecer envio de XML; almoxarifado mantém fluxo próprio');
-assert.ok(source.includes('recebimento-manual.js?v=20261126a')&&
+assert.ok(source.includes('recebimento-manual.js?v=20261230c')&&
  source.includes('recebimento-manual.css?v=20261121g')&&receiveCSS.includes('.finManualTable'),
  'HTML deve carregar arquivos de recebimento manual');
 assert.ok(receiveScript.includes('ew_registrar_recebimento_manual_financeiro')&&
@@ -2143,7 +2143,7 @@ const receiptUndoSQL=readFileSync(fileURLToPath(new URL(
 const deliveryClient=readFileSync(fileURLToPath(new URL(
  '../assets/entregas-producao.js',import.meta.url)),'utf8');
 assert.doesNotThrow(()=>new Function(deliveryClient),'Script de entrega à produção precisa ser sintaticamente válido');
-assert.ok(source.includes('v46.30.17')&&
+assert.ok(source.includes('v46.30.18')&&
  source.includes('id="entregasProducaoPanel"')&&
  source.includes('entregas-producao.js?v=20261125c')&&
  source.includes('entregas-producao.css?v=20261121a')&&
@@ -2332,7 +2332,7 @@ assert.ok(!source.includes('id="stockTransferQty" type="number" min="0.001" step
 // EWGEST v45.8 — acessórios em PC/UN/PR/CJ/CX não podem ser fracionados em NF.
 const countableMigration=readFileSync(fileURLToPath(new URL(
  '../database/proposals/20261121_recebimento_quantidades_contaveis_v458.sql',import.meta.url)),'utf8');
-assert.ok(source.includes('/assets/recebimento-manual.js?v=20261126a'),
+assert.ok(source.includes('/assets/recebimento-manual.js?v=20261230c'),
  'Novas regras de quantidade devem invalidar o cache do JS anterior');
 for(const marker of [
  "const unidadesContaveis=new Set(['PC','UN','PR','CJ','CX','MT'])",
@@ -2378,8 +2378,8 @@ assert.ok(
  receiveScript.includes("item.quantidade='1';")&&
  !receiveScript.includes("'type=\"number\" inputmode=\"decimal\" min=\"0.001\" max=\"1000000\" step=\"0.001\"'"),
  'Campos do recebimento devem iniciar em uma unidade, usar setas de 1 e permitir frações por digitação');
-assert.ok(source.includes('recebimento-manual.js?v=20261126a')&&
- source.includes('EWGEST <strong>· v46.30.17</strong>'),
+assert.ok(source.includes('recebimento-manual.js?v=20261230c')&&
+ source.includes('EWGEST <strong>· v46.30.18</strong>'),
  'O novo JS de recebimento deve ter cache invalidado na versão 45.9');
 const testarDecimais=(text)=>{
  const n=Number(text);
@@ -2910,7 +2910,7 @@ new Function(precificacaoUI);
 assert.ok(precificacaoUI.includes('> Tornar padrão</label>')&&!precificacaoUI.includes('Usar depois'),'Categoria padrão para a mesma tipologia');
 new Function(precificacaoOrc);
 assert.ok(source.includes('precificacao-core.js?v=20261126d')&&
- source.includes('precificacao-importacao.js?v=20261220a')&&
+ source.includes('precificacao-importacao.js?v=20261230c')&&
  source.includes('precificacao-importacao.css?v=20261126d')&&
  source.includes("ew_importar_obra_cem_precificacao")&&
  source.includes("r.precificacaoDraft&&answer.precificacao_gravada!==true")&&
@@ -3082,7 +3082,7 @@ assert.ok(!source.includes("'/rest/v1/rpc/ew_importar_saldo_obra_cem'"));
 
 // Transferências sem apropriação: a categoria não deve apresentar saldo definitivo.
 assert.ok(source.includes("transferenciasPendentes.set(d.categoria,Number(d.transferencias_custo_pendentes||0))"));
-assert.ok(source.includes("custoPendente?'Custo de transferência pendente':pendente?'Em conferência':finMoney(resto)"));
+assert.ok(source.includes("custoPendente?'Custo de transferência pendente':pendente?'Em conferência':resto===null?'—':finMoney(resto)"));
 assert.ok(source.includes("Gastos realizados (notas)"));
 assert.ok(source.includes("ajuste_transferencias_centavos??0"));
 assert.ok(source.includes("total-real-ajuste-comprometidoCategoria"));
@@ -3498,7 +3498,7 @@ console.log('OK: filtros de compras e paginação integral de solicitações e c
 console.log('OK: preços conciliados, estoque compatível e simulação exata em 100 distribuições.');
 
 assert.ok(readFileSync(new URL('../assets/financeiro-empresarial.js',import.meta.url),'utf8').includes("p_confirmar:true,p_previa:p.linhas"));
-assert.ok(source.includes('financeiro-empresarial.js?v=20261128aj'));
+assert.ok(source.includes('financeiro-empresarial.js?v=20261230c'));
 
 {
  const code=readFileSync(new URL('../assets/compras-estoque.js',import.meta.url),'utf8');

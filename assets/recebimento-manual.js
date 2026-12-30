@@ -504,7 +504,7 @@
  finRenderResumo=function(){
   if(!finState)return;
   const state=finState,levels=state.orcamentoNiveis||[];
-  if(!levels.length){
+  if(!state.orcamento||!levels.length){
    oldResumo();
    initForm();
    return;

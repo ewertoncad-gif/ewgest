@@ -877,7 +877,7 @@
     <div class="workspaceNavCaption workspaceNavCaptionSecond">CONFIGURAÇÕES</div>
     <button id="navCadastros" class="workspaceLink hidden" type="button"><span class="navSymbol">▤</span> Cadastros do sistema</button>
     <button id="navAccessLevels" class="workspaceLink hidden" type="button"><span class="navSymbol">⚙</span> Níveis de acesso</button>
-    <div class="workspaceNavFooter">EWGEST <strong>· v46.30.17</strong><small>Gestão em movimento</small></div>
+    <div class="workspaceNavFooter">EWGEST <strong>· v46.30.18</strong><small>Gestão em movimento</small></div>
   </aside>
   <main>
     <section id="startup" class="startup" role="status" aria-live="polite" aria-label="Carregando EWGEST">
@@ -896,7 +896,7 @@
         <button id="restoreSessionBtn" class="btn secondary full hidden" type="button" style="margin-top:10px">Tentar restaurar sessão sem informar senha</button>
         <div id="status" class="status" role="status" aria-live="polite">Página carregada. Preparando autenticação…</div>
         <div id="error" class="error" role="alert"></div>
-        <div class="build">EWGEST • v46.30.17</div>
+        <div class="build">EWGEST • v46.30.18</div>
       </form>
       <button id="installEwgest" class="btn secondary full" type="button">Instalar aplicativo</button>
       <p id="installHelp" class="hint" role="status" aria-live="polite" hidden></p>
@@ -2239,6 +2239,7 @@
       <p class="hint">Com valores de fabricação ou instalação, você ainda vai ajustar o faturamento e as categorias de esquadrias antes de confirmar a importação.</p>
       <div class="modalbuttons">
         <button id="cemQuoteCancel" class="btn secondary" type="button">Voltar à conferência</button>
+        <button id="cemQuoteLater" class="btn secondary" type="button">Cadastrar depois</button>
         <button id="cemQuoteSave" class="btn primary" type="submit" disabled>Próxima etapa</button>
       </div>
     </form>
@@ -3131,6 +3132,13 @@ async function loadPanel({manterTela=false}={}){
       apiGet('tipologias',{select:'id,codigo,descricao,provisoria,fabricante,tipologia_principal_id,quantidade_modulos',empresa_id:'eq.'+currentCompany.id})
   ]);
   works=w||[];elements=(e||[]).filter(item=>works.some(w=>w.id===item.obra_id));typologyCatalog=tips||[];
+  globalThis.obrasComOrcamento=null;
+  if(temPermissao('financeiro.consultar')){
+    try{
+      const orcs=await apiGet('ew_obra_orcamento',{select:'obra_id',empresa_id:'eq.'+currentCompany.id,limit:'2000'});
+      globalThis.obrasComOrcamento=new Set((orcs||[]).map(x=>x.obra_id));
+    }catch(_){globalThis.obrasComOrcamento=null;}
+  }
   try{
     typologyAbbreviations=await apiGet('tipologias_abreviacoes',{
       select:'tipologia_id,descricao_base,atualizado_em',
@@ -4491,7 +4499,8 @@ function renderDetail(w){
     node('detailRecoverComp').classList.toggle('hidden',!globalThis.ewComposicaoEsquadria?.podeRecuperarLegado());
     node('detailRecoverComp').onclick=()=>globalThis.ewComposicaoEsquadria?.abrirRecuperacaoLegado(selectedWork);
   }
-  node('workMeta').textContent=[w.codigo,w.cliente,w.situacao,w.prazo_previsto?'Prazo: '+w.prazo_previsto:''].filter(Boolean).join(' · ');
+  const semOrcamento=temPermissao('financeiro.consultar')&&globalThis.obrasComOrcamento instanceof Set&&!globalThis.obrasComOrcamento.has(w.id);
+  node('workMeta').textContent=[w.codigo,w.cliente,w.situacao,w.prazo_previsto?'Prazo: '+w.prazo_previsto:'',semOrcamento?'Orçamento não informado':''].filter(Boolean).join(' · ');
   node('detailTotal').textContent=amount(t.total);
   node('detailReleased').textContent=amount(t.released);
   node('detailPending').textContent=amount(t.total-t.released);
@@ -8857,8 +8866,9 @@ async function cemImportarSelecionados(){
    if(!window.confirm(confirmacao))return;
    r.confirmacaoInicialFeita=true;
  }
- if(nova&&!r.orcamentoDraft){cemQuoteAbrir(r);return;}
- if(nova&&r.orcamentoDraft?.niveis?.some(x=>
+ const semOrc=nova&&Boolean(r.orcamentoPendente&&!r.orcamentoDraft);
+ if(nova&&!semOrc&&!r.orcamentoDraft){cemQuoteAbrir(r);return;}
+ if(nova&&!semOrc&&r.orcamentoDraft?.niveis?.some(x=>
     ['fabricacao','instalacao'].includes(x.categoria_base)&&Math.round(Number(x.valor)*100)>0)
     &&!r.precificacaoDraft){
   result.textContent='Conclua a etapa de categorias e preços antes da importação.';
@@ -8876,20 +8886,21 @@ async function cemImportarSelecionados(){
      p_empresa_id:currentCompany.id,p_codigo_obra:r.codigo,p_nome_obra:r.nomeObra,
      p_cliente:r.clienteObra,p_esquadrias:esquadriasEnvio,
      p_perfis:perf,p_acessorios:aces,p_operacao_id:cemOperacaoId,p_decisoes:decisoes,
-     p_orcamento:r.orcamentoDraft,
-     ...(r.precificacaoDraft?{p_precificacao:r.precificacaoDraft}:{})
+     ...(!semOrc?{p_orcamento:r.orcamentoDraft}:{}),
+     ...(!semOrc&&r.precificacaoDraft?{p_precificacao:r.precificacaoDraft}:{})
    }:{
      p_empresa_id:currentCompany.id,p_codigo_obra:r.codigo,
      p_perfis:perf,p_acessorios:aces,p_operacao_id:cemOperacaoId,p_decisoes:decisoes
    };
-   const answer=await request('/rest/v1/rpc/'+(nova?
-      (r.precificacaoDraft?'ew_importar_obra_cem_precificacao':'ew_importar_obra_cem_financeiro'):
-      'ew_importar_cem_conciliado'),{
+   const rpcImport=nova?(semOrc?'ew_importar_obra_cem':
+     (r.precificacaoDraft?'ew_importar_obra_cem_precificacao':'ew_importar_obra_cem_financeiro')):
+     'ew_importar_cem_conciliado';
+   const answer=await request('/rest/v1/rpc/'+rpcImport,{
      method:'POST',token:session.access_token,timeoutMs:120000,body:payload});
    if(analise!==cemAnaliseGeracao||!session||currentCompany?.id!==r.empresaId)return;
    if(!answer||answer.estoque_fisico_alterado!==false||
-      (nova?(answer.obra_criada!==true||answer.orcamento_gravado!==true||
-        (r.precificacaoDraft&&answer.precificacao_gravada!==true)||
+      (nova?(answer.obra_criada!==true||(!semOrc&&answer.orcamento_gravado!==true)||
+        (!semOrc&&r.precificacaoDraft&&answer.precificacao_gravada!==true)||
         Number(answer.esquadrias_novas)!==r.esquadriasPayload.length):
         answer.esquadrias_alteradas!==0))
      throw new Error('A resposta da operação não foi confirmada. Consulte Obras antes de repetir.');
@@ -8899,7 +8910,8 @@ async function cemImportarSelecionados(){
      (nova?'Obra cadastrada: '+escapeHTML(r.nomeObra)+' ('+escapeHTML(r.codigo)+')':
        'Materiais importados para '+escapeHTML(r.codigo))+'</strong>'+
      (nova?'<p>Esquadrias: '+Number(answer.esquadrias_novas)+' itens, aguardando liberação e classificação.</p>'+
-       '<p>Orçamento financeiro registrado: '+cemQuoteFormat(answer.valor_total)+'.</p>':'')+
+       (semOrc?'<p>Financeiro: <strong>Orçamento não informado</strong> (pode ser cadastrado depois no módulo Financeiro das obras).</p>':
+         '<p>Orçamento financeiro registrado: '+cemQuoteFormat(answer.valor_total)+'.</p>'):'')+
      '<p>Perfis novos: '+Number(answer.perfis_novos)+' · já existentes: '+Number(answer.perfis_existentes)+
      '</p><p>Acessórios novos: '+Number(answer.acessorios_novos)+' · já existentes: '+Number(answer.acessorios_existentes)+
      '</p><p>Novas variações: '+Number(answer.variacoes_novas)+
@@ -8909,7 +8921,8 @@ async function cemImportarSelecionados(){
    cemAtualizarBotao();
    try{
      await loadPanel();
-     if(nova)await abrirFinanceiro(answer.obra_id);
+     if(nova&&temPermissao('financeiro.consultar'))await abrirFinanceiro(answer.obra_id);
+     else if(nova){const obraCriada=works.find(w=>w.id===answer.obra_id);if(obraCriada){selectedWork=obraCriada;renderDetail();}}
      else {setView('cemImport');await carregarMateriais();}
    }catch(e){/* Operação concluída; não repetir gravação por falha de atualização da tela. */}
  }catch(e){
@@ -9054,7 +9067,7 @@ async function finLoad(){
   ]);
   if(!Array.isArray(compromissos))throw Error('Não foi possível conferir compromissos de compras.');
   if(node('finWork').value!==obraId)return;
-  if(!b?.length){node('finMessage').textContent='Esta obra ainda não possui orçamento cadastrado. As novas importações agora exigem essa etapa.';return;}
+  const orcamentoAtual=b?.[0]||null;
   const invoiceIds=(fat||[]).map(x=>x.id),romaneioIds=(roms||[]).filter(x=>x.status==='emitido'&&!x.cancelado_em).map(x=>x.id);
   const pendentes=(c||[]).filter(x=>x.status==='pendente'),pendingIds=pendentes.map(x=>x.id);
   const aprovadas=(c||[]).filter(x=>x.status==='aprovada'&&['aluminio','acessorios'].includes(x.categoria));
@@ -9114,7 +9127,7 @@ async function finLoad(){
     billedValues[tipo].set(x.esquadria_id,(billedValues[tipo].get(x.esquadria_id)||0)+Math.round(Number(x.valor_total||0)*100));
    }
   }
-  finState={obraId,orcamento:b[0],compromissos,despesas:c||[],faturas:fat||[],linhas:linhas||[],perfis:perfis||[],
+  finState={obraId,orcamento:orcamentoAtual,compromissos,despesas:c||[],faturas:fat||[],linhas:linhas||[],perfis:perfis||[],
    acessorios:aces||[],shipped,billed,billedValues,billedAreas,
    precificacao:precificacoes?.[0]||null,precoPorEsquadria,
    precificacaoCategorias:precoCategorias||[],
@@ -9130,7 +9143,7 @@ async function finLoad(){
  }catch(e){node('finMessage').textContent='Não foi possível carregar o financeiro: '+e.message;}
 }
 function finRenderResumo(){
- const x=finState,o=x.orcamento;
+ const x=finState,o=x.orcamento,temOrc=Boolean(o);
  const gastos=new Map(),faturado=new Map(),comprometido=new Map(),pendencias=new Map(),transferenciasPendentes=new Map(),ajustesTransferencias=new Map();
  for(const d of x.compromissos||[]){gastos.set(d.categoria,Number(d.realizado_centavos)/100);comprometido.set(d.categoria,Number(d.comprometido_pendente_centavos)/100);pendencias.set(d.categoria,Number(d.pendencia_centavos||0)/100);transferenciasPendentes.set(d.categoria,Number(d.transferencias_custo_pendentes||0));ajustesTransferencias.set(d.categoria,Number(d.ajuste_transferencias_centavos??0)/100);}
  for(const f of x.faturas)if(f.status==='emitido')faturado.set(f.categoria,(faturado.get(f.categoria)||0)+Number(f.valor_total));
@@ -9139,22 +9152,28 @@ function finRenderResumo(){
  const temApropriacao=(x.compromissos||[]).some(d=>Object.prototype.hasOwnProperty.call(d,'ajuste_transferencias_centavos'));
  const ajusteTotal=[...ajustesTransferencias.values()].reduce((a,b)=>a+b,0);
  const gastoTotal=[...gastos.values()].reduce((a,b)=>a+b,0),recebTotal=[...faturado.values()].reduce((a,b)=>a+b,0);
- const totalReceita=x.precificacao?
+ const totalReceita=!temOrc?null:(x.precificacao?
   (Number(x.precificacao.fabricacao_distribuida_centavos)+
    Number(x.precificacao.instalacao_distribuida_centavos))/100:
   x.orcamentoNiveis.length?
    x.orcamentoNiveis.filter(n=>n.faturar&&['fabricacao','instalacao'].includes(n.categoria_base))
-    .reduce((sum,n)=>sum+Number(n.valor||0),0):Number(o.fabricacao)+Number(o.instalacao);
- node('finTotals').innerHTML='<span><strong>Valor da obra: '+finMoney(o.valor_total)+'</strong></span>'+
+    .reduce((sum,n)=>sum+Number(n.valor||0),0):Number(o.fabricacao)+Number(o.instalacao));
+ node('finTotals').innerHTML='<span><strong>Valor da obra: '+(temOrc?finMoney(o.valor_total):'Orçamento não informado')+'</strong></span>'+
   '<span><strong>Faturado: '+finMoney(recebTotal)+'</strong></span>'+
-  '<span><strong>A faturar (fabricação/instalação): '+finMoney(totalReceita-recebTotal)+'</strong></span>'+
+  '<span><strong>A faturar (fabricação/instalação): '+(temOrc?finMoney(totalReceita-recebTotal):'Orçamento não informado')+'</strong></span>'+
   '<span><strong>Gastos realizados (notas)'+': '+finMoney(gastoTotal)+'</strong></span>'+
   '<span><strong>Ajuste líquido de transferências: '+(temApropriacao?finMoney(ajusteTotal):'Não integrado')+'</strong></span>'+
   '<span><strong>Custo apropriado'+(totalTransferenciasPendentes?' (parcial)':'')+': '+(temApropriacao?finMoney(gastoTotal+ajusteTotal):'Não integrado')+'</strong></span>'+
   '<span><strong>Pedidos comprometidos (a conciliar): '+finMoney(compromissoTotal)+'</strong></span>'+
   (pendenciaTotal?'<span><strong>Notas em conferência: '+finMoney(pendenciaTotal)+'</strong></span>':'')+
   (totalTransferenciasPendentes?'<span><strong>Transferências com custo pendente: '+totalTransferenciasPendentes+'</strong></span>':'');
- const resumoNiveis=x.orcamentoNiveis.length?
+ const podeCadastrarOrc=!temOrc&&temPermissao('obras.importar')&&isFullAdminUser();
+ const avisoSemOrc=!temOrc?
+  '<div class="notice" id="finNoBudgetNotice" role="status" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px">'+
+  '<span><strong>Orçamento não informado.</strong> Os valores financeiros desta obra ainda não foram cadastrados (nenhum valor R$ 0,00 foi assumido). Compras, recebimentos, liberações, produção, estoque e expedição continuam disponíveis.</span>'+
+  (podeCadastrarOrc?'<button type="button" id="finRegisterBudgetBtn" class="btn primary">Cadastrar orçamento</button>':'')+
+  '</div>':'';
+ const resumoNiveis=temOrc&&x.orcamentoNiveis.length?
   '<h3>Níveis e empresas do orçamento</h3>'+
   '<div class="finTableWrap"><table class="finTable"><thead><tr>'+
   '<th>Nível</th><th>Empresa</th><th align="right">Valor</th><th align="right">% obra</th><th>Finalidade</th></tr></thead><tbody>'+
@@ -9165,7 +9184,7 @@ function finRenderResumo(){
   '</tbody></table></div>'+
   '<p class="hint">Os níveis faturáveis identificam valores previstos. A emissão automática de outros níveis além de fabricação e instalação não está disponível nesta versão.</p>'+
   '<h3>Grupos financeiros existentes</h3>':'';
- const resumoPreco=x.precificacao?
+ const resumoPreco=temOrc&&x.precificacao?
   '<h3>Precificação aprovada · revisão '+Number(x.precificacao.versao)+'</h3>'+
   '<p class="hint">Aprovada em '+
   new Date(x.precificacao.aprovado_em).toLocaleDateString('pt-BR')+
@@ -9187,24 +9206,29 @@ function finRenderResumo(){
     '<td>'+finMoney(inst/100)+'</td><td>'+moedaM2(inst)+'</td></tr>';
   }).join('')+'</tbody></table></div>'+
   '<p class="hint">Os preços-base/m² representam pesos comerciais. Os valores em centavos por esquadria, aprovados na importação, são a referência exata para faturamento; o R$/m² exibido é informativo.</p>':'';
- node('finSummary').innerHTML=resumoNiveis+resumoPreco+'<div class="finTableWrap"><table class="finTable"><thead><tr>'+
+ node('finSummary').innerHTML=avisoSemOrc+resumoNiveis+resumoPreco+'<div class="finTableWrap"><table class="finTable"><thead><tr>'+
    '<th>Categoria</th><th>Controle</th><th align="right">Previsto / teto</th><th align="right">Realizado / faturado</th><th align="right">Ajuste de transferências</th><th align="right">Comprometido a conciliar</th><th align="right">Notas em conferência</th><th align="right">Restante disponível</th></tr></thead><tbody>'+
  finCategories.map(([k,label,tipo])=>{
-   const total=x.precificacao&&['fabricacao','instalacao'].includes(k)?
-     Number(x.precificacao[k+'_distribuida_centavos'])/100:Number(o[k]);
+   const total=!temOrc?null:(x.precificacao&&['fabricacao','instalacao'].includes(k)?
+     Number(x.precificacao[k+'_distribuida_centavos'])/100:Number(o[k]));
    const real=tipo==='custo'?(gastos.get(k)||0):(faturado.get(k)||0);
    const comprometidoCategoria=tipo==='custo'?(comprometido.get(k)||0):0;
    const pendente=tipo==='custo'?(pendencias.get(k)||0):0;
    const custoPendente=tipo==='custo'&&(transferenciasPendentes.get(k)||0)>0;
    const ajuste=tipo==='custo'?(ajustesTransferencias.get(k)||0):0;
-   const resto=Math.round((total-real-ajuste-comprometidoCategoria)*100)/100;
-   const avisoLimite=tipo==='custo'&&!custoPendente&&!pendente?avisoTetoDaObra(resto,total):'';
+   const resto=total===null?null:Math.round((total-real-ajuste-comprometidoCategoria)*100)/100;
+   const avisoLimite=temOrc&&tipo==='custo'&&!custoPendente&&!pendente?avisoTetoDaObra(resto,total):'';
    return '<tr><td>'+label+(avisoLimite?'<div role="status" style="color:'+(resto<0?'#992a23':'#895000')+';font-weight:700">'+avisoLimite+'</div>':'')+'</td><td>'+(tipo==='custo'?'Gasto':'Faturamento')+
-   '</td><td align="right">'+finMoney(total)+'</td><td align="right">'+finMoney(real)+
-   '</td><td align="right">'+(tipo==='custo'&&temApropriacao?finMoney(ajuste):'—')+'</td><td align="right">'+(tipo==='custo'?finMoney(comprometidoCategoria):'—')+'</td><td align="right">'+(tipo==='custo'?finMoney(pendente):'—')+'</td><td align="right"'+(!pendente&&!custoPendente&&resto<0?' class="finNegative"':'')+'>'+(custoPendente?'Custo de transferência pendente':pendente?'Em conferência':finMoney(resto))+'</td></tr>';
+   '</td><td align="right">'+(total===null?'Não informado':finMoney(total))+'</td><td align="right">'+finMoney(real)+
+   '</td><td align="right">'+(tipo==='custo'&&temApropriacao?finMoney(ajuste):'—')+'</td><td align="right">'+(tipo==='custo'?finMoney(comprometidoCategoria):'—')+'</td><td align="right">'+(tipo==='custo'?finMoney(pendente):'—')+'</td><td align="right"'+(resto!==null&&!pendente&&!custoPendente&&resto<0?' class="finNegative"':'')+'>'+(custoPendente?'Custo de transferência pendente':pendente?'Em conferência':resto===null?'—':finMoney(resto))+'</td></tr>';
  }).join('')+'</tbody></table></div>'+
  '<p class="hint">O valor de fabricação e instalação representa receita prevista, não lucro. Pedidos aprovados comprometem o saldo antes da entrega física. Na conciliação fiscal o compromisso correspondente é substituído pelo realizado. Notas em conferência não entram no saldo definitivo. Concilie em Compras ou confirme que o saldo da nota é independente dos pedidos. Romaneios não contabilizam faturamento.</p>';
  if(totalTransferenciasPendentes)node('finSummary').insertAdjacentHTML('beforeend','<p class="hint">Transferências entre obras ou estoque próprio não são novas compras. O saldo definitivo da categoria depende da apropriação do custo de origem; somente custos comprovados podem ser apropriados. Os ajustes já conciliados são exibidos separadamente das notas fiscais.</p>');
+ const regBtn=node('finRegisterBudgetBtn');
+ if(regBtn)regBtn.onclick=()=>{
+  const obra=works.find(w=>w.id===x.obraId);
+  if(obra)globalThis.ewOrcamentoPosterior?.abrir(obra);
+ };
  finRenderClassificacaoFiscal(x);
 }
 
@@ -9282,9 +9306,14 @@ async function finRevisarNota(id,acao){
  }else{
   const custo=finState.compromissos.find(x=>x.categoria===d.categoria);
   const custoAtual=Number(custo?.realizado_centavos||0)/100+Number(custo?.comprometido_pendente_centavos||0)/100;
-  const sobra=Number(finState.orcamento[d.categoria])-custoAtual-Number(d.valor);
+  const temOrc=Boolean(finState.orcamento);
+  const sobra=temOrc?Number(finState.orcamento[d.categoria])-custoAtual-Number(d.valor):null;
+  const infoTeto=Number(custo?.transferencias_custo_pendentes||0)>0
+   ?'\nAtenção: existem transferências com custo pendente; o saldo definitivo não está disponível.'
+   :temOrc?'\n'+avisoTetoDaObra(sobra,Number(finState.orcamento[d.categoria]))
+   :'\nOrçamento não informado: o gasto real será registrado sem cálculo de teto.';
   if(!window.confirm('Aprovar a nota '+d.numero_documento+' no valor de '+finMoney(d.valor)+
-    ' para esta obra?'+(Number(custo?.transferencias_custo_pendentes||0)>0?'\nAtenção: existem transferências com custo pendente; o saldo definitivo não está disponível.':'\n'+avisoTetoDaObra(sobra,Number(finState.orcamento[d.categoria])))+
+    ' para esta obra?'+infoTeto+
     '\n\nSe a nota puder pertencer a um pedido, o saldo ficará em conferência até a conciliação. Os preços dos itens vinculados serão registrados no histórico real dos materiais.'))return;
  }
  const btn=panel.querySelector('[data-fin-'+(acao==='aprovar'?'approve':'reject')+']');
@@ -9750,6 +9779,14 @@ function finValidaFechamentoCompensado(plano,itens,total){
 }
 function finRenderFaturaveis(){
  if(!finState)return;
+ if(!finState.orcamento){
+  node('finInstalledLabel').classList.add('hidden');
+  node('finBillingRows').innerHTML='<p class="hint">Orçamento não informado: cadastre o orçamento da obra antes de registrar faturamento por esquadria.</p>';
+  node('finBillingSum').textContent='';
+  node('finBillingSubmit').disabled=true;
+  return;
+ }
+ node('finBillingSubmit').disabled=false;
  const tipo=node('finBillingCategory').value,items=elements.filter(e=>e.obra_id===finState.obraId);
  let plano=null;
  try{plano=finPlanoCompensacao(finState,tipo);}catch(e){node('finBillingRows').textContent=e.message;node('finBillingSum').textContent='';return;}
@@ -9949,9 +9986,10 @@ async function finRegistrarCusto(event){
   return {...row,...extra};
  }):[];
  const custo=finState.compromissos.find(x=>x.categoria===cat);
- const diff=Number(finState.orcamento[cat])-Number(custo?.realizado_centavos||0)/100-Number(custo?.comprometido_pendente_centavos||0)/100-val;
+ const temOrc=Boolean(finState.orcamento);
+ const diff=temOrc?Number(finState.orcamento[cat])-Number(custo?.realizado_centavos||0)/100-Number(custo?.comprometido_pendente_centavos||0)/100-val:null;
  if(Number(custo?.transferencias_custo_pendentes||0)>0&&!window.confirm('Há transferências com custo pendente nesta categoria. O saldo definitivo não está disponível. Deseja registrar a despesa?'))return;
- const avisoTeto=Number(custo?.transferencias_custo_pendentes||0)>0?'':avisoTetoDaObra(diff,Number(finState.orcamento[cat]));
+ const avisoTeto=Number(custo?.transferencias_custo_pendentes||0)>0?'':temOrc?avisoTetoDaObra(diff,Number(finState.orcamento[cat])):'Orçamento não informado: gasto registrado sem cálculo de teto.';
  if(!window.confirm('Registrar '+finMoney(val)+' de gastos em '+finCategories.find(x=>x[0]===cat)?.[1]+
    ' para esta obra? O saldo físico do estoque não será alterado.'+(avisoTeto?'\n'+avisoTeto:'')))return;
  finCostOpId ||= crypto.randomUUID();btn.disabled=true;
@@ -9975,6 +10013,10 @@ async function finRegistrarCusto(event){
 }
 async function finRegistrarFaturamento(event){
  event.preventDefault();if(!finState||!temPermissao('financeiro.faturar'))return;
+ if(!finState.orcamento){
+  node('finBillingMessage').textContent='Orçamento não informado: cadastre o orçamento da obra antes de registrar faturamento.';
+  return;
+ }
  const tipo=node('finBillingCategory').value,doc=node('finBillingDoc').value.trim();
  const date=node('finBillingDate').value;
  const itens=[];let valueCentavos=0,plano=null;
@@ -12422,17 +12464,17 @@ restaurarSessaoSalva().catch(e=>{
 });
 
 </script>
-<script src="/assets/orcamento-niveis.js?v=20261122b"></script>
+<script src="/assets/orcamento-niveis.js?v=20261230c"></script>
 <script src="/assets/precificacao-core.js?v=20261126d"></script>
-<script src="/assets/precificacao-importacao.js?v=20261220a"></script>
-<script src="/assets/recebimento-manual.js?v=20261126a"></script>
+<script src="/assets/precificacao-importacao.js?v=20261230c"></script>
+<script src="/assets/recebimento-manual.js?v=20261230c"></script>
 <script src="/assets/cadastros-hub.js?v=20261128gvg1"></script>
 <script src="/assets/insumos-fisicos.js?v=20261125c"></script>
 <script src="/assets/entregas-producao.js?v=20261125c"></script>
 <script src="/assets/romaneios-transferencia.js?v=20261125a"></script>
 <script src="/assets/relatorios-custos-empresa.js?v=20261124a"></script>
 <script src="/assets/painel-gerencial.js?v=20261230a"></script>
-<script src="/assets/financeiro-empresarial.js?v=20261128aj"></script>
+<script src="/assets/financeiro-empresarial.js?v=20261230c"></script>
 <script src="/assets/rh-ferramentas.js?v=20261128gvg1"></script>
 <script src="/assets/auditoria-comparacao.js?v=20261128b"></script>
 <script src="/assets/auditoria-integrada.js?v=20261128h"></script>
