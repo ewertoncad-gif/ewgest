@@ -815,6 +815,7 @@
 <link rel="stylesheet" href="/assets/compras-estoque.css?v=20261125e">
 <link rel="stylesheet" href="/assets/omie-integracao.css?v=20261230b">
 <link rel="stylesheet" href="/assets/ewgest-loading.css?v=20261230a">
+<link rel="stylesheet" href="/assets/composicao-esquadria-cem.css?v=20261230a">
 </head>
 <body>
 <div class="wrap">
@@ -876,7 +877,7 @@
     <div class="workspaceNavCaption workspaceNavCaptionSecond">CONFIGURAÇÕES</div>
     <button id="navCadastros" class="workspaceLink hidden" type="button"><span class="navSymbol">▤</span> Cadastros do sistema</button>
     <button id="navAccessLevels" class="workspaceLink hidden" type="button"><span class="navSymbol">⚙</span> Níveis de acesso</button>
-    <div class="workspaceNavFooter">EWGEST <strong>· v46.30.16</strong><small>Gestão em movimento</small></div>
+    <div class="workspaceNavFooter">EWGEST <strong>· v46.30.17</strong><small>Gestão em movimento</small></div>
   </aside>
   <main>
     <section id="startup" class="startup" role="status" aria-live="polite" aria-label="Carregando EWGEST">
@@ -895,7 +896,7 @@
         <button id="restoreSessionBtn" class="btn secondary full hidden" type="button" style="margin-top:10px">Tentar restaurar sessão sem informar senha</button>
         <div id="status" class="status" role="status" aria-live="polite">Página carregada. Preparando autenticação…</div>
         <div id="error" class="error" role="alert"></div>
-        <div class="build">EWGEST • v46.30.16</div>
+        <div class="build">EWGEST • v46.30.17</div>
       </form>
       <button id="installEwgest" class="btn secondary full" type="button">Instalar aplicativo</button>
       <p id="installHelp" class="hint" role="status" aria-live="polite" hidden></p>
@@ -1289,7 +1290,7 @@
       </div>
     </div>
     <section id="detail" class="hidden">
-      <div class="head"><div><div class="detailnav hidden"><button id="back" class="btn secondary" type="button">← Voltar</button><button id="goHome" class="btn secondary" type="button">⌂ Tela inicial</button><button id="detailFinanceiro" class="btn secondary hidden" type="button">Financeiro da obra</button></div><h1 id="workName"></h1><div class="topactions" style="margin:8px 0"><button id="detailWorksBack" class="btn secondary" type="button">← Obras</button></div><div id="workMeta" class="muted"></div><label for="detailWorkSelect" style="display:block;margin-top:12px">Escolher obra</label><select id="detailWorkSelect" style="width:min(100%,560px)"><option value="">Selecione uma obra</option></select></div></div>
+      <div class="head"><div><div class="detailnav hidden"><button id="back" class="btn secondary" type="button">← Voltar</button><button id="goHome" class="btn secondary" type="button">⌂ Tela inicial</button><button id="detailFinanceiro" class="btn secondary hidden" type="button">Financeiro da obra</button></div><h1 id="workName"></h1><div class="topactions" style="margin:8px 0"><button id="detailWorksBack" class="btn secondary" type="button">← Obras</button><button id="detailRecoverComp" class="btn secondary hidden" type="button">Recuperar composição (ZIP)</button></div><div id="workMeta" class="muted"></div><label for="detailWorkSelect" style="display:block;margin-top:12px">Escolher obra</label><select id="detailWorkSelect" style="width:min(100%,560px)"><option value="">Selecione uma obra</option></select></div></div>
       <div class="stats">
         <div class="stat"><div class="label">Área total</div><div class="number" id="detailTotal">—</div></div>
         <div class="stat"><div class="label">Liberada</div><div class="number" id="detailReleased">—</div></div>
@@ -2350,6 +2351,7 @@
       <p id="releaseComponentBalance" class="hint" role="status"></p>
       <p id="releaseScopeNotice" class="hint"><strong>Liberação sempre completa (100%).</strong> A divisão por componentes é feita somente na saída para a obra.</p>
       <p class="hint"><strong>Liberação somente técnica.</strong> Não movimenta nem baixa materiais. O almoxarife registra a saída física ao entregar à produção.</p>
+      <div id="releaseStockWarning" class="releaseStockWarning hidden" role="status" aria-live="polite"></div>
       <div class="releaseMirrorIntro hidden">
         <h3>4. Como deseja registrar a relação de materiais?</h3>
         <label class="releaseMethod"><input name="releaseMethod" type="radio" value="manual"> Preencher o espelho de materiais manualmente</label>
@@ -2881,6 +2883,7 @@ function setView(view){
   if(view!=='omiePage')window.ewOmieIntegracao?.limpar();
   if(view!=='auditoriaPage')window.ewAuditoriaIntegrada?.limpar();
  if(!['rhPage','toolsPage'].includes(view))window.ewSetoresIndustriais?.limpar();
+  if(view!=='detail'){globalThis.ewComposicaoEsquadria?.fecharConsulta();globalThis.ewComposicaoEsquadria?.fecharRecuperacaoLegado();globalThis.ewComposicaoEsquadria?.limparAvisoLiberacao();}
   if(!autenticado){expCompSeq++;expCompCtx=null;romaneioComposicaoSeq++;romaneioComposicoes=new Map();expedicaoAtivaMap=new Map();node('expCompOverlay').classList.add('hidden');node('expCompPicker').classList.add('hidden');node('expCompRows').replaceChildren();node('expCompSimilar').replaceChildren();node('romaneioModal').classList.add('hidden');node('typologyEditOverlay').classList.add('hidden');}
   node('workspaceNav').classList.toggle('hidden',!autenticado);
   document.querySelector('.wrap').classList.toggle('workspaceOpen',autenticado);
@@ -4484,6 +4487,10 @@ function renderDetail(w){
   const t=totals(list);
   node('workName').textContent=w.nome;
   node('detailFinanceiro').classList.toggle('hidden',!temPermissao('financeiro.consultar'));
+  if(node('detailRecoverComp')){
+    node('detailRecoverComp').classList.toggle('hidden',!globalThis.ewComposicaoEsquadria?.podeRecuperarLegado());
+    node('detailRecoverComp').onclick=()=>globalThis.ewComposicaoEsquadria?.abrirRecuperacaoLegado(selectedWork);
+  }
   node('workMeta').textContent=[w.codigo,w.cliente,w.situacao,w.prazo_previsto?'Prazo: '+w.prazo_previsto:''].filter(Boolean).join(' · ');
   node('detailTotal').textContent=amount(t.total);
   node('detailReleased').textContent=amount(t.released);
@@ -4538,22 +4545,25 @@ function renderDetail(w){
     setView('detail');return;
   }
   if(undoRelease)node('detailIntro').textContent='Escolha uma esquadria com liberação ativa para estornar um registro, ou estorne todas as liberações da obra.';
+  const compBtn=id=>temPermissao('obras.consultar')?`<button type="button" class="btn secondary esqCompBtn" data-esq-comp="${escapeHTML(id)}">Composição de materiais</button>`:'';
   if(!shipping){
     node('items').innerHTML=exibidos.length?exibidos.map(x=>{
       const part=releaseParts(x);
       const pending=part.saldoCompleto;
       const latest=releaseHistory.find(r=>r.esquadria_id===x.id);
+      const acoes=(undoRelease?`<button type="button" class="btn secondary releaseCancellationButton" data-release-undo="${escapeHTML(x.id)}" ${!latest||!temPermissao('liberacoes.cancelar')?'disabled':''}>Estornar liberação</button>`:'')+compBtn(x.id);
       return `<div class="item"><button type="button" class="itemclick" data-esq="${escapeHTML(x.id)}" ${!canEdit||!pending?'disabled':''}><div class="itemline"><strong>${escapeHTML(x.codigo)}</strong><span class="muted itemlocation hidden">${escapeHTML(x.localizacao||'')}</span></div><div class="hint releaseDimensions" style="margin-top:var(--release-dimension-gap,8px)">${amount(x.largura_mm)} × ${amount(x.altura_mm)} mm</div><p class="muted itemdescription hidden">${escapeHTML(descricaoOperacionalTipologia(x))}</p><div class="itemline"><span>Total: ${Number(x.quantidade)||0}</span><span>Com alguma parte liberada: ${Number(x.qtd_liberada)||0}</span><span>Marcos: ${part.marcos} · Folhas (conj.): ${part.folhas}</span><span>Restam por liberar: ${pending}</span><strong>${amount(area(x,x.quantidade))} m²</strong></div><div class="itemline releaseFooter" style="margin-top:var(--release-footer-gap,8px)"><span class="hint">${latest?'Última liberação: '+escapeHTML(latest.data_liberacao.split('-').reverse().join('/'))+
-  (latest.fabrica?' · '+escapeHTML(latest.fabrica):' · fábrica não informada (histórico)'):''}</span><span class="tap">${canEdit?(pending?'Clique para liberar':'Tudo liberado'):'Somente consulta'}</span></div></button>${undoRelease?`<div class="topactions" style="padding:4px 12px 10px"><button type="button" class="btn secondary releaseCancellationButton" data-release-undo="${escapeHTML(x.id)}" ${!latest||!temPermissao('liberacoes.cancelar')?'disabled':''}>Estornar liberação</button></div>`:''}</div>`;
+  (latest.fabrica?' · '+escapeHTML(latest.fabrica):' · fábrica não informada (histórico)'):''}</span><span class="tap">${canEdit?(pending?'Clique para liberar':'Tudo liberado'):'Somente consulta'}</span></div></button>${acoes?`<div class="esqCompActions">${acoes}</div>`:''}</div>`;
     }).join(''):'<div class="empty">'+(undoRelease?'Nenhuma liberação ativa nesta obra.':'Nenhuma esquadria nesta obra.')+'</div>';
     node('items').querySelectorAll('[data-esq]').forEach(b=>b.addEventListener('click',()=>openRelease(b.dataset.esq)));
     node('items').querySelectorAll('[data-release-undo]').forEach(b=>b.addEventListener('click',()=>window.ewReleaseUndo?.abrir(b.dataset.releaseUndo)));
   }else{
     node('items').innerHTML=exibidos.length?exibidos.map(x=>{
       const custom=expedicaoAtivaMap.get(x.id);
+      const acaoComp=compBtn(x.id);
       if(custom){
         const pode=dispatchReady&&temPermissao('romaneios.emitir')&&custom.partes.some(p=>Number(p.saldo)>0);
-        return '<div class="item"><button type="button" class="itemclick" data-ship="'+escapeHTML(x.id)+'" '+(!pode?'disabled':'')+'><div class="itemline"><strong>'+escapeHTML(x.codigo)+'</strong><span class="muted itemlocation hidden">'+escapeHTML(x.localizacao||'')+'</span></div><p class="muted itemdescription hidden">'+escapeHTML(descricaoOperacionalTipologia(x))+'</p><div class="itemline"><span>Composição · revisão '+Number(custom.revisao)+'</span><span>'+escapeHTML(custom.partes.map(p=>p.nome+': '+p.enviado+'/'+p.total).join(' · '))+'</span><strong>'+amount(area(x,Number(custom.equivalente_expedido)))+' m² expedidos</strong></div><span class="hint">'+(pode?'Emitir componentes pelo romaneio':'Sem saldo disponível')+'</span></button></div>';
+        return '<div class="item"><button type="button" class="itemclick" data-ship="'+escapeHTML(x.id)+'" '+(!pode?'disabled':'')+'><div class="itemline"><strong>'+escapeHTML(x.codigo)+'</strong><span class="muted itemlocation hidden">'+escapeHTML(x.localizacao||'')+'</span></div><p class="muted itemdescription hidden">'+escapeHTML(descricaoOperacionalTipologia(x))+'</p><div class="itemline"><span>Composição · revisão '+Number(custom.revisao)+'</span><span>'+escapeHTML(custom.partes.map(p=>p.nome+': '+p.enviado+'/'+p.total).join(' · '))+'</span><strong>'+amount(area(x,Number(custom.equivalente_expedido)))+' m² expedidos</strong></div><span class="hint">'+(pode?'Emitir componentes pelo romaneio':'Sem saldo disponível')+'</span></button>'+(acaoComp?'<div class="esqCompActions">'+acaoComp+'</div>':'')+'</div>';
       }
       const s=shipmentStats(x);
       const pendingFrames=Math.max(0,s.marcosLiberados-s.frames);
@@ -4564,10 +4574,11 @@ function renderDetail(w){
         ?'Folhas: composição a confirmar na primeira saída'
         :'Folhas enviadas: '+s.leaves+' / '+s.maxLeaves+' ( '+s.per+' por unidade )';
       const dateText=s.last?'Última saída: '+s.last.data_saida.split('-').reverse().join('/'):'Nenhuma saída registrada';
-      return `<div class="item"><button type="button" class="itemclick" data-ship="${escapeHTML(x.id)}" ${!canShip?'disabled':''}><div class="itemline"><strong>${escapeHTML(x.codigo)}</strong><span class="muted itemlocation hidden">${escapeHTML(x.localizacao||'')}</span></div><p class="muted itemdescription hidden">${escapeHTML(descricaoOperacionalTipologia(x))}</p><div class="itemline"><span>Com alguma parte liberada: ${s.released}</span><span>Marcos enviados: ${s.frames} / ${s.marcosLiberados}</span><span>${escapeHTML(sheetText)}</span></div><div class="itemline" style="margin-top:8px"><span class="hint">${escapeHTML(dateText)}</span><span class="tap">${!dispatchReady?'Configuração pendente':!canEdit?'Somente consulta':s.released===0?'Ainda não liberada':canShip?'Registrar saída':'Tudo expedido'}</span></div></button></div>`;
+      return `<div class="item"><button type="button" class="itemclick" data-ship="${escapeHTML(x.id)}" ${!canShip?'disabled':''}><div class="itemline"><strong>${escapeHTML(x.codigo)}</strong><span class="muted itemlocation hidden">${escapeHTML(x.localizacao||'')}</span></div><p class="muted itemdescription hidden">${escapeHTML(descricaoOperacionalTipologia(x))}</p><div class="itemline"><span>Com alguma parte liberada: ${s.released}</span><span>Marcos enviados: ${s.frames} / ${s.marcosLiberados}</span><span>${escapeHTML(sheetText)}</span></div><div class="itemline" style="margin-top:8px"><span class="hint">${escapeHTML(dateText)}</span><span class="tap">${!dispatchReady?'Configuração pendente':!canEdit?'Somente consulta':s.released===0?'Ainda não liberada':canShip?'Registrar saída':'Tudo expedido'}</span></div></button>${acaoComp?`<div class="esqCompActions">${acaoComp}</div>`:''}</div>`;
     }).join(''):'<div class="empty">Nenhuma esquadria liberada para fabricação nesta obra.</div>';
     node('items').querySelectorAll('[data-ship]').forEach(b=>b.addEventListener('click',()=>openShipment(b.dataset.ship)));
   }
+  node('items').querySelectorAll('[data-esq-comp]').forEach(b=>b.addEventListener('click',()=>globalThis.ewComposicaoEsquadria?.abrirConsulta(b.dataset.esqComp)));
   groupRenderedItems(exibidos);
   applyDetailVisibility();
   applyItemFilter();
@@ -5145,9 +5156,14 @@ function openRelease(id){
  node('releaseMirrorPanel').classList.add('hidden');
  node('releaseModal').classList.remove('hidden');
  releaseComponentAtualizar();
+ void globalThis.ewComposicaoEsquadria?.consultarAvisoLiberacao(selectedItem,node('releaseFactory').value);
  node('releaseQty').focus();
 }
-function closeRelease(){node('releaseModal').classList.add('hidden');selectedItem=null;}
+function closeRelease(){globalThis.ewComposicaoEsquadria?.limparAvisoLiberacao();node('releaseModal').classList.add('hidden');selectedItem=null;}
+node('releaseFactory').addEventListener('change',()=>{
+ if(selectedItem&&!node('releaseModal').classList.contains('hidden'))
+  void globalThis.ewComposicaoEsquadria?.consultarAvisoLiberacao(selectedItem,node('releaseFactory').value);
+});
 function expCompTipologiaLiberacao(item){
  if(!item?.tipologia_id||!expCompPodeConsultar()||!temPermissao('liberacoes.criar'))return null;
  return typologyCatalog.find(t=>t.id===item.tipologia_id&&!t.provisoria)||null;
@@ -8853,9 +8869,12 @@ async function cemImportarSelecionados(){
  try{
    await ensureSession();
    if(analise!==cemAnaliseGeracao||!session||currentCompany?.id!==r.empresaId||!temPermissao('obras.importar'))throw new Error('Empresa, arquivo ou permissão alterada. Analise novamente.');
+   const esquadriasEnvio=nova&&globalThis.ewComposicaoEsquadria
+     ?globalThis.ewComposicaoEsquadria.enriquecerEsquadriasImportacao(r,{incluirPerfis:p,incluirAcessorios:a})
+     :r.esquadriasPayload;
    const payload=nova?{
      p_empresa_id:currentCompany.id,p_codigo_obra:r.codigo,p_nome_obra:r.nomeObra,
-     p_cliente:r.clienteObra,p_esquadrias:r.esquadriasPayload,
+     p_cliente:r.clienteObra,p_esquadrias:esquadriasEnvio,
      p_perfis:perf,p_acessorios:aces,p_operacao_id:cemOperacaoId,p_decisoes:decisoes,
      p_orcamento:r.orcamentoDraft,
      ...(r.precificacaoDraft?{p_precificacao:r.precificacaoDraft}:{})
@@ -8885,6 +8904,7 @@ async function cemImportarSelecionados(){
      '</p><p>Acessórios novos: '+Number(answer.acessorios_novos)+' · já existentes: '+Number(answer.acessorios_existentes)+
      '</p><p>Novas variações: '+Number(answer.variacoes_novas)+
      ' · vínculos de materiais: '+Number(answer.vinculos_por_obra)+'.</p>'+
+     (Number(answer.composicoes_gravadas||0)>0?'<p>Composição individual preservada: '+Number(answer.composicoes_gravadas)+' esquadria(s) ('+Number(answer.composicoes_completas||0)+' completa(s), '+Number(answer.composicoes_parciais||0)+' parcial(is)).</p>':'')+
      '<p>Estoque físico, liberações e romaneios não foram modificados.</p></div>';
    cemAtualizarBotao();
    try{
@@ -12431,6 +12451,7 @@ restaurarSessaoSalva().catch(e=>{
 <script src="/assets/cadastro-obras.js?v=20261125a"></script>
 <script defer src="/pwa-install.js?v=25"></script>
 <script src="/assets/cem-catalogo.js?v=20261230a"></script>
+<script src="/assets/composicao-esquadria-cem.js?v=20261230b"></script>
 <dialog id="fiscalOmie" aria-labelledby="fiscalOmieTitulo" class="omieFiscalModal">
   <header class="omieFiscalCabecalho"><h2 id="fiscalOmieTitulo">NCM e CFOP</h2>
     <form method="dialog"><button type="submit" class="btn secondary">Fechar</button></form>

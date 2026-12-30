@@ -1,0 +1,53 @@
+name: Composição individual das esquadrias CEM (PostgreSQL 17 + Node)
+
+on:
+  pull_request:
+    paths:
+      - 'database/proposals/20261230_composicao_esquadria_cem_v463017*.sql'
+      - 'assets/composicao-esquadria-cem*'
+      - 'scripts/test-composicao-esquadria-cem*'
+      - 'app.html'
+      - '.github/workflows/composicao-esquadria-cem-postgres.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  composicao-postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: ewgest_ci
+          POSTGRES_USER: ewgest_ci
+          POSTGRES_PASSWORD: ci-only-disposable
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ewgest_ci -d ewgest_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: '5432'
+      PGDATABASE: ewgest_ci
+      PGUSER: ewgest_ci
+      PGPASSWORD: ci-only-disposable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Preparar cliente PostgreSQL
+        run: command -v psql || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+      - name: Validar migração SQL e rollback no PostgreSQL 17 descartável
+        run: psql -X -v ON_ERROR_STOP=1 -f scripts/test-composicao-esquadria-cem-postgres.sql
+      - name: Validar núcleo puro e contratos da Issue #280
+        run: node scripts/test-composicao-esquadria-cem.mjs
