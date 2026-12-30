@@ -87,6 +87,7 @@ CREATE TABLE public.esquadrias (
   obra_id uuid NOT NULL REFERENCES public.obras(id),
   codigo text NOT NULL,
   descricao text,
+  rotulo_tipologia_relatorio text,
   largura_mm numeric NOT NULL,
   altura_mm numeric NOT NULL,
   quantidade integer NOT NULL
@@ -528,15 +529,19 @@ BEGIN
       )
     ),
     jsonb_build_object(
+      'versao', 1,
       'percentual_fabricacao_bp', 6667,
-      'fabricacao_centavos', 660000,
-      'instalacao_centavos', 330000,
+      'percentual_ajustado', false,
+      'fabricacao_original_centavos', 660000,
+      'instalacao_original_centavos', 330000,
+      'fabricacao_distribuida_centavos', 660000,
+      'instalacao_distribuida_centavos', 330000,
       'categorias', jsonb_build_array(
         jsonb_build_object('id_local', 'c1', 'nome', 'PADRAO', 'preco_base_m2_centavos', 100000, 'area_m2', 6.6, 'fabricacao_centavos', 660000, 'instalacao_centavos', 330000)
       ),
       'itens', jsonb_build_array(
-        jsonb_build_object('esquadria_id', v_esq_1, 'codigo', 'EA01', 'descricao', 'JANELA 2 FOLHAS', 'referencia_tipologia', 'EA01', 'largura_mm', 1200, 'altura_mm', 1000, 'quantidade', 2, 'area_m2', 2.4, 'categoria_id_local', 'c1', 'fabricacao_centavos', 240000, 'instalacao_centavos', 120000, 'definir_padrao_tipologia', true),
-        jsonb_build_object('esquadria_id', v_esq_2, 'codigo', 'EA02', 'descricao', 'PORTA CORRER', 'referencia_tipologia', 'EA02', 'largura_mm', 2000, 'altura_mm', 2100, 'quantidade', 1, 'area_m2', 4.2, 'categoria_id_local', 'c1', 'fabricacao_centavos', 420000, 'instalacao_centavos', 210000, 'definir_padrao_tipologia', false)
+        jsonb_build_object('indice_importacao', 0, 'esquadria_id', v_esq_1, 'codigo', 'EA01', 'descricao', 'JANELA 2 FOLHAS', 'referencia_tipologia', 'EA01', 'largura_mm', 1200, 'altura_mm', 1000, 'quantidade', 2, 'area_m2', 2.4, 'categoria_id_local', 'c1', 'fabricacao_centavos', 240000, 'instalacao_centavos', 120000, 'definir_padrao_tipologia', true),
+        jsonb_build_object('indice_importacao', 1, 'esquadria_id', v_esq_2, 'codigo', 'EA02', 'descricao', 'PORTA CORRER', 'referencia_tipologia', 'EA02', 'largura_mm', 2000, 'altura_mm', 2100, 'quantidade', 1, 'area_m2', 4.2, 'categoria_id_local', 'c1', 'fabricacao_centavos', 420000, 'instalacao_centavos', 210000, 'definir_padrao_tipologia', false)
       )
     ),
     v_op_orc
@@ -566,15 +571,19 @@ BEGIN
       )
     ),
     jsonb_build_object(
+      'versao', 1,
       'percentual_fabricacao_bp', 6667,
-      'fabricacao_centavos', 660000,
-      'instalacao_centavos', 330000,
+      'percentual_ajustado', false,
+      'fabricacao_original_centavos', 660000,
+      'instalacao_original_centavos', 330000,
+      'fabricacao_distribuida_centavos', 660000,
+      'instalacao_distribuida_centavos', 330000,
       'categorias', jsonb_build_array(
         jsonb_build_object('id_local', 'c1', 'nome', 'PADRAO', 'preco_base_m2_centavos', 100000, 'area_m2', 6.6, 'fabricacao_centavos', 660000, 'instalacao_centavos', 330000)
       ),
       'itens', jsonb_build_array(
-        jsonb_build_object('esquadria_id', v_esq_1, 'codigo', 'EA01', 'descricao', 'JANELA 2 FOLHAS', 'referencia_tipologia', 'EA01', 'largura_mm', 1200, 'altura_mm', 1000, 'quantidade', 2, 'area_m2', 2.4, 'categoria_id_local', 'c1', 'fabricacao_centavos', 240000, 'instalacao_centavos', 120000, 'definir_padrao_tipologia', true),
-        jsonb_build_object('esquadria_id', v_esq_2, 'codigo', 'EA02', 'descricao', 'PORTA CORRER', 'referencia_tipologia', 'EA02', 'largura_mm', 2000, 'altura_mm', 2100, 'quantidade', 1, 'area_m2', 4.2, 'categoria_id_local', 'c1', 'fabricacao_centavos', 420000, 'instalacao_centavos', 210000, 'definir_padrao_tipologia', false)
+        jsonb_build_object('indice_importacao', 0, 'esquadria_id', v_esq_1, 'codigo', 'EA01', 'descricao', 'JANELA 2 FOLHAS', 'referencia_tipologia', 'EA01', 'largura_mm', 1200, 'altura_mm', 1000, 'quantidade', 2, 'area_m2', 2.4, 'categoria_id_local', 'c1', 'fabricacao_centavos', 240000, 'instalacao_centavos', 120000, 'definir_padrao_tipologia', true),
+        jsonb_build_object('indice_importacao', 1, 'esquadria_id', v_esq_2, 'codigo', 'EA02', 'descricao', 'PORTA CORRER', 'referencia_tipologia', 'EA02', 'largura_mm', 2000, 'altura_mm', 2100, 'quantidade', 1, 'area_m2', 4.2, 'categoria_id_local', 'c1', 'fabricacao_centavos', 420000, 'instalacao_centavos', 210000, 'definir_padrao_tipologia', false)
       )
     ),
     v_op_orc

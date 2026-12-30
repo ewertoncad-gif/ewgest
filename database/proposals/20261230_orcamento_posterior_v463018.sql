@@ -644,11 +644,10 @@ BEGIN
     pg_catalog.hashtextextended('obra-orc-posterior|' || p_empresa_id::text || '|' || p_obra_id::text, 70281)
   );
 
-  IF NOT EXISTS (
-    SELECT 1 FROM public.obras o
-     WHERE o.id = p_obra_id AND o.empresa_id = p_empresa_id AND o.arquivada_em IS NULL
-     FOR UPDATE
-  ) THEN
+  PERFORM 1 FROM public.obras o
+   WHERE o.id = p_obra_id AND o.empresa_id = p_empresa_id AND o.arquivada_em IS NULL
+   FOR UPDATE;
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'Obra não encontrada ou arquivada para esta empresa.';
   END IF;
 
