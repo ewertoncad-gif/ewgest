@@ -34,12 +34,9 @@
     .build{margin-top:18px;color:#8faac2;font-size:12px;border-top:1px solid #2a435b;padding-top:12px}
     .hidden{display:none!important}
   /* A autenticação é conferida antes de mostrar o formulário de login. */
-  .startup{max-width:480px;margin:clamp(60px,13vh,140px) auto;text-align:center;padding:35px 28px}
-  .startup h1{font-size:23px;margin:14px 0 6px}
-  .startup p{color:#647a93;margin:0}
-  .startupSpinner{display:inline-block;width:34px;height:34px;border:3px solid #d5e6f4;border-top-color:#1684d8;border-radius:50%;animation:ewgestStartupSpin .8s linear infinite}
-  @keyframes ewgestStartupSpin{to{transform:rotate(360deg)}}
-  @media(prefers-reduced-motion:reduce){.startupSpinner{animation:none;border-top-color:#1684d8}}
+  .startup{max-width:480px;margin:clamp(90px,22vh,220px) auto;text-align:center;padding:24px;background:transparent!important;border:0!important;box-shadow:none!important}
+  .startupSpinner{display:inline-flex;align-items:center;justify-content:center}
+  @media(prefers-reduced-motion:reduce){.startupSpinner>span{animation:ewDotsPulse 1.4s infinite ease-in-out;transform:none}}
     .head{display:flex;align-items:end;justify-content:space-between;flex-wrap:wrap;gap:15px;margin:50px 0 25px}
     .detailnav{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:18px}
     .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
@@ -816,7 +813,8 @@
 <link rel="stylesheet" href="/assets/niveis-acesso.css?v=20261124c">
 <link rel="stylesheet" href="/assets/cadastros-pages.css?v=20261121b">
 <link rel="stylesheet" href="/assets/compras-estoque.css?v=20261125e">
-<link rel="stylesheet" href="/assets/omie-integracao.css?v=20261229b">
+<link rel="stylesheet" href="/assets/omie-integracao.css?v=20261230a">
+<link rel="stylesheet" href="/assets/ewgest-loading.css?v=20261230a">
 </head>
 <body>
 <div class="wrap">
@@ -878,13 +876,11 @@
     <div class="workspaceNavCaption workspaceNavCaptionSecond">CONFIGURAÇÕES</div>
     <button id="navCadastros" class="workspaceLink hidden" type="button"><span class="navSymbol">▤</span> Cadastros do sistema</button>
     <button id="navAccessLevels" class="workspaceLink hidden" type="button"><span class="navSymbol">⚙</span> Níveis de acesso</button>
-    <div class="workspaceNavFooter">EWGEST <strong>· v46.30.14</strong><small>Gestão em movimento</small></div>
+    <div class="workspaceNavFooter">EWGEST <strong>· v46.30.15</strong><small>Gestão em movimento</small></div>
   </aside>
   <main>
-    <section id="startup" class="panel startup" role="status" aria-live="polite" aria-label="Preparando o EWGEST">
-      <span class="startupSpinner" aria-hidden="true"></span>
-      <h1>Carregando EWGEST…</h1>
-      <p>Conferindo sua sessão e preparando o painel.</p>
+    <section id="startup" class="startup" role="status" aria-live="polite" aria-label="Carregando EWGEST">
+      <span class="startupSpinner ew-dots ew-dots-lg" aria-hidden="true"><span></span><span></span><span></span></span>
       <noscript>Ative o JavaScript para acessar o EWGEST.</noscript>
     </section>
     <section id="login" class="panel login hidden">
@@ -899,7 +895,7 @@
         <button id="restoreSessionBtn" class="btn secondary full hidden" type="button" style="margin-top:10px">Tentar restaurar sessão sem informar senha</button>
         <div id="status" class="status" role="status" aria-live="polite">Página carregada. Preparando autenticação…</div>
         <div id="error" class="error" role="alert"></div>
-        <div class="build">EWGEST • v46.30.14</div>
+        <div class="build">EWGEST • v46.30.15</div>
       </form>
       <button id="installEwgest" class="btn secondary full" type="button">Instalar aplicativo</button>
       <p id="installHelp" class="hint" role="status" aria-live="polite" hidden></p>
@@ -2780,6 +2776,7 @@
     <p id="croquiZoomSource" class="hint"></p>
   </div>
 </div>
+<script src="/assets/ewgest-loading.js?v=20261230a"></script>
 <script>
 'use strict';
 /* EWGEST - v4.0: liberacoes para corte com historico e validacao no Supabase. */
@@ -2870,6 +2867,7 @@ function ajustarMenuLateral(autenticado){
 let retornoSaidaObra=null;
 function setView(view){
   retornoSaidaObra=null;
+  window.ewLoading?.clearAll();
   node('startup').classList.add('hidden');
   if(view!=='login'&&view!=='dashboard'&&view!=='myPassword'&&accessReady&&!permissaoParaTela(view))
     view='dashboard';
@@ -2938,52 +2936,58 @@ function invalidateAppSession(reason){
   setError(reason);
 }
 function throwFriendly(error){const e=new Error(error.message||error.msg||error.error_description||error.error||'Erro desconhecido');e.code=error.code||'';throw e;}
-async function request(path,{method='GET',body=null,token=null,timeoutMs=16000}={}){
-  const controller=new AbortController();
-  const timer=setTimeout(()=>controller.abort(),timeoutMs);
-  try{
-    const headers={'apikey':PUBLIC_KEY,'Accept':'application/json'};
-    if(body!==null)headers['Content-Type']='application/json';
-    if(token)headers['Authorization']='Bearer '+token;
-    const response=await fetch(API_BASE+path,{method,headers,body:body===null?undefined:JSON.stringify(body),signal:controller.signal,cache:'no-store'});
-    const text=await response.text();
-    let data;
-    try{data=text?JSON.parse(text):null;}catch{throw new Error('Resposta inesperada do servidor (HTTP '+response.status+').');}
-    if(!response.ok){if(typeof data==='object'&&data)throwFriendly(data);throw new Error('Resposta HTTP '+response.status);}
-    return data;
-  }catch(e){if(e.name==='AbortError')throw new Error('A conexão demorou mais de 16 segundos. Verifique a internet.');if(e instanceof TypeError)throw new Error('Falha de rede. Verifique sua conexão ou bloqueadores de segurança.');throw e;}
-  finally{clearTimeout(timer);}
+async function request(path,{method='GET',body=null,token=null,timeoutMs=16000,silentLoading=false,loading=true,loadingTarget=null,loadingTrigger=null}={}){
+  const exec=async()=>{
+    const controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),timeoutMs);
+    try{
+      const headers={'apikey':PUBLIC_KEY,'Accept':'application/json'};
+      if(body!==null)headers['Content-Type']='application/json';
+      if(token)headers['Authorization']='Bearer '+token;
+      const response=await fetch(API_BASE+path,{method,headers,body:body===null?undefined:JSON.stringify(body),signal:controller.signal,cache:'no-store'});
+      const text=await response.text();
+      let data;
+      try{data=text?JSON.parse(text):null;}catch{throw new Error('Resposta inesperada do servidor (HTTP '+response.status+').');}
+      if(!response.ok){if(typeof data==='object'&&data)throwFriendly(data);throw new Error('Resposta HTTP '+response.status);}
+      return data;
+    }catch(e){if(e.name==='AbortError')throw new Error('A conexão demorou mais de 16 segundos. Verifique a internet.');if(e instanceof TypeError)throw new Error('Falha de rede. Verifique sua conexão ou bloqueadores de segurança.');throw e;}
+    finally{clearTimeout(timer);}
+  };
+  return window.ewLoading?window.ewLoading.trackNetwork({url:path,timeoutMs,silentLoading,loading,target:loadingTarget,trigger:loadingTrigger},exec):exec();
 }
 async function apiGet(table,params){const query=new URLSearchParams(params);return request('/rest/v1/'+table+'?'+query.toString(),{token:session.access_token});}
 
 async function userApi(payload,authenticated=true) {
   if(authenticated)await ensureSession();
-  const controller=new AbortController();
-  const timer=setTimeout(()=>controller.abort(),25000);
-  try{
-    const headers={'Content-Type':'application/json','Accept':'application/json','apikey':PUBLIC_KEY};
-    if(authenticated)headers['Authorization']='Bearer '+session.access_token;
-    const response=await fetch(API_BASE+'/functions/v1/ewgest-acesso',{
-      method:'POST',headers,body:JSON.stringify(payload),signal:controller.signal,cache:'no-store'
-    });
-    const result=await response.json().catch(()=>({}));
-    if(!response.ok){
-      const failure=result.error||('Erro '+response.status+' ao consultar o acesso.');
-      // Apenas credenciais/sessões realmente inválidas encerram o login.
-      // Falhas internas do servidor ou permissões mal configuradas não podem expulsar o usuário.
-      const invalidAuth=/Acesse sua conta|Sessão inválida|Sessão substituída|sem acesso ativo|não autorizado/i.test(failure);
-      if(authenticated&&response.status===401&&invalidAuth){
-        invalidateAppSession(failure);
-        throw new Error('Sessão encerrada. Faça login novamente; nenhum cadastro foi realizado.');
+  const exec=async()=>{
+    const controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),25000);
+    try{
+      const headers={'Content-Type':'application/json','Accept':'application/json','apikey':PUBLIC_KEY};
+      if(authenticated)headers['Authorization']='Bearer '+session.access_token;
+      const response=await fetch(API_BASE+'/functions/v1/ewgest-acesso',{
+        method:'POST',headers,body:JSON.stringify(payload),signal:controller.signal,cache:'no-store'
+      });
+      const result=await response.json().catch(()=>({}));
+      if(!response.ok){
+        const failure=result.error||('Erro '+response.status+' ao consultar o acesso.');
+        // Apenas credenciais/sessões realmente inválidas encerram o login.
+        // Falhas internas do servidor ou permissões mal configuradas não podem expulsar o usuário.
+        const invalidAuth=/Acesse sua conta|Sessão inválida|Sessão substituída|sem acesso ativo|não autorizado/i.test(failure);
+        if(authenticated&&response.status===401&&invalidAuth){
+          invalidateAppSession(failure);
+          throw new Error('Sessão encerrada. Faça login novamente; nenhum cadastro foi realizado.');
+        }
+        throw new Error(failure);
       }
-      throw new Error(failure);
-    }
-    return result;
-  }catch(err){
-    if(err.name==='AbortError')throw new Error('O servidor demorou a responder. Confira a conexão.');
-    if(err instanceof TypeError)throw new Error('Não foi possível conectar ao servidor de contas.');
-    throw err;
-  }finally{clearTimeout(timer);}
+      return result;
+    }catch(err){
+      if(err.name==='AbortError')throw new Error('O servidor demorou a responder. Confira a conexão.');
+      if(err instanceof TypeError)throw new Error('Não foi possível conectar ao servidor de contas.');
+      throw err;
+    }finally{clearTimeout(timer);}
+  };
+  return window.ewLoading?window.ewLoading.trackNetwork({url:'/functions/v1/ewgest-acesso',timeoutMs:25000},exec):exec();
 }
 let sessaoUnicaUltima=0,sessaoUnicaTimer=null,sessaoUnicaChecando=null;
 const SESSAO_SUBSTITUIDA='Sua conta foi acessada em outro dispositivo. Esta sessão foi encerrada.';
@@ -8743,7 +8747,8 @@ async function matVerificarZip(){
   if(!/\.zip$/i.test(arq.name)){out.textContent='Selecione um arquivo ZIP de exportação técnica.';return;}
   const botao=node('matCemConferir');botao.disabled=true;
   out.textContent='Lendo o ZIP no navegador e separando os itens calculados…';
-  try{
+  const executar=async()=>{
+   try{
     const xml=await cemExtrairXML(arq);
     if(analise!==cemAnaliseGeracao||!session||currentCompany?.id!==empresaAnalise)return;
     const r=cemLerObra(xml);
@@ -8795,14 +8800,17 @@ async function matVerificarZip(){
       'Análise concluída. ')+
       'Confira a obra, suas esquadrias e os materiais antes da importação.';
     cemRenderPreview();
-  }catch(e){
+   }catch(e){
     if(analise!==cemAnaliseGeracao||!session)return;
     out.textContent='Análise incompleta: '+e.message;
     if(cemParsed)cemParsed.comparacaoConcluida=false;
     cemRenderPreview();
-  }finally{
+   }finally{
     if(analise===cemAnaliseGeracao)botao.disabled=false;
-  }
+   }
+  };
+  if(window.ewLoading)await window.ewLoading.wrap('#cemImport .panel',executar,{trigger:botao,timeoutMs:60000});
+  else await executar();
 }
 async function cemImportarSelecionados(){
  if(window.ewCemCatalogo?.ativo())return;
@@ -12402,15 +12410,15 @@ restaurarSessaoSalva().catch(e=>{
 <script src="/assets/entregas-producao.js?v=20261125c"></script>
 <script src="/assets/romaneios-transferencia.js?v=20261125a"></script>
 <script src="/assets/relatorios-custos-empresa.js?v=20261124a"></script>
-<script src="/assets/painel-gerencial.js?v=20261220a"></script>
+<script src="/assets/painel-gerencial.js?v=20261230a"></script>
 <script src="/assets/financeiro-empresarial.js?v=20261128aj"></script>
 <script src="/assets/rh-ferramentas.js?v=20261128gvg1"></script>
 <script src="/assets/auditoria-comparacao.js?v=20261128b"></script>
 <script src="/assets/auditoria-integrada.js?v=20261128h"></script>
-<script src="/assets/relatorios-obras.js?v=20261220a"></script>
+<script src="/assets/relatorios-obras.js?v=20261230a"></script>
 <script src="/assets/unidades-medida.js?v=20261125a"></script>
 <script src="/assets/niveis-acesso.js?v=20261128gvg2"></script>
-<script src="/assets/compras-estoque.js?v=20261128j"></script>
+<script src="/assets/compras-estoque.js?v=20261230a"></script>
 <script src="/assets/compras-comprovante-transferencia.js?v=20261124a"></script>
 <script src="/assets/compras-conciliacao-nfe.js?v=20261124b"></script>
 <script src="/assets/compras-nota-empresa.js?v=20261124a"></script>
@@ -12421,12 +12429,12 @@ restaurarSessaoSalva().catch(e=>{
 <script src="/assets/estorno-liberacao.js?v=20261126e"></script>
 <script src="/assets/cadastro-obras.js?v=20261125a"></script>
 <script defer src="/pwa-install.js?v=25"></script>
-<script src="/assets/cem-catalogo.js?v=20261220"></script>
+<script src="/assets/cem-catalogo.js?v=20261230a"></script>
 <dialog id="fiscalOmie" aria-labelledby="fiscalOmieTitulo" class="omieFiscalModal">
   <header class="omieFiscalCabecalho"><h2 id="fiscalOmieTitulo">NCM e CFOP</h2>
     <form method="dialog"><button type="submit" class="btn secondary">Fechar</button></form>
   </header><section></section>
 </dialog>
-<script src="/assets/omie-integracao.js?v=20261229b"></script>
+<script src="/assets/omie-integracao.js?v=20261230a"></script>
 </body>
 </html>

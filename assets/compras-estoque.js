@@ -478,21 +478,29 @@ function bindQuoteExcel(){
  const sol=$('comprasCotacaoSolic'),supplier=$('comprasCotacaoFornecedor'),file=$('comprasCotacaoArquivo');
  const context=()=>{const s=sols.find(x=>x.id===sol.value),f=eligibleSuppliers(sol.value).find(x=>x.id===supplier.value);if(!s||!f)throw Error('Selecione solicitação e fornecedor.');return {s,f};};
  $('comprasCotacaoExportar').onclick=async()=>{
-  try{if(!permission('compras.cotacao_excel'))return;const {s,f}=context(),core=await import('/assets/compras-cotacao-xlsx.mjs?v=20261125d');
-   const blob=core.exportarXlsx(quoteModel(core,s,f.id),{empresa:currentCompany?.nome||'EWGEST',obra:titleLocal(s),grupo:linkFor(s.id)?.nome||'Materiais',fornecedor:f.nome}),url=URL.createObjectURL(blob),a=document.createElement('a');
-   a.href=url;a.download='cotacao_'+f.nome.replace(/[^a-zA-Z0-9_-]+/g,'_')+'_'+s.id.slice(0,8)+'.xlsx';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-   say('comprasMensagem','Planilha exportada. Peça ao fornecedor para preencher somente o preço unitário.');
-  }catch(e){say('comprasMensagem',e.message);}
+  const run=async()=>{
+   try{if(!permission('compras.cotacao_excel'))return;const {s,f}=context(),core=await import('/assets/compras-cotacao-xlsx.mjs?v=20261125d');
+    const blob=core.exportarXlsx(quoteModel(core,s,f.id),{empresa:currentCompany?.nome||'EWGEST',obra:titleLocal(s),grupo:linkFor(s.id)?.nome||'Materiais',fornecedor:f.nome}),url=URL.createObjectURL(blob),a=document.createElement('a');
+    a.href=url;a.download='cotacao_'+f.nome.replace(/[^a-zA-Z0-9_-]+/g,'_')+'_'+s.id.slice(0,8)+'.xlsx';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    say('comprasMensagem','Planilha exportada. Peça ao fornecedor para preencher somente o preço unitário.');
+   }catch(e){say('comprasMensagem',e.message);}
+  };
+  if(window.ewLoading)await window.ewLoading.wrap('#comprasConteudo',run,{trigger:$('comprasCotacaoExportar'),timeoutMs:30000});
+  else await run();
  };
  file.onchange=async()=>{
-  try{if(!permission('compras.cotacao_excel')||!file.files?.length)return;const {s,f}=context(),company=currentCompany.id,core=await import('/assets/compras-cotacao-xlsx.mjs?v=20261125d');
-   const prices=core.validarRetorno(quoteModel(core,s,f.id),await core.lerXlsx(file.files[0]));
-   if(!file.isConnected||company!==currentCompany?.id||sol.value!==s.id||supplier.value!==f.id)throw Error('Seleção mudou; importe novamente.');
-   const inputs=new Map([...document.querySelectorAll('[data-quote-key]')].map(row=>[row.dataset.quoteKey,row.querySelector('input')]));
-   if(prices.some(p=>!inputs.has(p.chave)))throw Error('Itens da cotação mudaram.');
-   for(const p of prices)inputs.get(p.chave).value=formatMoneyInput(p.preco_unitario_centavos);
-   say('comprasMensagem','Planilha validada. Confira os preços e clique em Registrar cotação.');
-  }catch(e){say('comprasMensagem','Importação bloqueada: '+e.message);}finally{file.value='';}
+  const run=async()=>{
+   try{if(!permission('compras.cotacao_excel')||!file.files?.length)return;const {s,f}=context(),company=currentCompany.id,core=await import('/assets/compras-cotacao-xlsx.mjs?v=20261125d');
+    const prices=core.validarRetorno(quoteModel(core,s,f.id),await core.lerXlsx(file.files[0]));
+    if(!file.isConnected||company!==currentCompany?.id||sol.value!==s.id||supplier.value!==f.id)throw Error('Seleção mudou; importe novamente.');
+    const inputs=new Map([...document.querySelectorAll('[data-quote-key]')].map(row=>[row.dataset.quoteKey,row.querySelector('input')]));
+    if(prices.some(p=>!inputs.has(p.chave)))throw Error('Itens da cotação mudaram.');
+    for(const p of prices)inputs.get(p.chave).value=formatMoneyInput(p.preco_unitario_centavos);
+    say('comprasMensagem','Planilha validada. Confira os preços e clique em Registrar cotação.');
+   }catch(e){say('comprasMensagem','Importação bloqueada: '+e.message);}finally{file.value='';}
+  };
+  if(window.ewLoading)await window.ewLoading.wrap('#comprasConteudo',run,{timeoutMs:30000});
+  else await run();
  };
 }
 const freteLabels={NAO_INFORMADO:'Não informado',INCLUSO:'Incluso nos preços',RETIRADA:'Retirada pela empresa',A_COMBINAR:'A combinar / fora do valor cotado'};

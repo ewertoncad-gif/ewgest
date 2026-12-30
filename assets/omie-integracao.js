@@ -441,29 +441,32 @@
     if (typeof request === 'function' && typeof API_BASE === 'undefined') {
       return request('/functions/v1/ewgest-omie', { method: 'POST', token: session.access_token, body: payload, timeoutMs: 30000 });
     }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30000);
-    try {
-      const resp = await fetch(API_BASE + '/functions/v1/ewgest-omie', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          apikey: typeof PUBLIC_KEY !== 'undefined' ? PUBLIC_KEY : '',
-          Authorization: 'Bearer ' + session.access_token,
-        },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-        cache: 'no-store',
-      });
-      const txt = await resp.text();
-      let data = {};
-      try { data = txt ? JSON.parse(txt) : {}; } catch { throw Error('Resposta inválida da Edge Function OMIE (HTTP ' + resp.status + ').'); }
-      if (!resp.ok) throw Error(data.error || data.message || 'Erro HTTP ' + resp.status);
-      return data;
-    } finally {
-      clearTimeout(timer);
-    }
+    const exec = async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30000);
+      try {
+        const resp = await fetch(API_BASE + '/functions/v1/ewgest-omie', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            apikey: typeof PUBLIC_KEY !== 'undefined' ? PUBLIC_KEY : '',
+            Authorization: 'Bearer ' + session.access_token,
+          },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+          cache: 'no-store',
+        });
+        const txt = await resp.text();
+        let data = {};
+        try { data = txt ? JSON.parse(txt) : {}; } catch { throw Error('Resposta inválida da Edge Function OMIE (HTTP ' + resp.status + ').'); }
+        if (!resp.ok) throw Error(data.error || data.message || 'Erro HTTP ' + resp.status);
+        return data;
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    return window.ewLoading ? window.ewLoading.trackNetwork({ url: '/functions/v1/ewgest-omie', timeoutMs: 30000 }, exec) : exec();
   }
 
   const state = {
@@ -1238,7 +1241,8 @@
     } else if (!obraAtual) {
       tabBody = '<div class="panel"><p class="muted">Selecione uma obra ativa acima para gerar planilhas oficiais OMIE (incluindo Omie_Ordens_Servico_v1_3_2.xlsx) ou operar a API Direta OMIE.</p></div>';
     } else if (state.carregando) {
-      tabBody = '<div class="panel"><p class="muted">Carregando dados técnicos da obra selecionada…</p></div>';
+      const dots = window.ewLoading ? window.ewLoading.dotsHtml({ size: 'md' }) : '<span class="ew-dots" role="status" aria-live="polite" aria-label="Processando"><span></span><span></span><span></span></span>';
+      tabBody = `<div class="panel" style="display:flex;align-items:center;justify-content:center;min-height:92px">${dots}</div>`;
     } else if (state.tab === 'api') {
       tabBody = renderTabApi(obraAtual, podeSincronizar(), podeConfigurarCredenciais());
     } else if (state.tab === 'geracao') {
@@ -1270,10 +1274,13 @@
       </ol>
     ` : '';
 
+    const procDots = window.ewLoading
+      ? window.ewLoading.dotsHtml({ size: 'sm' })
+      : '<span class="ew-dots ew-dots-sm" aria-hidden="true"><span></span><span></span><span></span></span>';
     const procHtml = state.processo ? `
       <div id="omieProcessBar" class="omieProcessBar ${state.processo.erro ? 'err' : 'busy'}" role="status" aria-live="polite">
         <div class="omieProcessText">
-          ${state.processo.ativo ? '<span class="omieSpinner" aria-hidden="true"></span>' : ''}
+          ${state.processo.ativo ? `<span class="omieSpinner" aria-hidden="true">${procDots}</span>` : ''}
           <div>
             <strong>${esc(state.processo.etapa || 'Processando…')}</strong>
             ${state.processo.erro ? `<p class="hint" style="margin:4px 0 0;color:#8e1f1c">${esc(state.processo.erro)}</p>` : '<p class="hint" style="margin:2px 0 0">Aguarde a confirmação efetiva (proteção ativa contra travamento e envio duplicado).</p>'}
@@ -2374,12 +2381,15 @@
     try {
       await comTimeout(ensureSession(), 10000, 'Validação de sessão EWGEST', op.controller);
       if (!op.isAtual() || !podeConsultarDemoReal() || state.companyId !== empresa || !session?.access_token) throw Error('Acesse novamente a empresa.');
-      const resp = await comTimeout(fetch(API_BASE + '/functions/v1/ewgest-omie-consulta', {
+      const execConsulta = () => comTimeout(fetch(API_BASE + '/functions/v1/ewgest-omie-consulta', {
         method: 'POST', cache: 'no-store',
         headers: {'Content-Type': 'application/json', Accept: 'application/json', apikey: PUBLIC_KEY, Authorization: 'Bearer ' + session.access_token},
         body: JSON.stringify({empresa_id: empresa}),
         signal: op.signal,
       }), 25000, 'Consulta ao aplicativo OMIE de demonstração', op.controller);
+      const resp = window.ewLoading
+        ? await window.ewLoading.trackNetwork({ url: '/functions/v1/ewgest-omie-consulta', timeoutMs: 25000 }, execConsulta)
+        : await execConsulta();
       if (!op.isAtual()) return;
       let result = {};
       try { result = await resp.json(); } catch { result = {}; }
