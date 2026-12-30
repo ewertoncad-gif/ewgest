@@ -256,14 +256,17 @@ BEGIN
   -- Autentica como ADM da Empresa A
   PERFORM set_config('request.jwt.claim.sub', v_adm_a::text, true);
 
-  -- 3.1 Importa Obra 1 com duas esquadrias EA01 de MESMA tipologia/medidas, mas ITEMOBRA distintos e acabamentos distintos
+  -- 3.1 Importa Obra 1 com:
+  --     - esq1 e esq2 (composição integral confirmada -> COMPLETA com variantes distintas)
+  --     - esq3 (perfis/acessórios CEM sem confirmação de vidros/outros -> FORÇADA como PARCIAL sem variante,
+  --       e contendo itens com quantidade necessária 0 e NULL para provar que NÃO vira ZERADO)
   v_res1 := public.ew_importar_obra_cem(
     v_emp_a, 'OB-280-1', 'Obra Teste 280', 'Cliente A',
     jsonb_build_array(
       jsonb_build_object(
         'codigo', 'EA01', 'descricao', 'JANELA 2F', 'localizacao', 'SALA',
         'referencia_tipologia', 'GOLD-JCR2F', 'quantidade', 2, 'largura_mm', 1200, 'altura_mm', 1000,
-        'cem_itemobra', '1', 'composicao_status', 'COMPLETA',
+        'cem_itemobra', '1', 'composicao_status', 'COMPLETA', 'composicao_integral_confirmada', true,
         'composicao', jsonb_build_array(
           jsonb_build_object('tipo','perfil','codigo_cem','CG1016','fabricante_cem','HYDRO','descricao_cem','MARCO','acabamento','PINTURA','cor','PINTURA RAL 9005','codigo_cor','PINTURA RAL 9005','unidade','CORTE','comprimento_corte_mm',1200,'quantidade_calculo_total',4,'quantidade_calculo_unitaria',2,'linhas_calculo',2),
           jsonb_build_object('tipo','acessorio','codigo_cem','AC001','fabricante_cem','FERMAX','descricao_cem','FECHO','acabamento','NÃO INFORMADO','cor','PRETO','codigo_cor','','unidade','PC','comprimento_corte_mm',NULL,'quantidade_calculo_total',4,'quantidade_calculo_unitaria',2,'linhas_calculo',1)
@@ -272,39 +275,65 @@ BEGIN
       jsonb_build_object(
         'codigo', 'EA01', 'descricao', 'JANELA 2F', 'localizacao', 'QUARTO',
         'referencia_tipologia', 'GOLD-JCR2F', 'quantidade', 1, 'largura_mm', 1200, 'altura_mm', 1000,
-        'cem_itemobra', '2', 'composicao_status', 'COMPLETA',
+        'cem_itemobra', '2', 'composicao_status', 'COMPLETA', 'composicao_integral_confirmada', true,
         'composicao', jsonb_build_array(
           jsonb_build_object('tipo','perfil','codigo_cem','CG1016','fabricante_cem','HYDRO','descricao_cem','MARCO','acabamento','NATURAL','cor','NATURAL','codigo_cor','','unidade','CORTE','comprimento_corte_mm',1200,'quantidade_calculo_total',2,'quantidade_calculo_unitaria',2,'linhas_calculo',1),
           jsonb_build_object('tipo','acessorio','codigo_cem','AC001','fabricante_cem','FERMAX','descricao_cem','FECHO','acabamento','NÃO INFORMADO','cor','PRETO','codigo_cor','','unidade','PC','comprimento_corte_mm',NULL,'quantidade_calculo_total',2,'quantidade_calculo_unitaria',2,'linhas_calculo',1)
+        )
+      ),
+      jsonb_build_object(
+        'codigo', 'EA02', 'descricao', 'FIXO SEM VIDRO CONFIRMADO', 'localizacao', 'HALL',
+        'referencia_tipologia', 'GOLD-FIXO', 'quantidade', 1, 'largura_mm', 1000, 'altura_mm', 1000,
+        'cem_itemobra', '3', 'composicao_status', 'COMPLETA', 'composicao_integral_confirmada', false,
+        'composicao', jsonb_build_array(
+          jsonb_build_object('tipo','perfil','codigo_cem','CG1016','fabricante_cem','HYDRO','descricao_cem','MARCO','acabamento','NATURAL','cor','NATURAL','codigo_cor','','unidade','CORTE','comprimento_corte_mm',1000,'quantidade_calculo_total',0,'quantidade_calculo_unitaria',0,'linhas_calculo',1),
+          jsonb_build_object('tipo','acessorio','codigo_cem','AC001','fabricante_cem','FERMAX','descricao_cem','FECHO','acabamento','NÃO INFORMADO','cor','PRETO','codigo_cor','','unidade','PC','comprimento_corte_mm',NULL,'quantidade_calculo_total',NULL,'quantidade_calculo_unitaria',NULL,'linhas_calculo',1)
         )
       )
     ),
     jsonb_build_array(
       jsonb_build_object('codigo','CG1016','fabricante','HYDRO','descricao','MARCO','variacoes',jsonb_build_array(
         jsonb_build_object('acabamento','PINTURA','cor','PINTURA RAL 9005','codigo_cor','PINTURA RAL 9005','linhas_calculo',2),
-        jsonb_build_object('acabamento','NATURAL','cor','NATURAL','codigo_cor','','linhas_calculo',1)
+        jsonb_build_object('acabamento','NATURAL','cor','NATURAL','codigo_cor','','linhas_calculo',2)
       ))
     ),
     jsonb_build_array(
       jsonb_build_object('codigo','AC001','fabricante','FERMAX','descricao','FECHO','variacoes',jsonb_build_array(
-        jsonb_build_object('acabamento','NÃO INFORMADO','cor','PRETO','codigo_cor','','linhas_calculo',2)
+        jsonb_build_object('acabamento','NÃO INFORMADO','cor','PRETO','codigo_cor','','linhas_calculo',3)
       ))
     ),
     gen_random_uuid(), '[]'::jsonb
   );
 
-  IF (v_res1->>'composicoes_gravadas')::int <> 2 OR (v_res1->>'composicoes_completas')::int <> 2 THEN
-    RAISE EXCEPTION 'Esperadas 2 composições completas, obtido: %', v_res1;
+  IF (v_res1->>'composicoes_gravadas')::int <> 3
+     OR (v_res1->>'composicoes_completas')::int <> 2
+     OR (v_res1->>'composicoes_parciais')::int <> 1 THEN
+    RAISE EXCEPTION 'Esperadas 2 completas e 1 parcial (sem confirmação integral), obtido: %', v_res1;
   END IF;
 
   v_obra1 := (v_res1->>'obra_id')::uuid;
   v_esq1 := (v_res1->'esquadrias_ids'->>0)::uuid;
   v_esq2 := (v_res1->'esquadrias_ids'->>1)::uuid;
 
+  -- Esquadria 3 (sem confirmação de vidros/outros componentes) DEVE ficar PARCIAL e SEM variante interna
+  IF (SELECT composicao_status FROM public.esquadrias WHERE id = (v_res1->'esquadrias_ids'->>2)::uuid) <> 'PARCIAL'
+     OR (SELECT variante_interna_id FROM public.esquadrias WHERE id = (v_res1->'esquadrias_ids'->>2)::uuid) IS NOT NULL THEN
+    RAISE EXCEPTION 'Composição sem confirmação integral de vidros/outros componentes nunca pode ser COMPLETA nem gerar variante integral.';
+  END IF;
+
+  -- Esquadria 3 possui itens com quantidade necessária 0 e NULL: NENHUM pode virar ZERADO/falta confirmada!
+  v_est_geral := public.ew_consultar_estoque_composicao_esquadria(v_emp_a, (v_res1->'esquadrias_ids'->>2)::uuid, 'AFOGADOS');
+  IF (SELECT count(*) FROM jsonb_array_elements(v_est_geral->'itens') x WHERE x->>'status_estoque' <> 'SEM_NECESSIDADE_CONFIRMADA') <> 0 THEN
+    RAISE EXCEPTION 'Itens com quantidade necessária zero ou desconhecida não podem apontar falta confirmada: %', v_est_geral;
+  END IF;
+
   SELECT variante_interna_id INTO v_var1 FROM public.esquadrias WHERE id = v_esq1;
   SELECT variante_interna_id INTO v_var2 FROM public.esquadrias WHERE id = v_esq2;
   IF v_var1 IS NULL OR v_var2 IS NULL OR v_var1 = v_var2 THEN
     RAISE EXCEPTION 'Variantes internas de acabamentos distintos não podem coincidir (% vs %)', v_var1, v_var2;
+  END IF;
+  IF (SELECT resumo_canonico->>'escopo_composicao' FROM public.ew_esquadrias_variantes WHERE id = v_var1) <> 'INTEGRAL' THEN
+    RAISE EXCEPTION 'Variante interna deve registrar escopo_composicao = INTEGRAL.';
   END IF;
   -- Catálogo não duplicou: 1 perfil CG1016 e 1 acessório AC001
   IF (SELECT count(*) FROM public.ew_perfis WHERE empresa_id = v_emp_a) <> 1
@@ -312,14 +341,14 @@ BEGIN
     RAISE EXCEPTION 'Catálogo de perfis/acessórios foi duplicado indevidamente.';
   END IF;
 
-  -- 3.2 Segunda obra na MESMA empresa com composição idêntica à esq1 compartilha a MESMA variante interna
+  -- 3.2 Segunda obra na MESMA empresa com composição integral idêntica à esq1 compartilha a MESMA variante interna
   v_res2 := public.ew_importar_obra_cem(
     v_emp_a, 'OB-280-2', 'Obra Teste 280 B', 'Cliente A',
     jsonb_build_array(
       jsonb_build_object(
         'codigo', 'EA01', 'descricao', 'OUTRA DESCRICAO TEXTO', 'localizacao', 'COB',
         'referencia_tipologia', 'GOLD-JCR2F', 'quantidade', 5, 'largura_mm', 1200, 'altura_mm', 1000,
-        'cem_itemobra', '1', 'composicao_status', 'COMPLETA',
+        'cem_itemobra', '1', 'composicao_status', 'COMPLETA', 'composicao_integral_confirmada', true,
         'composicao', jsonb_build_array(
           jsonb_build_object('tipo','acessorio','codigo_cem','AC001','fabricante_cem','FERMAX','descricao_cem','FECHO','acabamento','NÃO INFORMADO','cor','PRETO','codigo_cor','','unidade','PC','comprimento_corte_mm',NULL,'quantidade_calculo_total',10,'quantidade_calculo_unitaria',2,'linhas_calculo',1),
           jsonb_build_object('tipo','perfil','codigo_cem','CG1016','fabricante_cem','HYDRO','descricao_cem','MARCO','acabamento','PINTURA','cor','PINTURA RAL 9005','codigo_cor','PINTURA RAL 9005','unidade','CORTE','comprimento_corte_mm',1200,'quantidade_calculo_total',10,'quantidade_calculo_unitaria',2,'linhas_calculo',1)
@@ -364,7 +393,36 @@ BEGIN
     RAISE EXCEPTION 'Escopo geral deveria apontar AC001 como SALDO_POSITIVO sem suficiência confirmada: %', v_est_geral;
   END IF;
 
-  -- 3.4 Recuperação idempotente de obra legada (sem alterar estoque ou qtd_liberada)
+  -- 3.4 Proteções de servidor:
+  --     (a) ew_gravar_composicao_esquadrias_cem NUNCA pode sobrescrever esquadria já COMPLETA
+  v_denied := false;
+  BEGIN
+    PERFORM public.ew_gravar_composicao_esquadrias_cem(
+      v_emp_a, v_obra1, jsonb_build_array(v_esq1),
+      jsonb_build_array(jsonb_build_object('cem_itemobra','1','composicao_status','PARCIAL','composicao','[]'::jsonb)),
+      'RECUPERACAO_ZIP_LEGADO', gen_random_uuid()
+    );
+  EXCEPTION WHEN OTHERS THEN v_denied := true;
+  END;
+  IF NOT v_denied OR (SELECT count(*) FROM public.ew_esquadrias_composicao_itens WHERE esquadria_id = v_esq1) <> 2 THEN
+    RAISE EXCEPTION 'ew_gravar_composicao_esquadrias_cem sobrescreveu composição histórica completa!';
+  END IF;
+
+  --     (b) ew_gravar_composicao_esquadrias_cem NUNCA pode vincular ITEMOBRA já ocupado por outra esquadria da mesma obra
+  v_denied := false;
+  BEGIN
+    PERFORM public.ew_gravar_composicao_esquadrias_cem(
+      v_emp_a, v_obra1, jsonb_build_array((v_res1->'esquadrias_ids'->>2)::uuid),
+      jsonb_build_array(jsonb_build_object('cem_itemobra','1','composicao_status','PARCIAL','composicao','[]'::jsonb)),
+      'RECUPERACAO_ZIP_LEGADO', gen_random_uuid()
+    );
+  EXCEPTION WHEN OTHERS THEN v_denied := true;
+  END;
+  IF NOT v_denied THEN
+    RAISE EXCEPTION 'ew_gravar_composicao_esquadrias_cem permitiu ITEMOBRA duplicado ou reatribuição indevida!';
+  END IF;
+
+  -- 3.5 Recuperação idempotente de obra legada (sem alterar estoque ou qtd_liberada, nem duplicar ITEMOBRA)
   INSERT INTO public.obras(empresa_id, nome, codigo) VALUES (v_emp_a, 'Obra Legada', 'LEG-01') RETURNING id INTO v_obra_legada;
   INSERT INTO public.esquadrias(empresa_id, obra_id, codigo, largura_mm, altura_mm, quantidade, qtd_liberada)
   VALUES (v_emp_a, v_obra_legada, 'EA10', 1000, 1000, 2, 1) RETURNING id INTO v_esq_legada;
@@ -372,27 +430,49 @@ BEGIN
   v_rec1 := public.ew_recuperar_composicao_obra_cem(
     v_emp_a, v_obra_legada,
     jsonb_build_array(jsonb_build_object(
-      'esquadria_id', v_esq_legada, 'cem_itemobra', '7', 'composicao_status', 'COMPLETA',
+      'esquadria_id', v_esq_legada, 'cem_itemobra', '7',
+      'composicao_status', 'COMPLETA', 'composicao_integral_confirmada', true,
       'composicao', jsonb_build_array(
         jsonb_build_object('tipo','acessorio','codigo_cem','AC001','fabricante_cem','FERMAX','descricao_cem','FECHO','acabamento','NÃO INFORMADO','cor','PRETO','codigo_cor','','unidade','PC','quantidade_calculo_total',4,'quantidade_calculo_unitaria',2,'linhas_calculo',1)
       )
     )),
     gen_random_uuid()
   );
-  IF (v_rec1->>'esquadrias_atualizadas')::int <> 1 OR (v_rec1->>'estoque_fisico_alterado')::boolean IS NOT FALSE THEN
+  IF (v_rec1->>'esquadrias_atualizadas')::int <> 1 OR (v_rec1->>'composicoes_completas')::int <> 1 OR (v_rec1->>'estoque_fisico_alterado')::boolean IS NOT FALSE THEN
     RAISE EXCEPTION 'Recuperação legada falhou: %', v_rec1;
   END IF;
-  -- Re-execução idempotente preserva esquadria já completa sem reescrever
+  -- Re-execução idempotente preserva esquadria já completa sem reescrever itens
   v_rec2 := public.ew_recuperar_composicao_obra_cem(
     v_emp_a, v_obra_legada,
-    jsonb_build_array(jsonb_build_object('esquadria_id', v_esq_legada, 'cem_itemobra', '7', 'composicao_status', 'COMPLETA', 'composicao', '[]'::jsonb)),
+    jsonb_build_array(jsonb_build_object('esquadria_id', v_esq_legada, 'cem_itemobra', '7', 'composicao_status', 'PARCIAL', 'composicao', '[]'::jsonb)),
     gen_random_uuid()
   );
-  IF (v_rec2->>'ja_completas_preservadas')::int <> 1 OR (SELECT qtd_liberada FROM public.esquadrias WHERE id=v_esq_legada) <> 1 THEN
+  IF (v_rec2->>'ja_completas_preservadas')::int <> 1
+     OR (SELECT qtd_liberada FROM public.esquadrias WHERE id=v_esq_legada) <> 1
+     OR (SELECT count(*) FROM public.ew_esquadrias_composicao_itens WHERE esquadria_id=v_esq_legada) <> 1 THEN
     RAISE EXCEPTION 'Idempotência/preservação de histórico legada falhou: %', v_rec2;
   END IF;
 
-  -- 3.5 Isolamento multiempresa e permissão negada
+  -- Outra esquadria na mesma obra legada tentando usar o MESMO ITEMOBRA '7' DEVE falhar no servidor
+  INSERT INTO public.esquadrias(empresa_id, obra_id, codigo, largura_mm, altura_mm, quantidade, qtd_liberada)
+  VALUES (v_emp_a, v_obra_legada, 'EA11', 1000, 1000, 1, 0) RETURNING id INTO v_esq_legada;
+  v_denied := false;
+  BEGIN
+    PERFORM public.ew_recuperar_composicao_obra_cem(
+      v_emp_a, v_obra_legada,
+      jsonb_build_array(jsonb_build_object(
+        'esquadria_id', v_esq_legada, 'cem_itemobra', '7',
+        'composicao_status', 'PARCIAL', 'composicao', '[]'::jsonb
+      )),
+      gen_random_uuid()
+    );
+  EXCEPTION WHEN OTHERS THEN v_denied := true;
+  END;
+  IF NOT v_denied THEN
+    RAISE EXCEPTION 'ew_recuperar_composicao_obra_cem permitiu vínculo ITEMOBRA duplicado na mesma obra!';
+  END IF;
+
+  -- 3.6 Isolamento multiempresa e permissão negada
   PERFORM set_config('request.jwt.claim.sub', v_adm_b::text, true);
   BEGIN
     PERFORM public.ew_consultar_composicao_esquadria(v_emp_a, v_esq1);
@@ -408,7 +488,7 @@ BEGIN
   END;
   IF NOT v_denied THEN RAISE EXCEPTION 'Usuário sem permissão não pode consultar estoque na liberação!'; END IF;
 
-  RAISE NOTICE 'OK: migração SQL Issue #280 validada (importação, variantes, estoque por galpão, legado idempotente e isolamento).';
+  RAISE NOTICE 'OK: migração SQL Issue #280 validada (parcial vs integral, sem falso zero, bloqueio de sobrescrita/ITEMOBRA duplicado e isolamento).';
 END $$;
 
 -- 4. Valida rollback integral sem perda de obras/esquadrias/estoque pré-existentes
@@ -427,7 +507,7 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'Rollback não removeu colunas adicionadas em esquadrias.';
   END IF;
-  IF (SELECT count(*) FROM public.esquadrias) <> 4 OR (SELECT count(*) FROM public.ew_estoque_obras_movimentos) <> 2 THEN
+  IF (SELECT count(*) FROM public.esquadrias) <> 6 OR (SELECT count(*) FROM public.ew_estoque_obras_movimentos) <> 2 THEN
     RAISE EXCEPTION 'Rollback alterou registros pré-existentes indevidamente.';
   END IF;
   RAISE NOTICE 'OK: rollback Issue #280 validado com preservação integral dos dados existentes.';

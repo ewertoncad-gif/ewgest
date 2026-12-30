@@ -199,12 +199,13 @@ try {
     const reqImbiribeira = window.__pendingStockResolvers.shift();
     // Resolve IMBIRIBEIRA primeiro
     reqImbiribeira.resolve({
-      composicao_status: 'COMPLETA',
+      composicao_status: 'PARCIAL',
       escopo_galpao: 'IMBIRIBEIRA',
       escopo_tipo: 'GALPAO_OBRA',
       itens: [
         { codigo: 'CG1016', descricao: 'MARCO', cor: 'PINTURA RAL 9005', acabamento: 'PINTURA', status_estoque: 'SOMENTE_OUTRO_GALPAO', outros_galpoes_com_saldo: [{ local_estoque: 'AFOGADOS', unidade: 'BARRA', saldo: 4 }] },
         { codigo: 'AC001', descricao: 'FECHO', cor: 'PRETO', acabamento: 'NÃO INFORMADO', status_estoque: 'SALDO_POSITIVO', suficiencia_confirmada: false, outros_galpoes_com_saldo: [] },
+        { codigo: 'AC000', descricao: 'CALCO OPCIONAL', cor: 'PRETO', acabamento: 'NÃO INFORMADO', status_estoque: 'SEM_NECESSIDADE_CONFIRMADA', outros_galpoes_com_saldo: [] },
       ],
     });
     // Depois chega a resposta atrasada de AFOGADOS (obsoleta!)
@@ -223,6 +224,9 @@ try {
   const warnText = await page.innerText('#releaseStockWarning');
   assert.ok(warnText.includes('Galpão selecionado: IMBIRIBEIRA'), 'Deve manter resposta mais recente (IMBIRIBEIRA) e ignorar resposta atrasada de AFOGADOS');
   assert.ok(warnText.includes('disponível apenas em outro galpão da obra (AFOGADOS: 4 BARRA)'), 'Deve indicar saldo apenas em outro galpão da mesma obra');
+  assert.ok(warnText.includes('não apontado como falta'), 'Item com quantidade necessária zero/desconhecida não pode ser apontado como falta confirmada');
+  assert.ok(warnText.includes('vidros ou outros componentes'), 'Composição parcial deve informar ausência de vidros ou outros componentes');
+  assert.ok(!warnText.includes('Sem estoque físico'), 'Não deve marcar Sem estoque físico quando não há item ZERADO');
   assert.ok(warnText.includes('não confirma suficiência'), 'Saldo positivo não deve afirmar suficiência');
   assert.equal(await page.isDisabled('#releaseSave'), false, 'Botão Confirmar liberação técnica deve continuar habilitado');
 

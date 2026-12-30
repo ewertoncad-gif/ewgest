@@ -53,7 +53,7 @@ BEGIN
   END IF;
 END $$;
 
-CREATE INDEX IF NOT EXISTS idx_esquadrias_empresa_obra_itemobra
+CREATE UNIQUE INDEX IF NOT EXISTS idx_esquadrias_empresa_obra_itemobra
   ON public.esquadrias (empresa_id, obra_id, cem_itemobra)
   WHERE cem_itemobra IS NOT NULL;
 
@@ -153,6 +153,7 @@ DECLARE
   v_row jsonb;
   v_itemobra text;
   v_status_origem text;
+  v_integral_confirmada boolean;
   v_itens jsonb;
   v_comp jsonb;
   v_ordem integer;
@@ -174,6 +175,8 @@ DECLARE
   v_tem_sem_vinculo boolean;
   v_status_final text;
   v_esq_rec record;
+  v_seen_esq uuid[] := ARRAY[]::uuid[];
+  v_seen_itemobra text[] := ARRAY[]::text[];
   v_canon_itens jsonb;
   v_canon_obj jsonb;
   v_hash text;
@@ -202,6 +205,12 @@ BEGIN
   IF p_origem NOT IN ('IMPORTACAO_CEM', 'RECUPERACAO_ZIP_LEGADO') THEN
     RAISE EXCEPTION 'Origem de composição inválida.';
   END IF;
+
+  -- Serializa gravações/recuperações concorrentes de composição na mesma obra.
+  PERFORM pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended('cem-comp-obra|' || p_empresa_id::text || '|' || p_obra_id::text, 70280)
+  );
+
   IF NOT EXISTS (
     SELECT 1 FROM public.obras o
     WHERE o.id = p_obra_id AND o.empresa_id = p_empresa_id AND o.arquivada_em IS NULL
@@ -220,25 +229,58 @@ BEGIN
     v_row := p_esquadrias -> v_idx;
     v_idx := v_idx + 1;
 
+    IF v_esq_id IS NULL OR jsonb_typeof(v_row) <> 'object' THEN
+      RAISE EXCEPTION 'Registro de esquadria inválido para gravar composição.';
+    END IF;
+    IF v_esq_id = ANY(v_seen_esq) THEN
+      RAISE EXCEPTION 'Esquadria repetida no lote de gravação de composição.';
+    END IF;
+    v_seen_esq := array_append(v_seen_esq, v_esq_id);
+
     SELECT id, empresa_id, obra_id, codigo, largura_mm, altura_mm, quantidade,
-           tipologia_id, rotulo_tipologia_relatorio, quantidade_modulos
+           tipologia_id, rotulo_tipologia_relatorio, quantidade_modulos,
+           cem_itemobra, composicao_status
       INTO v_esq_rec
       FROM public.esquadrias
-     WHERE id = v_esq_id AND empresa_id = p_empresa_id AND obra_id = p_obra_id;
+     WHERE id = v_esq_id AND empresa_id = p_empresa_id AND obra_id = p_obra_id
+       FOR UPDATE;
     IF NOT FOUND THEN
       RAISE EXCEPTION 'Esquadria não pertence à obra/empresa informada.';
     END IF;
 
-    v_itemobra := nullif(btrim(coalesce(v_row ->> 'cem_itemobra', '')), '');
-    IF v_itemobra IS NOT NULL AND char_length(v_itemobra) > 80 THEN
-      RAISE EXCEPTION 'Identificador ITEMOBRA inválido.';
+    -- Proteção de servidor: nunca sobrescrever composições históricas já completas.
+    IF v_esq_rec.composicao_status = 'COMPLETA' THEN
+      RAISE EXCEPTION 'A esquadria % já possui composição histórica completa e não pode ser sobrescrita.', v_esq_rec.codigo;
     END IF;
 
-    -- Preserva ITEMOBRA mesmo quando a esquadria não possui linhas de composição.
+    v_itemobra := nullif(btrim(coalesce(v_row ->> 'cem_itemobra', '')), '');
     IF v_itemobra IS NOT NULL THEN
-      UPDATE public.esquadrias
-         SET cem_itemobra = v_itemobra
-       WHERE id = v_esq_id AND empresa_id = p_empresa_id;
+      IF char_length(v_itemobra) > 80 THEN
+        RAISE EXCEPTION 'Identificador ITEMOBRA inválido.';
+      END IF;
+      IF v_itemobra = ANY(v_seen_itemobra) THEN
+        RAISE EXCEPTION 'ITEMOBRA % duplicado no lote de gravação da obra.', v_itemobra;
+      END IF;
+      v_seen_itemobra := array_append(v_seen_itemobra, v_itemobra);
+
+      IF v_esq_rec.cem_itemobra IS NOT NULL AND v_esq_rec.cem_itemobra <> v_itemobra THEN
+        RAISE EXCEPTION 'A esquadria % já está vinculada ao ITEMOBRA % e não pode ser reatribuída para %.',
+          v_esq_rec.codigo, v_esq_rec.cem_itemobra, v_itemobra;
+      END IF;
+      IF EXISTS (
+        SELECT 1 FROM public.esquadrias e2
+         WHERE e2.empresa_id = p_empresa_id AND e2.obra_id = p_obra_id
+           AND e2.cem_itemobra = v_itemobra AND e2.id <> v_esq_id
+      ) THEN
+        RAISE EXCEPTION 'ITEMOBRA % já está vinculado a outra esquadria desta obra.', v_itemobra;
+      END IF;
+
+      -- Preserva ITEMOBRA mesmo quando a esquadria não possui linhas de composição.
+      IF v_esq_rec.cem_itemobra IS NULL THEN
+        UPDATE public.esquadrias
+           SET cem_itemobra = v_itemobra
+         WHERE id = v_esq_id AND empresa_id = p_empresa_id;
+      END IF;
     END IF;
 
     v_itens := v_row -> 'composicao';
@@ -246,10 +288,16 @@ BEGIN
       CONTINUE;
     END IF;
 
-    v_status_origem := upper(btrim(coalesce(v_row ->> 'composicao_status', 'COMPLETA')));
+    v_status_origem := upper(btrim(coalesce(v_row ->> 'composicao_status', 'PARCIAL')));
     IF v_status_origem NOT IN ('NAO_IMPORTADA', 'PARCIAL', 'COMPLETA') THEN
       v_status_origem := 'PARCIAL';
     END IF;
+    -- Somente quando houver confirmação explícita de composição integral do produto
+    -- (incluindo vidros e demais componentes) o servidor permite status COMPLETA e variante integral.
+    v_integral_confirmada := (
+      jsonb_typeof(v_row -> 'composicao_integral_confirmada') = 'boolean'
+      AND (v_row ->> 'composicao_integral_confirmada')::boolean = true
+    );
 
     IF jsonb_array_length(v_itens) = 0 THEN
       UPDATE public.esquadrias
@@ -264,7 +312,7 @@ BEGIN
       RAISE EXCEPTION 'Quantidade de itens de composição excede o limite seguro na esquadria %.', v_esq_rec.codigo;
     END IF;
 
-    -- Substitui de forma idempotente apenas a composição desta esquadria.
+    -- Substitui de forma idempotente apenas a composição ainda não completa desta esquadria.
     DELETE FROM public.ew_esquadrias_composicao_itens
      WHERE empresa_id = p_empresa_id AND obra_id = p_obra_id AND esquadria_id = v_esq_id;
 
@@ -431,14 +479,15 @@ BEGIN
 
     v_status_final := CASE
       WHEN v_ordem = 0 THEN 'NAO_IMPORTADA'
-      WHEN v_tem_sem_vinculo OR v_status_origem <> 'COMPLETA' THEN 'PARCIAL'
+      WHEN v_tem_sem_vinculo OR v_status_origem <> 'COMPLETA' OR NOT v_integral_confirmada THEN 'PARCIAL'
       ELSE 'COMPLETA'
     END;
 
     -- Identidade interna de variante: gerada SOMENTE quando a composição está COMPLETA
+    -- com cobertura integral confirmada do produto (sem ausência de vidros ou outros componentes)
     -- e todos os componentes possuem vínculo confirmado e quantitativo unitário válido.
     v_variante_id := NULL;
-    IF v_status_final = 'COMPLETA' AND NOT EXISTS (
+    IF v_status_final = 'COMPLETA' AND v_integral_confirmada AND NOT EXISTS (
       SELECT 1 FROM public.ew_esquadrias_composicao_itens ci
        WHERE ci.empresa_id = p_empresa_id AND ci.esquadria_id = v_esq_id
          AND (ci.status_vinculo <> 'VINCULADO' OR ci.variacao_id IS NULL OR ci.quantidade_calculo_unitaria IS NULL)
@@ -464,6 +513,7 @@ BEGIN
 
       v_canon_obj := jsonb_build_object(
         'versao', 1,
+        'escopo_composicao', 'INTEGRAL',
         'referencia_tipologia', upper(btrim(coalesce(v_esq_rec.rotulo_tipologia_relatorio, ''))),
         'tipologia_id', v_esq_rec.tipologia_id,
         'largura_mm', round(v_esq_rec.largura_mm::numeric, 3),
@@ -565,6 +615,7 @@ DECLARE
   v_geradas integer:=0;
   v_esquadria_id uuid;
   v_esquadrias_ids jsonb:='[]'::jsonb;
+  v_seen_itemobra text[]:=ARRAY[]::text[];
   v_materials_selected boolean;
   v_has_composition boolean:=false;
 BEGIN
@@ -623,6 +674,12 @@ BEGIN
        v_qtd<>trunc(v_qtd) OR v_qtd NOT BETWEEN 1 AND 100000 OR
        v_largura<=0 OR v_largura>100000 OR v_altura<=0 OR v_altura>100000
     THEN RAISE EXCEPTION 'Dados inválidos da esquadria %: confira medidas e quantidade.',v_codigo_esq; END IF;
+    IF v_itemobra IS NOT NULL THEN
+      IF v_itemobra = ANY(v_seen_itemobra) THEN
+        RAISE EXCEPTION 'ITEMOBRA % duplicado na importação da obra %.', v_itemobra, v_codigo;
+      END IF;
+      v_seen_itemobra := array_append(v_seen_itemobra, v_itemobra);
+    END IF;
     v_modulos:=NULL;
     IF jsonb_typeof(v_row->'quantidade_modulos')='number' AND
        (v_row->>'quantidade_modulos')::numeric BETWEEN 1 AND 100 AND
@@ -674,7 +731,8 @@ END;
 $function$;
 
 -- 7. RPC para recuperação segura da composição de obras anteriormente importadas pelo ZIP original.
---    Somente vincula correspondências inequívocas; nunca altera estoque, financeiro, liberações ou catálogos.
+--    Somente vincula correspondências inequívocas; nunca altera estoque, financeiro, liberações ou catálogos;
+--    nunca sobrescreve composições históricas completas nem cria vínculos ITEMOBRA duplicados.
 CREATE OR REPLACE FUNCTION public.ew_recuperar_composicao_obra_cem(
   p_empresa_id uuid,
   p_obra_id uuid,
@@ -692,6 +750,8 @@ DECLARE
   v_esq_id uuid;
   v_itemobra text;
   v_status_atual text;
+  v_itemobra_atual text;
+  v_codigo_atual text;
   v_seen_esq uuid[] := ARRAY[]::uuid[];
   v_seen_itemobra text[] := ARRAY[]::text[];
   v_ids jsonb := '[]'::jsonb;
@@ -719,7 +779,7 @@ BEGIN
   END IF;
 
   PERFORM pg_catalog.pg_advisory_xact_lock(
-    pg_catalog.hashtextextended('cem-comp-legado|' || p_empresa_id::text || '|' || p_obra_id::text, 70280)
+    pg_catalog.hashtextextended('cem-comp-obra|' || p_empresa_id::text || '|' || p_obra_id::text, 70280)
   );
 
   IF NOT EXISTS (
@@ -747,17 +807,32 @@ BEGIN
     v_seen_esq := array_append(v_seen_esq, v_esq_id);
     v_seen_itemobra := array_append(v_seen_itemobra, v_itemobra);
 
-    SELECT composicao_status INTO v_status_atual
+    SELECT composicao_status, cem_itemobra, codigo
+      INTO v_status_atual, v_itemobra_atual, v_codigo_atual
       FROM public.esquadrias
-     WHERE id = v_esq_id AND empresa_id = p_empresa_id AND obra_id = p_obra_id;
+     WHERE id = v_esq_id AND empresa_id = p_empresa_id AND obra_id = p_obra_id
+       FOR UPDATE;
     IF NOT FOUND THEN
       RAISE EXCEPTION 'Esquadria não pertence à obra selecionada.';
     END IF;
 
-    -- Idempotência: preserva composições já completas sem sobrescrevê-las.
+    -- Idempotência: preserva composições históricas já completas sem sobrescrevê-las.
     IF v_status_atual = 'COMPLETA' THEN
       v_ignoradas_completas := v_ignoradas_completas + 1;
       CONTINUE;
+    END IF;
+
+    -- Nunca permite reatribuir ITEMOBRA divergente nem duplicar ITEMOBRA já vinculado a outra esquadria da obra.
+    IF v_itemobra_atual IS NOT NULL AND v_itemobra_atual <> v_itemobra THEN
+      RAISE EXCEPTION 'A esquadria % já está vinculada ao ITEMOBRA % e não pode ser reatribuída para %.',
+        v_codigo_atual, v_itemobra_atual, v_itemobra;
+    END IF;
+    IF EXISTS (
+      SELECT 1 FROM public.esquadrias e2
+       WHERE e2.empresa_id = p_empresa_id AND e2.obra_id = p_obra_id
+         AND e2.cem_itemobra = v_itemobra AND e2.id <> v_esq_id
+    ) THEN
+      RAISE EXCEPTION 'ITEMOBRA % já está vinculado a outra esquadria desta obra.', v_itemobra;
     END IF;
 
     v_ids := v_ids || jsonb_build_array(v_esq_id);
@@ -952,8 +1027,10 @@ BEGIN
       min(ci.cor) AS cor,
       min(ci.codigo_cor) AS codigo_cor,
       min(ci.unidade) AS unidade_calculo,
-      sum(coalesce(ci.quantidade_calculo_total, 0)) AS qtd_calculo_total,
-      bool_or(ci.quantidade_calculo_total IS NOT NULL AND ci.quantidade_calculo_total > 0) AS tem_qtd_positiva,
+      CASE WHEN bool_and(ci.quantidade_calculo_total IS NULL) THEN NULL
+           ELSE sum(coalesce(ci.quantidade_calculo_total, 0))
+      END AS qtd_calculo_total,
+      coalesce(bool_or(ci.quantidade_calculo_total IS NOT NULL AND ci.quantidade_calculo_total > 0), false) AS tem_qtd_positiva,
       count(*)::integer AS linhas_composicao
     FROM public.ew_esquadrias_composicao_itens ci
     WHERE ci.empresa_id = p_empresa_id
@@ -1004,6 +1081,7 @@ BEGIN
       'cor', coalesce(v.cor, c.cor),
       'unidade_calculo', c.unidade_calculo,
       'qtd_calculo_total', c.qtd_calculo_total,
+      'tem_qtd_positiva', coalesce(c.tem_qtd_positiva, false),
       'linhas_composicao', c.linhas_composicao,
       'saldo_geral_obra', coalesce(sv.saldo_geral_obra, 0),
       'saldo_no_galpao', CASE WHEN v_local IS NOT NULL THEN coalesce(sv.saldo_no_galpao, 0) ELSE NULL END,
@@ -1012,7 +1090,7 @@ BEGIN
       'suficiencia_confirmada', false,
       'status_estoque', CASE
         WHEN c.status_vinculo <> 'VINCULADO' OR c.variacao_id IS NULL THEN 'SEM_VINCULO'
-        WHEN NOT c.tem_qtd_positiva AND c.linhas_composicao <= 0 THEN 'SEM_CALCULO_POSITIVO'
+        WHEN NOT coalesce(c.tem_qtd_positiva, false) THEN 'SEM_NECESSIDADE_CONFIRMADA'
         WHEN v_local IS NOT NULL THEN
           CASE
             WHEN coalesce(sv.saldo_no_galpao, 0) > 0 THEN 'SALDO_POSITIVO'

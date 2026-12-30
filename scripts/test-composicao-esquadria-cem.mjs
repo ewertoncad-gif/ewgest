@@ -50,9 +50,11 @@ const parsedCem = {
 const comps = extrairComposicaoPorEsquadria(parsedCem);
 assert.equal(comps.length, 3);
 
-// Esquadria 1 (ITEMOBRA=1): composição completa, cortes preservados como CORTE (não BARRA), total vs unitário separados
+// Esquadria 1 (ITEMOBRA=1): fluxo CEM padrão (sem confirmação de vidros/outros componentes) -> PARCIAL,
+// cortes preservados como CORTE (não BARRA), total vs unitário separados
 assert.equal(comps[0].cem_itemobra, '1');
-assert.equal(comps[0].composicao_status, 'COMPLETA');
+assert.equal(comps[0].composicao_status, 'PARCIAL', 'Sem confirmação de vidros/outros componentes deve ser PARCIAL');
+assert.equal(comps[0].composicao_integral_confirmada, false);
 const cg1016Item1 = comps[0].composicao.find((x) => x.codigo_cem === 'CG1016');
 assert.equal(cg1016Item1.unidade, 'CORTE', 'Perfis do cálculo devem usar CORTE, nunca BARRA comercial');
 assert.equal(cg1016Item1.acabamento, 'PINTURA');
@@ -65,24 +67,35 @@ assert.equal(comps[0].composicao.some((x) => x.codigo_cem === 'AC002'), false, '
 
 // Esquadria 2 (ITEMOBRA=2): mesmo código EA01 e mesmas medidas, mas acabamento NATURAL + AC002
 assert.equal(comps[1].cem_itemobra, '2');
-assert.equal(comps[1].composicao_status, 'COMPLETA');
+assert.equal(comps[1].composicao_status, 'PARCIAL');
 const cg1016Item2 = comps[1].composicao.find((x) => x.codigo_cem === 'CG1016');
 assert.equal(cg1016Item2.acabamento, 'NATURAL');
 assert.equal(cg1016Item2.cor, 'NATURAL');
 assert.equal(comps[1].composicao.some((x) => x.codigo_cem === 'AC002'), true);
+
+// Com confirmação explícita de cobertura integral do produto (vidros e demais componentes confirmados) -> COMPLETA
+const compsIntegrais = extrairComposicaoPorEsquadria(parsedCem, { composicaoIntegralConfirmada: true });
+assert.equal(compsIntegrais[0].composicao_status, 'COMPLETA');
+assert.equal(compsIntegrais[0].composicao_integral_confirmada, true);
+assert.equal(compsIntegrais[1].composicao_status, 'COMPLETA');
 
 // Esquadria 3 (ITEMOBRA=3): sem linhas de cálculo -> NAO_IMPORTADA (sem inventar vidro ou dados ausentes)
 assert.equal(comps[2].cem_itemobra, '3');
 assert.equal(comps[2].composicao_status, 'NAO_IMPORTADA');
 assert.deepEqual(comps[2].composicao, []);
 
-// Desmarcar acessórios na importação marca composição como PARCIAL (nunca falsamente COMPLETA)
-const compsSemAces = extrairComposicaoPorEsquadria(parsedCem, { incluirPerfis: true, incluirAcessorios: false });
+// Desmarcar acessórios na importação mantém composição como PARCIAL mesmo com flag integral
+const compsSemAces = extrairComposicaoPorEsquadria(parsedCem, { incluirPerfis: true, incluirAcessorios: false, composicaoIntegralConfirmada: true });
 assert.equal(compsSemAces[0].composicao_status, 'PARCIAL');
+assert.equal(compsSemAces[0].composicao_integral_confirmada, false);
 assert.equal(compsSemAces[0].composicao.every((x) => x.tipo === 'perfil'), true);
 
 // 2. Identidade interna determinística de variante
-const baseEsqA = { referencia_tipologia: 'GOLD-JCR2F', tipologia_id: 'tip-1', largura_mm: 1200, altura_mm: 1000, quantidade_modulos: 2, composicao_status: 'COMPLETA' };
+const baseEsqA = {
+  referencia_tipologia: 'GOLD-JCR2F', tipologia_id: 'tip-1',
+  largura_mm: 1200, altura_mm: 1000, quantidade_modulos: 2,
+  composicao_status: 'COMPLETA', composicao_integral_confirmada: true,
+};
 const itensA1 = [
   { tipo: 'perfil', perfil_id: 'p-1', variacao_id: 'v-pint', acabamento: 'PINTURA', cor: 'PINTURA RAL 9005', codigo_cor: 'PINTURA RAL 9005', unidade: 'CORTE', comprimento_corte_mm: 1200, quantidade_calculo_unitaria: 2, status_vinculo: 'VINCULADO' },
   { tipo: 'acessorio', acessorio_id: 'a-1', variacao_id: 'v-ac1', acabamento: 'NÃO INFORMADO', cor: 'PRETO', codigo_cor: '', unidade: 'PC', comprimento_corte_mm: null, quantidade_calculo_unitaria: 2, status_vinculo: 'VINCULADO' },
@@ -93,14 +106,17 @@ const itensA2OutroAcabamento = [
   itensA1[1],
 ];
 
-const sig1 = JSON.stringify(montarAssinaturaVarianteCanonica(baseEsqA, itensA1));
+const objSig1 = montarAssinaturaVarianteCanonica(baseEsqA, itensA1);
+const sig1 = JSON.stringify(objSig1);
 const sig1Inv = JSON.stringify(montarAssinaturaVarianteCanonica(baseEsqA, itensA1OrdemInvertida));
 const sig2 = JSON.stringify(montarAssinaturaVarianteCanonica(baseEsqA, itensA2OutroAcabamento));
+assert.equal(objSig1.escopo_composicao, 'INTEGRAL');
 assert.equal(sig1, sig1Inv, 'Assinatura interna deve ser determinística independentemente da ordem dos itens');
 assert.notEqual(sig1, sig2, 'Acabamentos/variações distintos nunca podem gerar a mesma variante interna');
 
-// Composição parcial ou com item sem vínculo NUNCA gera variante interna
+// Composição parcial, sem confirmação integral (faltando vidros/outros componentes) ou com item sem vínculo NUNCA gera variante integral
 assert.equal(montarAssinaturaVarianteCanonica({ ...baseEsqA, composicao_status: 'PARCIAL' }, itensA1), null);
+assert.equal(montarAssinaturaVarianteCanonica({ ...baseEsqA, composicao_integral_confirmada: false }, itensA1), null);
 assert.equal(montarAssinaturaVarianteCanonica(baseEsqA, [{ ...itensA1[0], status_vinculo: 'SEM_VINCULO', variacao_id: null }]), null);
 
 // 3. Recuperação segura de obra legada pelo ZIP original
@@ -120,6 +136,8 @@ const resLegado = vincularLegadoSemAmbiguidade('OBRA-280', legacyDb, parsedCem);
 assert.equal(resLegado.vinculados.length, 1);
 assert.equal(resLegado.vinculados[0].esquadria_id, 'esq-1');
 assert.equal(resLegado.vinculados[0].cem_itemobra, '1');
+assert.equal(resLegado.vinculados[0].composicao_status, 'PARCIAL');
+assert.equal(resLegado.vinculados[0].composicao_integral_confirmada, false);
 assert.equal(resLegado.jaCompletos.length, 1);
 assert.equal(resLegado.ambiguos.length, 0);
 
@@ -144,6 +162,8 @@ const compItensStock = [
   { tipo: 'perfil', variacao_id: 'var-zero', status_vinculo: 'VINCULADO', codigo: 'P-ZERO', descricao: 'Perfil Zerado', acabamento: 'PINTURA', cor: 'BRANCO', unidade: 'CORTE', quantidade_calculo_total: 4 },
   { tipo: 'perfil', variacao_id: 'var-outro', status_vinculo: 'VINCULADO', codigo: 'P-OUTRO', descricao: 'Perfil Outro Galpão', acabamento: 'NATURAL', cor: 'NATURAL', unidade: 'CORTE', quantidade_calculo_total: 2 },
   { tipo: 'acessorio', variacao_id: 'var-pos', status_vinculo: 'VINCULADO', codigo: 'A-POS', descricao: 'Fecho', acabamento: 'NÃO INFORMADO', cor: 'PRETO', unidade: 'PC', quantidade_calculo_total: 2 },
+  { tipo: 'acessorio', variacao_id: 'var-qtd-zero', status_vinculo: 'VINCULADO', codigo: 'A-QTD0', descricao: 'Item Qtd Zero', acabamento: 'NÃO INFORMADO', cor: 'PRETO', unidade: 'PC', quantidade_calculo_total: 0 },
+  { tipo: 'perfil', variacao_id: 'var-qtd-null', status_vinculo: 'VINCULADO', codigo: 'P-QTDNULL', descricao: 'Item Qtd Desconhecida', acabamento: 'NATURAL', cor: 'NATURAL', unidade: 'CORTE', quantidade_calculo_total: null },
   { tipo: 'acessorio', variacao_id: null, status_vinculo: 'SEM_VINCULO', codigo_cem: 'A-SEM', descricao_cem: 'Sem cadastro', acabamento: 'NÃO INFORMADO', cor: 'PRETO', unidade: 'PC', quantidade_calculo_total: 1 },
 ];
 const movimentosObra = [
@@ -167,9 +187,12 @@ assert.equal(resGeral.escopo_tipo, 'GERAL_OBRA');
 assert.equal(resGeral.itens.find((i) => i.codigo === 'P-ZERO').status_estoque, 'ZERADO');
 assert.equal(resGeral.itens.find((i) => i.codigo === 'P-OUTRO').status_estoque, 'SALDO_POSITIVO');
 assert.equal(resGeral.itens.find((i) => i.codigo === 'P-OUTRO').suficiencia_confirmada, false);
+assert.equal(resGeral.itens.find((i) => i.codigo === 'A-QTD0').status_estoque, 'SEM_NECESSIDADE_CONFIRMADA', 'Quantidade necessária zero nunca pode ser apontada como falta confirmada');
+assert.equal(resGeral.itens.find((i) => i.codigo === 'P-QTDNULL').status_estoque, 'SEM_NECESSIDADE_CONFIRMADA', 'Quantidade necessária desconhecida nunca pode ser apontada como falta confirmada');
+assert.equal(resGeral.itens.find((i) => i.codigo === 'P-QTDNULL').qtd_calculo_total, null);
 assert.equal(resGeral.itens.find((i) => i.codigo === 'A-SEM').status_estoque, 'SEM_VINCULO');
 
-// Após escolher AFOGADOS: P-OUTRO vira SOMENTE_OUTRO_GALPAO (indicando IMBIRIBEIRA)
+// Após escolher AFOGADOS: P-OUTRO vira SOMENTE_OUTRO_GALPAO (indicando IMBIRIBEIRA) e QTD0/NULL continuam SEM_NECESSIDADE_CONFIRMADA
 const resAfogados = classificarEstoqueComposicao({
   composicao_status: 'PARCIAL',
   itens: compItensStock,
@@ -179,6 +202,8 @@ const resAfogados = classificarEstoqueComposicao({
 assert.equal(resAfogados.escopo_tipo, 'GALPAO_OBRA');
 assert.equal(resAfogados.escopo_galpao, 'AFOGADOS');
 assert.equal(resAfogados.itens.find((i) => i.codigo === 'P-ZERO').status_estoque, 'ZERADO');
+assert.equal(resAfogados.itens.find((i) => i.codigo === 'A-QTD0').status_estoque, 'SEM_NECESSIDADE_CONFIRMADA');
+assert.equal(resAfogados.itens.find((i) => i.codigo === 'P-QTDNULL').status_estoque, 'SEM_NECESSIDADE_CONFIRMADA');
 const outro = resAfogados.itens.find((i) => i.codigo === 'P-OUTRO');
 assert.equal(outro.status_estoque, 'SOMENTE_OUTRO_GALPAO');
 assert.equal(outro.outros_galpoes_com_saldo[0].local_estoque, 'IMBIRIBEIRA');
@@ -195,12 +220,17 @@ const appHtml = read('app.html');
 
 assert.doesNotThrow(() => new Function(clientJs), 'assets/composicao-esquadria-cem.js deve ser sintaticamente válido');
 for (const sym of [
+  'CREATE UNIQUE INDEX IF NOT EXISTS idx_esquadrias_empresa_obra_itemobra',
   'ew_esquadrias_variantes',
   'ew_esquadrias_composicao_itens',
   'ew_gravar_composicao_esquadrias_cem',
   'ew_recuperar_composicao_obra_cem',
   'ew_consultar_composicao_esquadria',
   'ew_consultar_estoque_composicao_esquadria',
+  'SEM_NECESSIDADE_CONFIRMADA',
+  'composicao_integral_confirmada',
+  'já possui composição histórica completa e não pode ser sobrescrita',
+  'já está vinculado a outra esquadria desta obra',
   'ENABLE ROW LEVEL SECURITY',
   "ew_pode(p_empresa_id, 'obras.importar')",
   "ew_pode(p_empresa_id, 'obras.consultar')",
@@ -217,4 +247,4 @@ assert.ok(appHtml.includes('id="releaseStockWarning"'));
 assert.ok(appHtml.includes('id="detailRecoverComp"'));
 assert.ok(appHtml.includes('Composição de materiais'));
 
-console.log('OK: test-composicao-esquadria-cem validou extração individual por ITEMOBRA, variantes determinísticas, legado sem ambiguidade, estoque por obra/galpão e contratos SQL/UI.');
+console.log('OK: test-composicao-esquadria-cem validou extração parcial vs completa, variantes integrais, legado sem ambiguidade, estoque sem falso zero e contratos SQL/UI.');

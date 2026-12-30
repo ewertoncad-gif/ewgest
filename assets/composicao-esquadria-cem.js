@@ -21,7 +21,7 @@
 
   let corePromise = null;
   function getCore() {
-    if (!corePromise) corePromise = import('/assets/composicao-esquadria-cem-core.mjs?v=20261230a');
+    if (!corePromise) corePromise = import('/assets/composicao-esquadria-cem-core.mjs?v=20261230b');
     return corePromise;
   }
 
@@ -35,6 +35,9 @@
   function enriquecerEsquadriasImportacao(parsedCem, opts = {}) {
     const incluirPerfis = opts.incluirPerfis !== false;
     const incluirAcessorios = opts.incluirAcessorios !== false;
+    // O fluxo CEM atual importa apenas perfis (OBCALCP) e acessórios (OBCALCA), sem confirmar
+    // vidros ou outros componentes; só marca COMPLETA com confirmação explícita de composição integral.
+    const composicaoIntegralConfirmada = opts.composicaoIntegralConfirmada === true;
     const valid = Array.isArray(parsedCem?.valid) ? parsedCem.valid : [];
     const esqs = Array.isArray(parsedCem?.esquadriasPayload) ? parsedCem.esquadriasPayload : [];
     if (!valid.length || valid.length !== esqs.length) return esqs;
@@ -74,10 +77,18 @@
       const rawAces = aceByItem.get(itemobra) || [];
 
       if (!rawPerfis.length && !rawAces.length) {
-        return { ...esq, cem_itemobra: itemobra, composicao_status: 'NAO_IMPORTADA', composicao: [] };
+        return {
+          ...esq,
+          cem_itemobra: itemobra,
+          composicao_status: 'NAO_IMPORTADA',
+          composicao_integral_confirmada: false,
+          composicao: [],
+        };
       }
 
-      let parcial = (!incluirPerfis && rawPerfis.length > 0) || (!incluirAcessorios && rawAces.length > 0);
+      let parcial = !composicaoIntegralConfirmada
+        || (!incluirPerfis && rawPerfis.length > 0)
+        || (!incluirAcessorios && rawAces.length > 0);
       const grouped = new Map();
 
       if (incluirPerfis) {
@@ -160,7 +171,13 @@
         ? (parcial ? 'PARCIAL' : 'NAO_IMPORTADA')
         : (parcial ? 'PARCIAL' : 'COMPLETA');
 
-      return { ...esq, cem_itemobra: itemobra, composicao_status: status, composicao: itens };
+      return {
+        ...esq,
+        cem_itemobra: itemobra,
+        composicao_status: status,
+        composicao_integral_confirmada: status === 'COMPLETA' && composicaoIntegralConfirmada,
+        composicao: itens,
+      };
     });
   }
 
@@ -358,7 +375,7 @@
           '<h3>Acessórios</h3>' +
           renderAces() +
           (esq.composicao_status === 'PARCIAL'
-            ? '<p class="hint">Atenção: esta composição está marcada como parcial (há componente sem vínculo no catálogo ou categoria não importada no ZIP). Vidros não são inventados.</p>'
+            ? '<p class="hint">Atenção: esta composição está marcada como parcial (contempla apenas os perfis e acessórios importados, podendo haver itens sem vínculo ou ausência de informações sobre vidros e outros componentes). Não representa a composição integral do produto.</p>'
             : '');
       } catch (err) {
         if (seq !== consultaSeq || ov.classList.contains('hidden')) return;
@@ -411,6 +428,7 @@
     const zerados = itens.filter((i) => i.status_estoque === 'ZERADO');
     const outroGalpao = itens.filter((i) => i.status_estoque === 'SOMENTE_OUTRO_GALPAO');
     const semVinculo = itens.filter((i) => i.status_estoque === 'SEM_VINCULO');
+    const semNecessidade = itens.filter((i) => i.status_estoque === 'SEM_NECESSIDADE_CONFIRMADA' || i.status_estoque === 'SEM_CALCULO_POSITIVO');
     const positivos = itens.filter((i) => i.status_estoque === 'SALDO_POSITIVO');
 
     const formatItem = (i, extra) =>
@@ -420,6 +438,7 @@
     if (zerados.length) partesResumo.push(`${zerados.length} sem estoque físico`);
     if (outroGalpao.length) partesResumo.push(`${outroGalpao.length} somente em outro galpão da obra`);
     if (semVinculo.length) partesResumo.push(`${semVinculo.length} sem vínculo no catálogo`);
+    if (semNecessidade.length) partesResumo.push(`${semNecessidade.length} sem necessidade efetiva confirmada`);
     if (positivos.length) partesResumo.push(`${positivos.length} com saldo físico positivo`);
 
     let cls = 'releaseStockWarning hasInfo';
@@ -434,7 +453,7 @@
       cls = 'releaseStockWarning hasOtherWarehouse';
       titulo = `Aviso: ${outroGalpao.length} material(is) sem saldo em ${escopoGalpao} (há saldo em outro galpão da obra)`;
       badge = '<span class="esqCompBadge warn">Outro galpão</span>';
-    } else if (semVinculo.length > 0 || status === 'PARCIAL') {
+    } else if (semVinculo.length > 0 || semNecessidade.length > 0 || status === 'PARCIAL') {
       cls = 'releaseStockWarning hasOtherWarehouse';
       titulo = 'Conferência parcial de estoque físico';
       badge = '<span class="esqCompBadge warn">Composição parcial</span>';
@@ -449,6 +468,7 @@
         return formatItem(i, `Sem saldo em ${esc(escopoGalpao)}; disponível apenas em outro galpão da obra (${locs})`);
       }),
       ...semVinculo.map((i) => formatItem(i, 'Sem vínculo no catálogo (saldo não conferido)')),
+      ...semNecessidade.map((i) => formatItem(i, 'Quantidade necessária zerada ou desconhecida no cálculo (não apontado como falta)')),
     ].join('');
 
     box.className = cls;
@@ -461,7 +481,7 @@
       <div class="releaseStockWarningNote">Resumo (${itens.length} componente(s)): ${esc(partesResumo.join(' · '))}.</div>
       ${listaFaltantes ? `<ul class="releaseStockWarningList">${listaFaltantes}</ul>` : ''}
       ${positivos.length ? '<p class="releaseStockWarningNote">Nota: saldo físico positivo indica apenas existência de estoque físico real (não confirma suficiência de barras ou consumo).</p>' : ''}
-      ${status === 'PARCIAL' ? '<p class="releaseStockWarningNote">Composição marcada como parcial: pode haver componentes não importados ou sem vínculo.</p>' : ''}
+      ${status === 'PARCIAL' ? '<p class="releaseStockWarningNote">Composição marcada como parcial: não contempla informações ausentes sobre vidros ou outros componentes nem itens sem vínculo.</p>' : ''}
       <p class="releaseStockWarningNote"><strong>Aviso informativo:</strong> você pode continuar a liberação técnica normalmente. Nenhuma baixa, reserva ou transferência de estoque será feita.</p>
     `;
   }

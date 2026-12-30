@@ -35,6 +35,10 @@ function roundNum(n, dec) {
 export function extrairComposicaoPorEsquadria(parsedCem, opts = {}) {
   const incluirPerfis = opts.incluirPerfis !== false;
   const incluirAcessorios = opts.incluirAcessorios !== false;
+  // O fluxo atual do CEM importa perfis (OBCALCP) e acessórios (OBCALCA), sem confirmar
+  // vidros ou outros componentes; portanto só classifica como COMPLETA quando houver
+  // confirmação explícita de cobertura integral do produto.
+  const composicaoIntegralConfirmada = opts.composicaoIntegralConfirmada === true;
 
   const valid = Array.isArray(parsedCem?.valid) ? parsedCem.valid : [];
   const profMovs = Array.isArray(parsedCem?.profMovs) ? parsedCem.profMovs : [];
@@ -80,11 +84,12 @@ export function extrairComposicaoPorEsquadria(parsedCem, opts = {}) {
       return {
         cem_itemobra: itemobra,
         composicao_status: 'NAO_IMPORTADA',
+        composicao_integral_confirmada: false,
         composicao: [],
       };
     }
 
-    let parcial = false;
+    let parcial = !composicaoIntegralConfirmada;
     if (!incluirPerfis && rawPerfis.length > 0) parcial = true;
     if (!incluirAcessorios && rawAces.length > 0) parcial = true;
 
@@ -216,6 +221,7 @@ export function extrairComposicaoPorEsquadria(parsedCem, opts = {}) {
     return {
       cem_itemobra: itemobra,
       composicao_status: status,
+      composicao_integral_confirmada: status === 'COMPLETA' && composicaoIntegralConfirmada,
       composicao: itens,
     };
   });
@@ -223,11 +229,12 @@ export function extrairComposicaoPorEsquadria(parsedCem, opts = {}) {
 
 /**
  * Gera representação canônica determinística da identidade interna da variante.
- * Retorna null se a composição estiver incompleta, parcial ou com itens sem vínculo.
+ * Retorna null se a composição estiver parcial, incompleta, sem confirmação integral
+ * (ex.: faltam informações sobre vidros ou outros componentes) ou com itens sem vínculo.
  * Nunca infere igualdade por descrição textual.
  */
 export function montarAssinaturaVarianteCanonica(esquadria, itens) {
-  if (!esquadria || esquadria.composicao_status !== 'COMPLETA') return null;
+  if (!esquadria || esquadria.composicao_status !== 'COMPLETA' || esquadria.composicao_integral_confirmada !== true) return null;
   if (!Array.isArray(itens) || itens.length === 0) return null;
 
   for (const it of itens) {
@@ -261,6 +268,7 @@ export function montarAssinaturaVarianteCanonica(esquadria, itens) {
 
   return {
     versao: VERSAO_ALGORITMO_VARIANTE,
+    escopo_composicao: 'INTEGRAL',
     referencia_tipologia: cemNome(esquadria.referencia_tipologia || esquadria.rotulo_tipologia_relatorio || ''),
     tipologia_id: esquadria.tipologia_id || null,
     largura_mm: roundNum(esquadria.largura_mm, 3),
@@ -342,6 +350,7 @@ export function vincularLegadoSemAmbiguidade(obraCodigo, esquadriasObra, parsedC
           codigo: db.raw.codigo,
           cem_itemobra: z.itemobra,
           composicao_status: z.comp.composicao_status,
+          composicao_integral_confirmada: z.comp.composicao_integral_confirmada === true,
           composicao: z.comp.composicao,
         });
       }
@@ -379,6 +388,7 @@ export function vincularLegadoSemAmbiguidade(obraCodigo, esquadriasObra, parsedC
           codigo: db.raw.codigo,
           cem_itemobra: z.itemobra,
           composicao_status: z.comp.composicao_status,
+          composicao_integral_confirmada: z.comp.composicao_integral_confirmada === true,
           composicao: z.comp.composicao,
         });
       }
@@ -427,7 +437,8 @@ export function vincularLegadoSemAmbiguidade(obraCodigo, esquadriasObra, parsedC
 
 /**
  * Classifica saldo físico real dos componentes da esquadria no escopo da obra e galpão.
- * Nunca soma estoque de outras obras/empresas e nunca trata estoque previsto como físico.
+ * Nunca soma estoque de outras obras/empresas, nunca trata estoque previsto como físico
+ * e nunca aponta falta confirmada para itens sem quantidade necessária positiva comprovada.
  */
 export function classificarEstoqueComposicao({ composicao_status, itens, movimentosFisicos, localSelecionado }) {
   const local = cemNome(localSelecionado) || null;
@@ -469,17 +480,18 @@ export function classificarEstoqueComposicao({ composicao_status, itens, movimen
         acabamento: it.acabamento || 'NÃO INFORMADO',
         cor: it.cor || 'NÃO INFORMADA',
         unidade_calculo: it.unidade || it.unidade_calculo || '',
-        qtd_calculo_total: 0,
+        qtd_calculo_total: null,
         tem_qtd_positiva: false,
         linhas_composicao: 0,
       });
     }
     const g = agrupados.get(k);
     g.linhas_composicao += 1;
-    const q = Number(it.quantidade_calculo_total ?? it.qtd_calculo_total ?? 0);
-    if (Number.isFinite(q) && q > 0) {
-      g.qtd_calculo_total = roundNum(g.qtd_calculo_total + q, 4);
-      g.tem_qtd_positiva = true;
+    const rawQ = it.quantidade_calculo_total ?? it.qtd_calculo_total;
+    const q = (rawQ === null || rawQ === undefined || rawQ === '') ? NaN : Number(rawQ);
+    if (Number.isFinite(q) && q >= 0) {
+      g.qtd_calculo_total = roundNum((g.qtd_calculo_total ?? 0) + q, 4);
+      if (q > 0) g.tem_qtd_positiva = true;
     }
   }
 
@@ -494,8 +506,10 @@ export function classificarEstoqueComposicao({ composicao_status, itens, movimen
     let status_estoque;
     if (c.status_vinculo !== 'VINCULADO' || !c.variacao_id) {
       status_estoque = 'SEM_VINCULO';
-    } else if (!c.tem_qtd_positiva && c.linhas_composicao <= 0) {
-      status_estoque = 'SEM_CALCULO_POSITIVO';
+    } else if (!c.tem_qtd_positiva) {
+      // Sem evidência de necessidade efetiva (quantidade necessária zero ou desconhecida):
+      // nunca apontar falta confirmada (ZERADO / SOMENTE_OUTRO_GALPAO).
+      status_estoque = 'SEM_NECESSIDADE_CONFIRMADA';
     } else if (local) {
       if (saldoLocal > 0) status_estoque = 'SALDO_POSITIVO';
       else if (outrosGalpoes.length > 0) status_estoque = 'SOMENTE_OUTRO_GALPAO';
